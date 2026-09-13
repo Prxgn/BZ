@@ -579,9 +579,21 @@ section("Role enforcement");
   const data = { books: [bk("0010769", "counter", 42), bk("0022331", "vending", 18), bk("0033442", "safe", null)] } as never;
   eq("instant sales add counter and vending together", instantSalesTodayTotal(data, "2026-09-08"), 60);
 
-  // A book still in the safe hasn't sold anything and must not be counted.
-  const safeOnly = { books: [bk("0033442", "safe", 30)] } as never;
-  eq("a book in the safe contributes nothing", instantSalesTodayTotal(safeOnly, "2026-09-08"), 0);
+  // This check used to assert the opposite, and in doing so it pinned a bug.
+  //
+  // It built a safe book WITH a reading of 30 and required the total to be
+  // zero. But a reading is the record that those tickets sold; a book that
+  // truly hasn't sold anything has no reading at all, which the case above
+  // already covers with `bk("0033442", "safe", null)`.
+  //
+  // What the old assertion actually encoded was that "Move to Safe" erases a
+  // book's sales from every day it had already sold on — so a closed Tuesday
+  // changed on Friday when somebody tidied the counter, and this module
+  // disagreed with the P&L about the same month.
+  const sellThenShelve = { books: [bk("0033442", "safe", 30)] } as never;
+  eq("a book's past sales survive being moved to the safe", instantSalesTodayTotal(sellThenShelve, "2026-09-08"), 30);
+  const neverSold = { books: [bk("0044553", "safe", null)] } as never;
+  eq("while a book that never sold still contributes nothing", instantSalesTodayTotal(neverSold, "2026-09-08"), 0);
 }
 
 {
@@ -1198,6 +1210,21 @@ section("Debits and free books");
   eq("a sold-out vending book stays in vending", vendingBooks(withVendSold, undefined, D).map((b) => b.bookNumber), ["0177777"]);
   eq("and not on the counter", counterBooks(withVendSold, D).length, 0);
 
+  // A book's sales belong to the day they happened, not to where the book
+  // sits now. This filtered on current status, so "Move to Safe" erased a
+  // book's sales from every day it had already sold on — a closed Tuesday
+  // could change on Friday because somebody tidied the counter. It also put
+  // this module permanently at odds with the P&L, which reads the same
+  // readings without that filter.
+  const soldThen = { "2026-09-09": 0, [D]: 5 } as Record<string, number>;
+  const asStatus = (status: string) =>
+    instantSalesTodayTotal({ books: [{ ...mk("M", status, 10, soldThen) }] } as unknown as LotteryData, D);
+  for (const status of ["counter", "vending", "safe", "sold", "returned"]) {
+    eq(`sales stay put when a book is ${status}`, asStatus(status), 50);
+  }
+  eq("a free book is still out of the cash total", asStatus("free"), 0);
+  eq("a book that never sold contributes nothing", instantSalesTodayTotal({ books: [mk("N", "safe", 10, {})] } as unknown as LotteryData, D), 0);
+
   // The printed label: 4-digit game, then pack — the two are separate fields.
   eq("a book reads as game-pack", bookLabel({ gameNumber: "1739", bookNumber: "0235646" }), "1739-0235646");
   eq("and falls back to the pack alone when no game is known", bookLabel({ gameNumber: "", bookNumber: "0235646" }), "0235646");
@@ -1310,6 +1337,18 @@ section("Staff management");
   else fail("users route", "the staff list is not scoped to the session store");
   if (!/passwordHash: true/.test(list) && !/passwordHash: true/.test(byId)) ok("no route ever selects a password hash");
   else fail("users routes", "a password hash is selected into a response shape");
+
+  // A message keeps its text when its author leaves staff (authorId goes
+  // NULL rather than cascading), and `not: me` is `authorId <> 'me'` in SQL,
+  // which is NULL — not true — for a NULL author. Without an explicit branch
+  // a message from a departed manager is unread for nobody, so nobody is told
+  // it is there.
+  const inboxRoute = readFileSync(join(process.cwd(), "app/api/inbox/route.ts"), "utf8");
+  if (/OR: \[\{ authorId: null \}, \{ authorId: \{ not: session\.userId \} \}\]/.test(inboxRoute)) {
+    ok("a message from a departed author still counts as unread");
+  } else {
+    fail("inbox unread", "NULL authors are invisible to the unread count");
+  }
 
   // A stale cookie must not outlive the account. The session is a signed
   // 30-day bearer token, so "Remove" would otherwise end nothing.

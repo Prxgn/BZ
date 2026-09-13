@@ -46,11 +46,18 @@ export async function GET(request: Request) {
     }),
     // Unread = a message in a visible thread, not written by me, with no read
     // row for me. Counted per thread so the list can show its own badge.
+    //
+    // The NULL case is load-bearing. A message keeps its text when its author
+    // is removed from staff (authorId is set to NULL rather than cascading),
+    // and `not: me` becomes `authorId <> 'me'` in SQL — which is NULL, not
+    // true, for a NULL author. Without the explicit branch, a message from a
+    // manager who has since left would never be counted as unread by anyone,
+    // so nobody would be told it was there.
     prisma.message.groupBy({
       by: ["threadId"],
       where: {
         thread: threadWhere,
-        authorId: { not: session.userId },
+        OR: [{ authorId: null }, { authorId: { not: session.userId } }],
         reads: { none: { userId: session.userId } },
       },
       _count: { _all: true },

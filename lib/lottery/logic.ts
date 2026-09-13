@@ -209,10 +209,20 @@ export function totalDollarsForBooks(books: LotteryBook[], date: string): number
 // tickets, but the store never pays for them, so its dollars must not reach a
 // settlement total. They are reported separately by freeSalesTodayTotal and
 // added back wherever the question is about inventory rather than cash.
+//
+// What counts is whether a reading exists for that date — NOT where the book
+// sits today. This used to filter out books currently in the safe, which meant
+// "Move to Safe" silently erased a book's sales from every day it had already
+// sold on: a closed Tuesday could change on Friday because somebody tidied the
+// counter. It also put this module permanently at odds with the P&L, which
+// reads the same readings without that filter.
+//
+// The old filter was redundant anyway. A book that was never activated has no
+// readings, so it contributes nothing either way.
 export function instantSalesTodayTotal(data: LotteryData, date: string): number {
   let total = 0;
   data.books
-    .filter((b) => b.status !== "safe" && b.status !== "free")
+    .filter((b) => b.status !== "free")
     .forEach((b) => {
       if (b.readings[date] !== undefined) total += dollarsFor(b, date);
     });
