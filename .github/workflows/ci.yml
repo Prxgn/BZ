@@ -8,10 +8,18 @@ name: CI
 # on the commit itself, before anything is deployed, and the result is attached
 # to the commit and the PR.
 #
-# No secrets. The checks and the build both run with an empty environment,
-# verified before this file was written, so this workflow needs no access to
-# the database or to anything else. A CI job that holds production credentials
-# is a credential that leaks with any compromised action.
+# No secrets, and none are needed.
+#
+# The one environment variable set below is a placeholder, not a credential.
+# `prisma generate` runs from postinstall and loads prisma.config.ts, which
+# resolves DIRECT_DATABASE_URL strictly and throws when it is missing — even
+# though generate reads the schema and never opens a connection. A localhost
+# string satisfies the resolver and reaches nothing.
+#
+# This is deliberate: a CI job holding real database credentials is a
+# credential that leaks with any compromised action, and nothing in this job
+# needs the database. The first version of this file omitted the placeholder
+# and failed at install, which is how the strict resolve was found.
 
 on:
   push:
@@ -27,6 +35,12 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  # Placeholders. Nothing in this workflow connects to a database; these exist
+  # only so prisma.config.ts can resolve them.
+  DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+  DIRECT_DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
 
 jobs:
   verify:
@@ -54,6 +68,14 @@ jobs:
       # regression, so it should fail before anything slower runs.
       - name: Build gate (scripts/check.ts)
         run: npm run check
+
+      # RouteContext and LayoutProps are globals Next generates for App Router
+      # routes; they exist only after dev, build, or this command. Typechecking
+      # without it fails in a fresh clone while passing on any machine that has
+      # built once — which is the worst kind of CI difference, because it looks
+      # like CI is broken rather than the check order being wrong.
+      - name: Generate route types
+        run: npx next typegen
 
       - name: Typecheck
         run: npx tsc --noEmit
