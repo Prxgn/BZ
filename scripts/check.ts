@@ -1415,6 +1415,75 @@ section("Inbox");
 }
 
 /* ---------------------------------------------------------
+   1b1h. Response hardening
+--------------------------------------------------------- */
+section("Security headers");
+
+{
+  const proxy = readFileSync(join(process.cwd(), "proxy.ts"), "utf8");
+
+  // Parse the directives out of the template rather than grepping the file.
+  // The first version of this check grepped, and matched the explanatory
+  // COMMENT above the policy instead of the policy — reporting a fault that
+  // did not exist. A check that can be fooled by prose is not a check.
+  const cspBlock = proxy.slice(proxy.indexOf("const csp = `") + 13, proxy.indexOf("`\n    .replace"));
+  const directives = new Map<string, string>();
+  for (const part of cspBlock.split(";")) {
+    const t = part.trim().replace(/\s+/g, " ");
+    if (!t) continue;
+    const sp = t.indexOf(" ");
+    directives.set(sp === -1 ? t : t.slice(0, sp), sp === -1 ? "" : t.slice(sp + 1));
+  }
+
+  const scriptSrc = directives.get("script-src") ?? "";
+  const styleSrc = directives.get("style-src") ?? "";
+
+  // The script policy is the one that matters: it stands between a single
+  // injected script and a signed-in session holding a store's books.
+  if (/'nonce-\$\{nonce\}'/.test(scriptSrc) && scriptSrc.includes("'strict-dynamic'")) ok("scripts require a per-request nonce");
+  else fail("CSP", `script-src is not nonce-based: ${scriptSrc}`);
+  if (!scriptSrc.includes("'unsafe-inline'")) ok("and inline script is never blanket-allowed");
+  else fail("CSP", "'unsafe-inline' in script-src makes the policy decorative");
+
+  // style-src deliberately keeps 'unsafe-inline' and takes NO nonce: a nonce
+  // in a source list makes browsers ignore 'unsafe-inline' entirely, which
+  // blocks every style={{...}} in the app. Verified by it actually happening.
+  if (styleSrc.includes("'unsafe-inline'") && !styleSrc.includes("nonce")) {
+    ok("styles allow inline without a nonce, so computed styles still render");
+  } else {
+    fail("CSP", `a nonce in style-src makes browsers ignore 'unsafe-inline': ${styleSrc}`);
+  }
+
+  for (const [name, directive, expected] of [
+    ["nothing may frame this app", "frame-ancestors", "'none'"],
+    ["no plugins", "object-src", "'none'"],
+    ["base tag pinned", "base-uri", "'self'"],
+    ["forms post only to us", "form-action", "'self'"],
+    ["fetches only to us", "connect-src", "'self'"],
+    ["a default that denies", "default-src", "'self'"],
+  ] as const) {
+    if (directives.get(directive) === expected) ok(name);
+    else fail("CSP", `${directive} should be ${expected}, got ${JSON.stringify(directives.get(directive))}`);
+  }
+
+  for (const [name, re] of [
+    ["X-Frame-Options for older browsers", /X-Frame-Options", "DENY"/],
+    ["MIME sniffing off", /X-Content-Type-Options", "nosniff"/],
+    ["referrers stay same-origin", /Referrer-Policy", "same-origin"/],
+    ["device APIs denied", /Permissions-Policy/],
+    ["kept out of search indexes", /X-Robots-Tag", "noindex/],
+  ] as const) {
+    if (re.test(proxy)) ok(name);
+    else fail("headers", `missing: ${name}`);
+  }
+
+  // This file may run at the CDN edge, so it must never be where access is
+  // decided — that belongs on the server, against the database.
+  if (!/requireSession|requireOwner|prisma|storeId/.test(proxy)) ok("the proxy makes no authorization decisions");
+  else fail("proxy.ts", "authorization logic in an edge-run file — it belongs in lib/auth/require.ts");
+}
+
+/* ---------------------------------------------------------
    1b2. Profit — purchases are not cost of goods sold
 --------------------------------------------------------- */
 section("Profit and COGS");

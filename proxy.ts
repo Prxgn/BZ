@@ -1,0 +1,89 @@
+import { NextRequest, NextResponse } from "next/server";
+
+// Response hardening for every request.
+//
+// The app served no security headers at all beyond the HSTS that Vercel adds,
+// which meant a site holding a store's books could be framed for clickjacking,
+// could leak its URLs to third parties through the Referer header, and had
+// nothing standing between a single injected script and the whole session.
+//
+// Deliberately NOT authorization. Vercel's own documentation warns that this
+// file may run at the CDN edge, so it is the wrong place to decide who may see
+// what — that stays in lib/auth/require.ts, on the server, against the
+// database. Everything here is defence-in-depth applied uniformly.
+
+export function proxy(request: NextRequest) {
+  // A fresh nonce per request. This is what lets the policy refuse inline
+  // scripts wholesale while still allowing the ones Next itself injects for
+  // hydration — the alternative, 'unsafe-inline', would permit any injected
+  // script and make the policy close to decorative.
+  //
+  // Note the asymmetry with style-src below, which keeps 'unsafe-inline' and
+  // takes no nonce. That is deliberate: a nonce in a source list causes
+  // browsers to IGNORE 'unsafe-inline' entirely, which blocks every
+  // style={{...}} in the app — and this app positions its reading-history
+  // card and its panels with computed inline styles. Inline script is the
+  // vector that steals a session; inline style is not, and connect-src and
+  // img-src are pinned to 'self' so CSS cannot be used to exfiltrate either.
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const isDev = process.env.NODE_ENV === "development";
+
+  const csp = `
+    default-src 'self';
+    script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""};
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' blob: data:;
+    font-src 'self' data:;
+    connect-src 'self';
+    object-src 'none';
+    base-uri 'self';
+    form-action 'self';
+    frame-ancestors 'none';
+    upgrade-insecure-requests;
+  `
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+
+  response.headers.set("Content-Security-Policy", csp);
+  // frame-ancestors covers modern browsers; this covers the rest. An app that
+  // can be framed can be clickjacked, and one wrong click here activates a
+  // book or settles a week.
+  response.headers.set("X-Frame-Options", "DENY");
+  // Attachments are served with a stored Content-Type that was checked against
+  // the file's own signature on upload. Refusing to sniff means the browser
+  // honours that check rather than second-guessing it.
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  // URLs in this app carry record ids. Same-origin keeps them out of the
+  // Referer header sent to anywhere else.
+  response.headers.set("Referrer-Policy", "same-origin");
+  // The app asks for none of these. Saying so means an injected script can't
+  // either.
+  response.headers.set(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+  );
+  // A store's back office has no business in a search index.
+  response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+
+  return response;
+}
+
+export const config = {
+  // Everything except Next's own static output, which is immutable and
+  // fetched by the browser rather than rendered — there is nothing to protect
+  // on those responses and a nonce would defeat their caching.
+  matcher: [
+    {
+      source: "/((?!_next/static|_next/image|favicon.ico).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+  ],
+};
