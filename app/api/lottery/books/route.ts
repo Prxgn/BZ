@@ -1,0 +1,101 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/auth/require";
+import { serializeBook } from "@/lib/lottery/serialize";
+
+// Receive a new book into the Safe — mirrors submitReceive() from
+// ticketledger_1.html, including "learn this game" behavior.
+export async function POST(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+
+  const body = await request.json().catch(() => null);
+  const bookNumber = typeof body?.bookNumber === "string" ? body.bookNumber.trim() : "";
+  const gameNumber = typeof body?.gameNumber === "string" ? body.gameNumber.trim() : "";
+  const gameName = typeof body?.gameName === "string" ? body.gameName.trim() : "";
+  const price = Number(body?.price) || 0;
+  const ticketCount = Number(body?.ticketCount) || 0;
+  const totalValue = Number(body?.totalValue) || price * ticketCount;
+  const dateReceived = typeof body?.dateReceived === "string" ? body.dateReceived : null;
+  const packNumber = typeof body?.packNumber === "string" ? body.packNumber.trim() : "";
+  // Receiving a book and putting it out to sell used to be two round trips.
+  // On a store's connection that's twice the wait for something the clerk
+  // experiences as one action, so the destination comes in with the book.
+  const activateTo =
+    body?.activateTo === "counter" || body?.activateTo === "vending" || body?.activateTo === "free"
+      ? (body.activateTo as "counter" | "vending" | "free")
+      : null;
+  const vendingMachine = activateTo === "vending" ? Math.max(1, Math.round(Number(body?.vendingMachine) || 1)) : null;
+
+  if (!bookNumber) return NextResponse.json({ error: "Enter a book number" }, { status: 400 });
+  if (!dateReceived) return NextResponse.json({ error: "dateReceived is required" }, { status: 400 });
+
+  // Lottery tickets are whole dollars. A price like 5.5 is a typo, and it
+  // would round oddly through every total that touches it.
+  if (!Number.isInteger(price) || price < 0) {
+    return NextResponse.json({ error: "Ticket price has to be a whole dollar amount." }, { status: 400 });
+  }
+
+  // The price a book is filed at must match the price already on record for
+  // its game — a hard error, not a warning.
+  //
+  // This is the bug that let game 1782 sit at $10 when its tickets are $5:
+  // the catalog used to be overwritten by whatever the newest book said, so a
+  // single mistyped price silently redefined the game and doubled the money
+  // on every ticket sold from it. Changing a game's price is a deliberate act
+  // and belongs in Lottery Office > Game catalog, not a side effect of
+  // receiving a book.
+  const known = gameNumber
+    ? await prisma.game.findUnique({ where: { storeId_gameNumber: { storeId: session.storeId, gameNumber } } })
+    : null;
+  if (known && known.price > 0 && price > 0 && known.price !== price) {
+    return NextResponse.json(
+      {
+        error: `Game ${gameNumber} (${known.gameName || "on file"}) is $${known.price} a ticket, but this book says $${price}. Check the ticket — if $${price} is right, change the price in Lottery Office > Game catalog first.`,
+      },
+      { status: 409 }
+    );
+  }
+
+  const existing = await prisma.book.findUnique({
+    where: { storeId_bookNumber: { storeId: session.storeId, bookNumber } },
+  });
+  if (existing) return NextResponse.json({ error: "That book number already exists" }, { status: 409 });
+
+  const book = await prisma.book.create({
+    data: {
+      storeId: session.storeId,
+      bookNumber,
+      gameNumber,
+      packNumber,
+      gameName,
+      price,
+      ticketCount,
+      totalValue,
+      status:
+        activateTo === "counter" ? "COUNTER" : activateTo === "vending" ? "VENDING" : activateTo === "free" ? "FREE" : "SAFE",
+      vendingMachine,
+      dateReceived,
+      dateActivated: activateTo ? dateReceived : null,
+      activationStart: 0,
+    },
+    include: { readings: true },
+  });
+
+  if (gameNumber) {
+    // Create the catalog entry the first time a game is seen; after that only
+    // fill in blanks. Never overwrite a price or size that is already on
+    // record — see the check above for why.
+    await prisma.game.upsert({
+      where: { storeId_gameNumber: { storeId: session.storeId, gameNumber } },
+      create: { storeId: session.storeId, gameNumber, gameName, price, ticketCount },
+      update: {
+        ...(known?.gameName ? {} : { gameName }),
+        ...(known && known.price > 0 ? {} : { price }),
+        ...(known && known.ticketCount > 0 ? {} : { ticketCount }),
+      },
+    });
+  }
+
+  return NextResponse.json(serializeBook(book), { status: 201 });
+}

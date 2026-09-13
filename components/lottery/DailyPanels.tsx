@@ -1,0 +1,1000 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useLottery } from "./context";
+import { NewBookFromScan, type PendingScan } from "./NewBookFromScan";
+import { useScannerCapture } from "./useScannerCapture";
+import { resolveTicketScan } from "@/lib/lottery/scan/parse";
+import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
+import {
+  activatedTodayCount,
+  beginForDate,
+  bookLabel,
+  bySlot,
+  counterBooks,
+  fmtDate,
+  freeBooks,
+  freeSalesTodayTotal,
+  readingHistory,
+  vendingBooks,
+  whereLabel,
+  endForDate,
+  fullReturnTodayCount,
+  fullReturnTodayValue,
+  getReport,
+  instantSalesTodayTotal,
+  totalDollarsForBooks,
+  money,
+  partialReturnTodayCount,
+  partialReturnTodayValue,
+  receivedTodayCount,
+  receivedTodayValue,
+  safeBooks,
+  dollarsFor,
+  soldFor,
+  startFor,
+  readingOn,
+  tierClass,
+} from "@/lib/lottery/logic";
+import type { LotteryBook } from "@/lib/lottery/types";
+
+function FieldRow({
+  label,
+  hint,
+  value,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div className="field-row">
+      <label>
+        {label}
+        {hint && <span className="hint">{hint}</span>}
+      </label>
+      {/* no-spin: the up/down arrows sit inside the box, crowd the number and
+          are useless for a figure you read off a paper report. */}
+      <input
+        type="number"
+        step="0.01"
+        className="no-spin"
+        value={value}
+        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+      />
+    </div>
+  );
+}
+
+function ReadonlyRow({ label, hint, value }: { label: string; hint?: string; value: string }) {
+  return (
+    <div className="field-row readonly">
+      <label>
+        {label}
+        {hint && <span className="hint">{hint}</span>}
+      </label>
+      <input type="text" value={value} disabled />
+    </div>
+  );
+}
+
+function Mismatch({ reported, actual, verb }: { reported: number | null; actual: number; verb: string }) {
+  const hasReport = reported !== null && reported !== undefined;
+  if (!hasReport || Number(reported) === actual) return null;
+  return (
+    <div className="mismatch-note show">
+      Report says {reported}, but {actual} book{actual === 1 ? "" : "s"} {actual === 1 ? "was" : "were"} actually {verb} today.
+    </div>
+  );
+}
+
+export function ReportPanel({ active }: { active: boolean }) {
+  const { data, selectedDate, actions, showToast } = useLottery();
+  const rep = getReport(data, selectedDate);
+
+  // The report is typed off a paper printout, a figure at a time, and saving
+  // on every keystroke meant a half-typed "17" was briefly saved as 1. Edits
+  // are held here and written on Save changes. Counter readings deliberately
+  // do NOT work this way — a scan has to land without anyone pressing a
+  // button.
+  const [draft, setDraft] = useState<Record<string, number | null>>({});
+  useEffect(() => setDraft({}), [selectedDate]);
+
+  const field = (key: keyof typeof rep): number =>
+    draft[key] !== undefined ? Number(draft[key] ?? 0) : Number((rep[key] as number) ?? 0);
+  const set = (key: string, v: number | null) => setDraft((d) => ({ ...d, [key]: v }));
+  const dirty = Object.keys(draft).length > 0;
+
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    setSaving(true);
+    try {
+      for (const [key, v] of Object.entries(draft)) {
+        const ok = await actions.setReportField(selectedDate, key, v);
+        if (!ok) return;
+      }
+      setDraft({});
+      showToast("Report saved");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const grossSales = field("grossSales");
+  const cancels = field("cancels");
+  const debits = field("debits");
+  // Debits are card payments already inside Gross Sales, so they come out of
+  // the online net once, here. Cash Balance reads this figure — it must never
+  // subtract debits a second time.
+  const onlineSales = grossSales - cancels - debits;
+  const onlineNet = onlineSales - field("paysOnline") - field("couponCash") - field("discounts");
+  const instantAuto = instantSalesTodayTotal(data, selectedDate);
+  const freeAuto = freeSalesTodayTotal(data, selectedDate);
+  const instantNet = instantAuto - field("paysInstant");
+  const cashBalance = onlineNet + instantNet;
+
+  // Shared cache: beginForDate's internal walk already computes every day up
+  // to (selectedDate - 1), so handing endForDate the same cache lets it
+  // reuse that work instead of re-walking the whole history a second time.
+  const dateWalkCache = useMemo(() => new Map<string, number>(), [data]);
+  const beginVal = beginForDate(data, selectedDate, dateWalkCache);
+  const endVal = endForDate(data, selectedDate, dateWalkCache);
+  const overrideRaw = draft.beginOverride !== undefined ? draft.beginOverride : rep.beginOverride;
+  const overrideActive = overrideRaw !== null && overrideRaw !== undefined;
+
+  const reported = (key: keyof typeof rep): number | null =>
+    draft[key] !== undefined ? draft[key] : ((rep[key] as number | null) ?? null);
+
+  return (
+    <section className={`panel${active ? " active" : ""}`} id="panel-report">
+      <h2 className="col-title">Report</h2>
+
+      <div className="card">
+        <div className="stat-big">
+          <span className="label">Cash Balance</span>
+          <span className={`value${cashBalance < 0 ? " negative" : ""}`}>{money(cashBalance)}</span>
+        </div>
+        <div className="card-body" style={{ paddingTop: 0 }}>
+          <p style={{ fontSize: 11, color: "var(--ink-soft)", margin: "2px 0 0" }}>
+            Online Sales + Instant Sales, net of pays &amp; discounts.
+          </p>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Online Sales</h3>
+          <span className="row-value">{money(onlineSales)}</span>
+        </div>
+        <div className="card-body">
+          <FieldRow label="Gross Sales" value={grossSales} onChange={(v) => set("grossSales", v)} />
+          <FieldRow label="Cancels" value={cancels} onChange={(v) => set("cancels", v)} />
+          <FieldRow
+            label="Debits"
+            hint="Card payments already inside Gross Sales"
+            value={debits}
+            onChange={(v) => set("debits", v)}
+          />
+          <FieldRow label="Pays / Cashes" value={field("paysOnline")} onChange={(v) => set("paysOnline", v)} />
+          <FieldRow label="Coupon Cash" value={field("couponCash")} onChange={(v) => set("couponCash", v)} />
+          <FieldRow label="Discounts" value={field("discounts")} onChange={(v) => set("discounts", v)} />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Instant Sales</h3>
+          <span className="row-value">{money(instantAuto)}</span>
+        </div>
+        <div className="card-body">
+          <ReadonlyRow label="Ticket sales today" hint="Auto-summed from every Counter and Vending reading today" value={money(instantAuto)} />
+          {freeAuto > 0 && (
+            <ReadonlyRow
+              label="Free book tickets"
+              hint="Sold from free books — not settled, not in the total above"
+              value={money(freeAuto)}
+            />
+          )}
+          <FieldRow label="Pays / Cashes" value={field("paysInstant")} onChange={(v) => set("paysInstant", v)} />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Scratchoff Counts</h3>
+        </div>
+        <div className="card-body">
+          <FieldRow label="Received" hint="From the paper report" value={field("receivedReported")} onChange={(v) => set("receivedReported", v)} />
+          <Mismatch reported={reported("receivedReported")} actual={receivedTodayCount(data, selectedDate)} verb="received" />
+
+          <FieldRow label="Activated" hint="From the paper report" value={field("activatedReported")} onChange={(v) => set("activatedReported", v)} />
+          <Mismatch reported={reported("activatedReported")} actual={activatedTodayCount(data, selectedDate)} verb="activated" />
+
+          <FieldRow
+            label="Partial Return"
+            hint="From the paper report"
+            value={field("partialReturnReported")}
+            onChange={(v) => set("partialReturnReported", v)}
+          />
+          <Mismatch reported={reported("partialReturnReported")} actual={partialReturnTodayCount(data, selectedDate)} verb="partially returned" />
+
+          <FieldRow label="Full Return" hint="From the paper report" value={field("fullReturnReported")} onChange={(v) => set("fullReturnReported", v)} />
+          <Mismatch reported={reported("fullReturnReported")} actual={fullReturnTodayCount(data, selectedDate)} verb="returned" />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Scratchoff Inventory</h3>
+        </div>
+        <div className="card-body">
+          <div className="field-row">
+            <label>
+              Begin<span className="hint">Carried from previous day&apos;s End</span>
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              className="no-spin"
+              value={overrideActive ? (overrideRaw as number) : Number(beginVal.toFixed(2))}
+              placeholder={beginVal.toFixed(2)}
+              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Number(e.target.value))}
+            />
+          </div>
+          <ReadonlyRow label="Received" value={money(receivedTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Return Part" hint="Auto, from partial returns" value={money(partialReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Return Full" hint="Auto, from returned books" value={money(fullReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Sold" value={money(instantAuto + freeAuto)} />
+          <div className="ticket-divider" />
+          <div className="subtotal-row">
+            <span>End</span>
+            <span className="val">{money(endVal)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Explicit save, because these are typed figures rather than scans. */}
+      <div className={`save-bar${dirty ? " dirty" : ""}`}>
+        <span className="save-note">{dirty ? "Unsaved changes" : "All changes saved"}</span>
+        <button className="btn btn-primary" disabled={!dirty || saving} onClick={save}>
+          {saving ? "Saving\u2026" : "Save changes"}
+        </button>
+      </div>
+
+      <p className="footer-note">All figures for the selected date. Switch dates above — Begin auto-fills from the prior day&apos;s End.</p>
+    </section>
+  );
+}
+
+// One row per book, whatever the location filters do. A duplicate row would
+// also double that book in the footer total, which is the part that matters.
+function dedupe(books: LotteryBook[]): LotteryBook[] {
+  const seen = new Set<string>();
+  return books.filter((b) => (seen.has(b.bookNumber) ? false : (seen.add(b.bookNumber), true)));
+}
+
+// The hover card behind the Start number.
+//
+// A counter row can't explain its own Start: that number came from a day
+// that isn't on screen, so "26" next to "27" looks arbitrary and a clerk
+// checking their own work has nowhere to look. This is that history — every
+// reading the book has ever had, and what each one sold.
+//
+// Positioned fixed from the cell's own rect rather than absolutely inside
+// the row, because the table sits in a scroll container on narrow screens
+// and an absolutely-positioned card would be clipped by it.
+const HISTORY_ROWS = 16;
+
+function BookHistoryCard({
+  book,
+  anchor,
+  onEnter,
+  onClose,
+}: {
+  book: LotteryBook;
+  anchor: DOMRect;
+  onEnter: () => void;
+  onClose: () => void;
+}) {
+  const all = readingHistory(book);
+  // Long books scroll otherwise, and scrolling inside a hover card is worse
+  // than not showing the oldest rows — the recent ones are what's being
+  // checked. The count says plainly that there are more.
+  const rows = all.slice(-HISTORY_ROWS);
+  const hidden = all.length - rows.length;
+
+  const width = 300;
+  const vw = typeof window === "undefined" ? 1024 : window.innerWidth;
+  const vh = typeof window === "undefined" ? 768 : window.innerHeight;
+  const centerX = anchor.left + anchor.width / 2;
+  const left = Math.min(Math.max(centerX - width / 2, 8), Math.max(8, vw - width - 8));
+  const below = anchor.bottom + 260 < vh || anchor.top < 300;
+  const style: React.CSSProperties = below
+    ? { left, top: anchor.bottom + 8, width }
+    : { left, bottom: vh - anchor.top + 8, width };
+
+  return (
+    <div
+      className={`hist-card${below ? " below" : " above"}`}
+      style={style}
+      onMouseEnter={onEnter}
+      onMouseLeave={onClose}
+      role="tooltip"
+    >
+      <div className="hist-arrow" style={{ left: Math.min(Math.max(centerX - left, 16), width - 16) }} />
+      <div className="hist-head">{bookLabel(book)}</div>
+      <div className="hist-game">
+        <span className={`flag ${tierClass(book.price)}`}>${book.price}</span>
+        <em>{book.gameName || `Game ${book.gameNumber || "—"}`}</em>
+      </div>
+      {rows.length === 0 ? (
+        <p className="hist-empty">No readings yet. Today&apos;s End reading will be the first.</p>
+      ) : (
+        <table className="hist-table">
+          <thead>
+            <tr>
+              <th className="left">Date</th>
+              <th>Tickets</th>
+              <th>Sold</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.date}>
+                <td className="left">{fmtDate(r.date)}</td>
+                <td>
+                  {r.start} - {r.end}
+                </td>
+                <td>{r.sold}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {hidden > 0 && <p className="hist-more">{hidden} earlier reading{hidden === 1 ? "" : "s"} not shown</p>}
+    </div>
+  );
+}
+
+// Shared Book#/Start/End/Sold/$ table body used by both Counter and
+// Vending — they're the same ledger shape, just filtered to a different
+// book status, so the actual math (soldFor/dollarsFor) stays identical
+// between the two and nothing has to be duplicated or kept in sync by hand.
+function TicketTableRows({
+  books,
+  showLocation,
+  selectedDate,
+  onReading,
+  onOpenActions,
+  onSlot,
+  inputRefs,
+  onFocusRow,
+  onBlurRow,
+  onInvalidReading,
+}: {
+  books: LotteryBook[];
+  /** Label each row with where the book lives — used when a search spans locations. */
+  showLocation?: boolean;
+  selectedDate: string;
+  onReading: (bookNumber: string, value: number | null) => void;
+  onOpenActions: (bookNumber: string) => void;
+  onSlot?: (bookNumber: string, slot: number | null) => void;
+  inputRefs?: React.MutableRefObject<Record<string, HTMLInputElement | null>>;
+  onFocusRow?: (bookNumber: string) => void;
+  onBlurRow?: (bookNumber: string) => void;
+  onInvalidReading?: (message: string) => void;
+}) {
+  // Which row's history is open, and where to hang it. Hover opens it, tap
+  // pins it — a phone has no hover, and this is the one place in the module
+  // where the explanation matters more than the tap target.
+  const [hist, setHist] = useState<{ bookNumber: string; anchor: DOMRect; pinned: boolean } | null>(null);
+  // Leaving the number and entering the card passes over dead space between
+  // the two, so a straight mouseleave would snatch the card away mid-reach.
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  };
+  const openHist = (bookNumber: string, el: HTMLElement, pinned = false) => {
+    cancelClose();
+    setHist({ bookNumber, anchor: el.getBoundingClientRect(), pinned });
+  };
+  const closeHist = (force = false) => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setHist((h) => (h && h.pinned && !force ? h : null)), 180);
+  };
+  useEffect(() => cancelClose, []);
+  const histBook = hist ? books.find((b) => b.bookNumber === hist.bookNumber) : null;
+
+  return (
+    <>
+      {books.map((b, i) => {
+        const start = startFor(b, selectedDate);
+        const endVal = readingOn(b, selectedDate);
+        const sold = soldFor(b, selectedDate);
+        return (
+          <tr key={b.bookNumber} className={b.status === "sold" ? "row-soldout" : ""}>
+            <td className="left slot-cell">
+              {onSlot ? (
+                <input
+                  className="slot-input"
+                  inputMode="numeric"
+                  aria-label={`Box number for ${b.bookNumber}`}
+                  defaultValue={b.slot ?? ""}
+                  placeholder="–"
+                  key={`${b.bookNumber}-slot-${b.slot ?? ""}`}
+                  onBlur={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === "") {
+                      if (b.slot !== null) onSlot(b.bookNumber, null);
+                      return;
+                    }
+                    const n = Number(raw);
+                    if (!Number.isInteger(n) || n < 1 || n > 999) {
+                      onInvalidReading?.(`Box number has to be a whole number from 1 to 999 — "${raw}" wasn't saved.`);
+                      e.target.value = b.slot === null ? "" : String(b.slot);
+                      return;
+                    }
+                    if (n !== b.slot) onSlot(b.bookNumber, n);
+                  }}
+                />
+              ) : (
+                i + 1
+              )}
+            </td>
+            <td className="left book-cell">
+              <span className="book-line">
+                <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
+                {bookLabel(b)}
+                {b.settled && <span className="badge-settled">SET</span>}
+                {b.status === "returned" && <span className="rflag">R</span>}
+                {b.status === "free" && <span className="badge-free" title="Free book — no cash settled">FREE</span>}
+                {/* Marks for what happened to this book on the day you're
+                    looking at, so a glance answers "is this new today?" */}
+                {b.dateActivated === selectedDate && <span className="badge-day badge-act" title="Activated today">A</span>}
+                {b.dateReceived === selectedDate && <span className="badge-day badge-rcv" title="Received today">R</span>}
+              </span>
+              {/* The name, not just the number. Without it the only way to
+                  tell which game a row is was to open the row's menu — so
+                  every scanned book looked unnamed even though it wasn't. */}
+              <span className="book-game">
+                {b.gameName || `Game ${b.gameNumber || "\u2014"}`}
+                {showLocation && <span className={`loc-chip loc-${b.status}`}>{whereLabel(b)}</span>}
+              </span>
+            </td>
+            <td className="start-cell">
+              <button
+                type="button"
+                className={`start-btn${hist?.bookNumber === b.bookNumber ? " open" : ""}`}
+                onMouseEnter={(e) => openHist(b.bookNumber, e.currentTarget)}
+                onMouseLeave={() => closeHist()}
+                onFocus={(e) => openHist(b.bookNumber, e.currentTarget)}
+                onBlur={() => closeHist(true)}
+                onClick={(e) =>
+                  hist?.bookNumber === b.bookNumber && hist.pinned
+                    ? setHist(null)
+                    : openHist(b.bookNumber, e.currentTarget, true)
+                }
+                title="See this book's reading history"
+              >
+                {start}
+              </button>
+            </td>
+            <td>
+              {b.status === "sold" ? (
+                // Sold out: the count and the money still show, but there is
+                // nothing left to read, so the field would only invite a
+                // number that can't be true.
+                <span className="badge-soldout" title="Sold out">SO</span>
+              ) : (
+              <input
+                type="number"
+                className="end-input no-spin"
+                defaultValue={endVal === null ? "" : endVal}
+                placeholder={String(start)}
+                key={`${b.bookNumber}-${selectedDate}-${endVal}`}
+                ref={inputRefs ? (el) => { inputRefs.current[b.bookNumber] = el; } : undefined}
+                onFocus={onFocusRow ? () => onFocusRow(b.bookNumber) : undefined}
+                onBlur={(e) => {
+                  onBlurRow?.(b.bookNumber);
+                  const v = e.target.value;
+                  if (v === "") {
+                    onReading(b.bookNumber, null);
+                    return;
+                  }
+                  const num = Number(v);
+                  if (!Number.isInteger(num) || num < 0) {
+                    onInvalidReading?.(`${bookLabel(b)}: a ticket reading has to be a whole number.`);
+                    e.target.value = endVal === null ? "" : String(endVal);
+                    return;
+                  }
+                  // A book physically can't have sold more tickets than it
+                  // contains — reject rather than silently inflating that
+                  // day's sales (e.g. a clerk fat-fingering an extra digit).
+                  if (b.ticketCount && num > b.ticketCount) {
+                    onInvalidReading?.(`${bookLabel(b)}: ${num} is more than this book's ${b.ticketCount} tickets — not saved.`);
+                    e.target.value = endVal === null ? "" : String(endVal);
+                    return;
+                  }
+                  // Tickets don't un-sell. The server refuses this too, but
+                  // catching it here puts the number back in front of the
+                  // person while they're still looking at the row, instead of
+                  // leaving a wrong value sitting in a field behind a toast.
+                  if (num < start) {
+                    onInvalidReading?.(`${bookLabel(b)} starts today at ${start} — ${num} would go backwards. Not saved.`);
+                    e.target.value = endVal === null ? "" : String(endVal);
+                    return;
+                  }
+                  onReading(b.bookNumber, num);
+                }}
+              />
+              )}
+            </td>
+            <td>{sold}</td>
+            {/* Today's takings for this book, not the book's face value. Sitting
+                next to "Sold" it reads as sold dollars, and the totals row
+                underneath already sums exactly this — so a face-value figure
+                here made the column disagree with its own total. */}
+            <td>{money(dollarsFor(b, selectedDate))}</td>
+            <td>
+              <button className="chevron" onClick={() => onOpenActions(b.bookNumber)} title={`${b.gameName || "Untitled Game"} · Game ${b.gameNumber || "—"}`}>
+                &#8942;
+              </button>
+            </td>
+          </tr>
+        );
+      })}
+      {/* Through a portal because a <div> is not legal inside <tbody>, and
+          because fixed positioning has to escape the table's own scroller. */}
+      {histBook &&
+        hist &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <BookHistoryCard
+            book={histBook}
+            anchor={hist.anchor}
+            onEnter={cancelClose}
+            onClose={() => closeHist(true)}
+          />,
+          document.body
+        )}
+    </>
+  );
+}
+
+export function CounterPanel({
+  active,
+  onActivate,
+  queuedScan,
+  onQueuedScanHandled,
+  onScan,
+}: {
+  active: boolean;
+  onActivate: (target: "counter" | "vending" | "free", machine?: number) => void;
+  queuedScan?: string | null;
+  onQueuedScanHandled?: () => void;
+  /** Fired the moment a scan arrives, so the tab holding these rows can be
+      brought forward — otherwise the row it fills is on a hidden tab. */
+  onScan?: () => void;
+}) {
+  const { data, selectedDate, actions, showToast, openBookActions } = useLottery();
+  const [search, setSearch] = useState("");
+  // Vending used to be a separate column. It's the same job on the same books
+  // — count what's left — so it's a tab here instead, which also gives the
+  // ticket table the width it was being cropped out of.
+  const [view, setView] = useState<"counter" | "vending" | "free">("counter");
+  const [machine, setMachine] = useState(1);
+  const [pendingScan, setPendingScan] = useState<PendingScan | null>(null);
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const focusedBookRef = useRef<string | null>(null);
+
+  const machineCount = Math.max(1, data.vendingMachines || 1);
+  const activeMachine = Math.min(machine, machineCount);
+
+  const term = search.trim().toLowerCase();
+  const searching = term.length > 0;
+
+  const books = useMemo(() => {
+    // Searching looks everywhere. Asking "where is this book?" and being told
+    // "not on this tab" is the least useful possible answer — the whole reason
+    // you're searching is that you don't know which location it's in. Each row
+    // says where it lives, so the answer arrives with the match.
+    let b = searching
+      ? dedupe([
+          ...counterBooks(data, selectedDate),
+          ...vendingBooks(data, undefined, selectedDate),
+          ...freeBooks(data),
+          ...safeBooks(data),
+        ])
+      : view === "counter"
+        ? counterBooks(data, selectedDate)
+        : view === "free"
+          ? freeBooks(data)
+          : vendingBooks(data, activeMachine, selectedDate);
+    if (term) {
+      b = b.filter(
+        (bk) =>
+          bookLabel(bk).toLowerCase().includes(term) ||
+          bk.bookNumber.toLowerCase().includes(term) ||
+          (bk.gameNumber || "").toLowerCase().includes(term) ||
+          (bk.gameName || "").toLowerCase().includes(term)
+      );
+    }
+    // Box number first, so the on-screen list runs in the same order as the
+    // rack the person is walking. Anything not placed yet falls to the bottom
+    // in the old order (dearest first) rather than scattering through it.
+    return b
+      .slice()
+      .sort(bySlot((a, b2) => (Number(b2.price) || 0) - (Number(a.price) || 0) || a.bookNumber.localeCompare(b2.bookNumber)));
+  }, [data, term, searching, view, activeMachine, selectedDate]);
+
+  // Scanning fills a row's End reading. Which row is decided by, in order:
+  // the field you're focused in, or — once a scan can identify its own book
+  // from the pack number — the book the ticket actually belongs to. That
+  // second path is what makes a counter walk practical: scan every book in
+  // turn without clicking into a row between each one.
+  //
+  // Focus still wins when set, because deliberately targeting a row is a
+  // stronger statement of intent than an inferred match.
+  const handleScan = useCallback(
+    async (raw: string) => {
+      // Before anything else: show the person the rows they're scanning into.
+      // Every outcome below — a filled row, a rejection toast, the new-book
+      // sheet — is meaningless if it lands on a tab they aren't looking at.
+      onScan?.();
+      const parsed = resolveTicketScan(raw, data.lotteryState, data.books, data.scanProfile, data.scanLayouts);
+      if (!parsed) {
+        const digits = raw.replace(/[^0-9]/g, "");
+        // A state layout that's still a guess makes every scan land here, and
+        // a toast is a dead end — it reads as "the scanner doesn't work".
+        // Anything long enough to be a ticket opens the add form instead,
+        // where typing the printed numbers gets the book in regardless.
+        // Only call it a UPC when this store has no 12-digit ticket format,
+        // or a Florida ticket would be refused one time in ten.
+        const twelveIsATicketLength = profileForDigits(data.lotteryState, 12, data.scanLayouts, data.scanProfile) !== null;
+        if (looksLikeRetailBarcode(digits, twelveIsATicketLength)) {
+          showToast("That's the store barcode. Scan the one at the top with the numbers printed above it.");
+          return;
+        }
+        if (digits.length >= 8) {
+          setPendingScan({ gameNumber: "", packNumber: "", ticketNumber: 0, digits, unparsed: true });
+          return;
+        }
+        showToast(`Read only ${digits.length} digits (${digits}) — that's too short to be a ticket`);
+        return;
+      }
+
+      const targetBookNumber = focusedBookRef.current ?? parsed.bookNumber;
+      if (!targetBookNumber) {
+        // Not a dead end: the person is holding a book the app hasn't seen, so
+        // offer to add it right here rather than sending them to a form.
+        setPendingScan({
+          gameNumber: parsed.gameNumber,
+          packNumber: parsed.packNumber,
+          ticketNumber: parsed.ticketNumber,
+          digits: parsed.digits,
+        });
+        return;
+      }
+
+      const book = data.books.find((b) => b.bookNumber === targetBookNumber);
+      if (!book) return;
+
+      if (book.packNumber && book.packNumber !== parsed.packNumber) {
+        showToast(`That scan is pack ${parsed.packNumber} — this row is ${book.bookNumber} (pack ${book.packNumber}). Not filled.`);
+        return;
+      }
+      if (!book.packNumber) {
+        const packOk = await actions.setBookPack(book.bookNumber, parsed.gameNumber, parsed.packNumber);
+        if (!packOk) return;
+      }
+
+      if (book.ticketCount && parsed.ticketNumber > book.ticketCount) {
+        showToast(`Scanned ticket ${parsed.ticketNumber} is more than ${book.bookNumber}'s ${book.ticketCount} tickets — not filled.`);
+        return;
+      }
+
+      // A reading below where the book already stands means tickets
+      // un-sold themselves. Almost always a mis-scan or the wrong book.
+      const priorEnd = book.readings?.[selectedDate];
+      if (typeof priorEnd === "number" && parsed.ticketNumber < priorEnd) {
+        showToast(`${book.bookNumber} already reads ${priorEnd} today — scan of ${parsed.ticketNumber} would go backwards. Not filled.`);
+        return;
+      }
+
+      const readingOk = await actions.setReading(book.bookNumber, selectedDate, parsed.ticketNumber);
+      if (!readingOk) return;
+      const input = inputRefs.current[book.bookNumber];
+      if (input) input.value = String(parsed.ticketNumber);
+      showToast(
+        focusedBookRef.current
+          ? `${book.bookNumber}: End set to ${parsed.ticketNumber} from scan`
+          : `${book.bookNumber} (${book.gameName || "book"}): End set to ${parsed.ticketNumber}`
+      );
+    },
+    [data.lotteryState, data.books, data.scanProfile, data.scanLayouts, actions, selectedDate, showToast, onScan]
+  );
+
+  // Enabled whenever this panel is mounted, not only when its tab is
+  // selected. CounterPanel mounts only in daily mode once the day is started,
+  // so that is already the right scope — while gating on `active` meant the
+  // scanner was dead on desktop, where every panel is visible at once, unless
+  // the Counter tab happened to be the chosen one. The handler resolves the
+  // scan to its own book, so it serves Vending rows just as well.
+  useScannerCapture(handleScan, true);
+
+  // A scan captured before this panel existed (from the landing screen or the
+  // Office tab) is replayed here, once, now that there's something to fill.
+  useEffect(() => {
+    if (!queuedScan) return;
+    handleScan(queuedScan);
+    onQueuedScanHandled?.();
+  }, [queuedScan, handleScan, onQueuedScanHandled]);
+
+  return (
+    <section className={`panel${active ? " active" : ""}`} id="panel-counter">
+      <NewBookFromScan
+        scan={pendingScan}
+        date={selectedDate}
+        onClose={() => setPendingScan(null)}
+        onDone={showToast}
+      />
+      <h2 className="col-title">Selling</h2>
+
+      <div className="pill-tabs">
+        <button className={view === "counter" ? "active" : ""} onClick={() => setView("counter")}>
+          Counter <span className="count">{counterBooks(data, selectedDate).length}</span>
+        </button>
+        <button className={view === "vending" ? "active" : ""} onClick={() => setView("vending")}>
+          Vending <span className="count">{vendingBooks(data, undefined, selectedDate).length}</span>
+        </button>
+        {/* Free books only earn a tab once there is one, so the common store
+            never sees a location it doesn't use. */}
+        {freeBooks(data).length > 0 && (
+          <button className={view === "free" ? "active" : ""} onClick={() => setView("free")}>
+            Free <span className="count">{freeBooks(data).length}</span>
+          </button>
+        )}
+      </div>
+
+      {view === "vending" && machineCount > 1 && (
+        <div className="machine-tabs">
+          {Array.from({ length: machineCount }, (_, i) => i + 1).map((m) => (
+            <button key={m} className={activeMachine === m ? "active" : ""} onClick={() => setMachine(m)}>
+              Machine {m}
+              <span className="count">{vendingBooks(data, m, selectedDate).length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="helper-banner">
+        <span>&#9432;</span>
+        <span>
+          {view === "counter"
+            ? "Books being sold at the register today. Scan a ticket and the matching row fills itself, or type the reading in. Put the rack's box number in the first column and the list sorts itself to match the rack — hover a Start number to see that book's history."
+            : `Books loaded into ${machineCount > 1 ? `machine ${activeMachine}` : "the vending machine"}. Counted separately from the Counter so the two never mix together. The Box column is the slot in the machine.`}
+        </span>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h3>
+            {searching
+              ? "Found in every location"
+              : view === "counter"
+                ? "Counter"
+                : view === "free"
+                  ? "Free books"
+                  : machineCount > 1
+                    ? `Vending \u00b7 Machine ${activeMachine}`
+                    : "Vending"}
+          </h3>
+          <span className="row-value">{books.length}</span>
+        </div>
+        <div className="list-toolbar">
+          <input
+            className="search-input"
+            placeholder="Search book, game # or name — looks in every location"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {searching && (
+            <button className="btn btn-ghost btn-sm" onClick={() => setSearch("")}>
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table" id="counterTable">
+              <thead>
+                <tr>
+                  <th className="left">Box</th>
+                  <th className="left">Book #</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Sold</th>
+                  <th>$</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <TicketTableRows
+                  books={books}
+                  showLocation={searching}
+                  selectedDate={selectedDate}
+                  onReading={(bookNumber, v) => actions.setReading(bookNumber, selectedDate, v)}
+                  onOpenActions={openBookActions}
+                  onSlot={(bookNumber, slot) => actions.setBookSlot(bookNumber, slot)}
+                  onInvalidReading={showToast}
+                  inputRefs={inputRefs}
+                  onFocusRow={(bookNumber) => {
+                    focusedBookRef.current = bookNumber;
+                  }}
+                  onBlurRow={() => {
+                    focusedBookRef.current = null;
+                  }}
+                />
+              </tbody>
+            </table>
+          </div>
+          {books.length === 0 && (
+            <div className="empty-state">
+              <span className="glyph">&#127915;</span>
+              <p>
+                No books on the counter yet.
+                <br />
+                Activate one from the Safe to start selling.
+              </p>
+            </div>
+          )}
+        </div>
+        <div className="totals-row">
+          <span>{searching ? "Sold today, matches shown" : "Total Sold Today"}</span>
+          <span className="val">
+            {money(
+              searching
+                ? totalDollarsForBooks(books, selectedDate)
+                : totalDollarsForBooks(
+                    view === "counter" ? counterBooks(data, selectedDate) : view === "free" ? freeBooks(data) : vendingBooks(data, activeMachine, selectedDate),
+                    selectedDate
+                  )
+            )}
+          </span>
+        </div>
+      </div>
+      <div className="action-bar">
+        <button
+          className="btn btn-gold btn-block"
+          onClick={() => onActivate(view, view === "vending" ? activeMachine : undefined)}
+        >
+          + Activate to {view === "counter" ? "Counter" : view === "free" ? "Free Book" : machineCount > 1 ? `Machine ${activeMachine}` : "Vending"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function ReceivePanel({ active, onReceive, onActivate }: { active: boolean; onReceive: () => void; onActivate: () => void }) {
+  const { data, selectedDate, openBookActions } = useLottery();
+  const safe = safeBooks(data);
+
+  return (
+    <section className={`panel${active ? " active" : ""}`} id="panel-receive">
+      <h2 className="col-title">Safe &amp; Receive</h2>
+      <div className="helper-banner">
+        <span>&#9432;</span>
+        <span>Add each book you received today. It goes straight into the Safe, ready to Activate whenever you put it on the counter.</span>
+      </div>
+      <div className="card">
+        <div className="stat-big">
+          <span className="label">Books Received Today</span>
+          <span className="value">{receivedTodayCount(data, selectedDate)}</span>
+        </div>
+        <div className="card-body" style={{ paddingTop: 0 }}>
+          <ReadonlyRow label="Value received today" value={money(receivedTodayValue(data, selectedDate))} />
+        </div>
+        <div className="action-bar">
+          <button className="btn btn-gold btn-block" onClick={onReceive}>
+            + Add a Book
+          </button>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h3>Safe</h3>
+          <span className="row-value">{safe.length} books</span>
+        </div>
+        <div className="list-toolbar">
+          <button className="btn btn-gold btn-sm" onClick={onActivate}>
+            + Activate
+          </button>
+        </div>
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table" id="safeTable">
+              <thead>
+                <tr>
+                  <th className="left">Book #</th>
+                  <th>Rcvd</th>
+                  <th>$$</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {safe.map((b) => (
+                  <tr key={b.bookNumber}>
+                    <td className="left">
+                      <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
+                      {bookLabel(b)}
+                      {b.dateReceived === selectedDate && <span className="badge-day badge-rcv" title="Received today">R</span>}
+                    </td>
+                    <td>{fmtDate(b.dateReceived)}</td>
+                    <td>{money(b.totalValue)}</td>
+                    <td>
+                      <button className="chevron" onClick={() => openBookActions(b.bookNumber)}>
+                        &#8942;
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {safe.length === 0 && (
+            <div className="empty-state">
+              <span className="glyph">&#128274;</span>
+              <p>Safe is empty — received books land here.</p>
+            </div>
+          )}
+        </div>
+        {/* What the safe is worth. Without it the only way to know was to add
+            up the column by eye, and it's the number the weekly count is
+            checked against. */}
+        <div className="totals-row">
+          <span>Total in Safe</span>
+          <span className="val">{money(safe.reduce((t, b) => t + Number(b.totalValue || 0), 0))}</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function ReturnPanel({ active, onReturn }: { active: boolean; onReturn: () => void }) {
+  const { data, selectedDate } = useLottery();
+  return (
+    <section className={`panel${active ? " active" : ""}`} id="panel-return">
+      <h2 className="col-title">Return</h2>
+      <div className="helper-banner">
+        <span>&#9432;</span>
+        <span>Return a book to Lotto — from the Safe (unopened, full credit) or the Counter (partly sold, prorated credit).</span>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h3>Partial Books Returned</h3>
+        </div>
+        <div className="card-body">
+          <ReadonlyRow label="Count" value={String(partialReturnTodayCount(data, selectedDate))} />
+          <ReadonlyRow label="Value" value={money(partialReturnTodayValue(data, selectedDate))} />
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h3>Full Books Returned</h3>
+        </div>
+        <div className="card-body">
+          <ReadonlyRow label="Count" value={String(fullReturnTodayCount(data, selectedDate))} />
+          <ReadonlyRow label="Value" value={money(fullReturnTodayValue(data, selectedDate))} />
+        </div>
+        <div className="action-bar">
+          <button className="btn btn-gold btn-block" onClick={onReturn}>
+            &#8630; Return a Book
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

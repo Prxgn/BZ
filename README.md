@@ -1,36 +1,74 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Ticket Ledger
 
-## Getting Started
+Back-office software for convenience stores and gas stations: lottery
+reconciliation, register close-outs, fuel, invoices, sales tax, and an
+employee task/messaging side.
 
-First, run the development server:
+Built with Next.js 16 (App Router), Prisma 7 against Neon Postgres, and
+deployed on Vercel.
+
+## Running it
 
 ```bash
+npm install
+cp .env.example .env     # then fill in the two values below
+npx prisma migrate deploy
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`.env` needs:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | What it is |
+| --- | --- |
+| `DATABASE_URL` | Neon **pooled** connection string — used by the app |
+| `DIRECT_DATABASE_URL` | Neon **direct** connection string — used by migrations only |
+| `AUTH_SECRET` | Any long random string; signs the session cookie |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+No credentials live in this repository. The seed scripts read passwords from
+the environment and refuse to run without them.
 
-## Learn More
+## The build gate
 
-To learn more about Next.js, take a look at the following resources:
+`npm run build` runs `scripts/check.ts` before Next compiles anything, and
+fails the build if any check fails. It is not a unit-test suite — it pins the
+things that have actually broken in this codebase:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- the lottery money math (sold = end − start, cost-to-retail COGS, debits
+  subtracted exactly once, free books excluded from cash but not inventory)
+- barcode parsing per state, including learned layouts and validation suffixes
+- role enforcement: every API route is scanned for a session guard that
+  receives the request, and for scoping to `session.storeId`
+- the invariants that keep a store reachable — a store can never be left
+  without an enabled owner
+- attachment handling: declared file types are checked against the file's own
+  signature, and attachment bytes are authorised through their conversation
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+npm run check
+```
 
-## Deploy on Vercel
+## Layout
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+app/api/          route handlers, one directory per resource
+lib/auth/         sessions, password hashing, the role policy, staff rules
+lib/lottery/      derived lottery maths and barcode scanning
+lib/inbox/        tasks, messages, attachments, record snapshots
+lib/pos/          register-format adapters and detection
+components/       UI, grouped by module
+prisma/           schema and migrations
+scripts/check.ts  the build gate
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Notes on a few decisions
+
+**Money is `Float` today.** It should be `Decimal`; migrating means touching
+74 columns with live data on them.
+
+**Message attachments are stored in Postgres.** Deliberate and temporary — the
+app stores no files elsewhere yet, and a photo of a till slip is worth more
+than the tidiness of object storage. Size-capped, downscaled client-side, and
+the `data` column is never selected outside the download route.
+
+**Tenant isolation is enforced in application code**, verified by the build
+gate rather than by database row-level security.

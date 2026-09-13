@@ -1,0 +1,677 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useLottery } from "./context";
+import {
+  computeWeekTotals,
+  counterBooks,
+  freeBooks,
+  vendingBooks,
+  whereLabel,
+  currentPosition,
+  fmtDate,
+  gameSummaries,
+  getSettlementWeek,
+  isReportsStale,
+  money,
+  settlementWeeksList,
+  soldPctOf,
+  topSellingGames30,
+  totalLiability,
+} from "@/lib/lottery/logic";
+import type { LotteryData } from "@/lib/lottery/types";
+
+// Books actively out selling — used everywhere the Office reports need
+// "everything currently in the field", as opposed to the Daily tabs which
+// keep each channel's own totals separate. Free books belong here: they are
+// out and selling. What they are NOT is settleable, which is a separate
+// question the settlement flag below asks on its own.
+function activeBooks(data: LotteryData) {
+  return [...counterBooks(data), ...vendingBooks(data), ...freeBooks(data)];
+}
+
+export function SettlementPanel({ onAddAdjustment }: { onAddAdjustment: () => void }) {
+  const { data, actions } = useLottery();
+  const weeks = useMemo(() => settlementWeeksList(data).slice().reverse(), [data]);
+  const commissionPct = Math.round((Number(data.commissionRate) || 0) * 100);
+
+  const pending = useMemo(() => {
+    const weekPending = weeks.filter((ws) => !getSettlementWeek(data, ws).settled).length;
+    const adjPending = data.settlements.filter((s) => !s.settled).length;
+    return weekPending + adjPending;
+  }, [data, weeks]);
+
+  // A free book is never settled, so it can't be "not yet settled" — leaving
+  // it in made the review list permanently nag about books nothing is owed on.
+  const flagged = activeBooks(data).filter((b) => soldPctOf(b) >= 80 && !b.settled && b.status !== "free");
+
+  return (
+    <section className="office-panel active" id="office-settlement">
+      <div className="helper-banner">
+        <span>&#9432;</span>
+        <span>
+          Weekly settlement periods (Sun–Sat), computed from your online + instant lottery activity, net of a <span>{commissionPct}%</span>{" "}
+          commission. Mark a period Settled once you&apos;ve paid or been paid by the state.
+        </span>
+      </div>
+      {flagged.length > 0 && (
+        <div className="alert-banner">
+          <span>&#9888;</span>
+          <span>
+            {flagged.length} book{flagged.length === 1 ? " is" : "s are"} 80%+ sold and not yet settled — review in Manage Books.
+          </span>
+        </div>
+      )}
+      <div className="card">
+        <div className="card-head">
+          <h3>Settlement Periods</h3>
+          <span className="row-value">{pending} pending</span>
+        </div>
+        <div className="card-body tight">
+          {weeks.map((ws) => {
+            const t = computeWeekTotals(data, ws);
+            const status = getSettlementWeek(data, ws);
+            return (
+              <div className="settlement-row" key={ws}>
+                <div className="sr-top">
+                  <span className="sr-period">
+                    {fmtDate(t.start)} – {fmtDate(t.end)}
+                  </span>
+                  <span className="sr-amt">{money(t.amountOwed)}</span>
+                </div>
+                <div className="sr-sub">
+                  <span>
+                    Online {money(t.online)} + Instant {money(t.instant)} − Comm. {money(t.commission)}
+                  </span>
+                  <span className={`sr-status ${status.settled ? "settled" : "pending"}`}>{status.settled ? "Settled" : "Pending"}</span>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    className={`btn btn-sm ${status.settled ? "btn-ghost" : "btn-gold"}`}
+                    onClick={() => actions.toggleSettlementWeek(ws, !status.settled)}
+                  >
+                    {status.settled ? "Reopen" : "Mark Settled"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {data.settlements
+            .slice()
+            .sort((a, b) => String(b.start || "").localeCompare(String(a.start || "")))
+            .map((s) => {
+              return (
+                <div className="settlement-row" key={s.id}>
+                  <div className="sr-top">
+                    <span className="sr-period">
+                      {fmtDate(s.start)} – {fmtDate(s.end)} <em style={{ fontStyle: "normal", color: "var(--ink-soft)", fontSize: 11 }}>(adj.)</em>
+                    </span>
+                    <span className="sr-amt">{money(s.amount)}</span>
+                  </div>
+                  <div className="sr-sub">
+                    <span>{s.note || "Manual adjustment"}</span>
+                    <span className={`sr-status ${s.settled ? "settled" : "pending"}`}>{s.settled ? "Settled" : "Pending"}</span>
+                  </div>
+                  <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
+                    <button
+                      className={`btn btn-sm ${s.settled ? "btn-ghost" : "btn-gold"}`}
+                      onClick={() => actions.toggleSettlementAdjustment(s.id, !s.settled)}
+                    >
+                      {s.settled ? "Reopen" : "Mark Settled"}
+                    </button>
+                    <button className="btn btn-sm btn-danger" onClick={() => actions.removeSettlementAdjustment(s.id)}>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          {weeks.length === 0 && data.settlements.length === 0 && (
+            <div className="empty-state">
+              <span className="glyph">&#128179;</span>
+              <p>No settlement periods yet — they appear automatically once you have daily activity.</p>
+            </div>
+          )}
+        </div>
+        <div className="action-bar">
+          <button className="btn btn-gold btn-block" onClick={onAddAdjustment}>
+            + Add Adjustment
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function ManageBooksPanel() {
+  const { data, openBookActions } = useLottery();
+  const [search, setSearch] = useState("");
+  const [gameFilter, setGameFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const games = useMemo(() => Array.from(new Set(data.books.map((b) => b.gameNumber).filter(Boolean))).sort(), [data.books]);
+
+  const books = useMemo(() => {
+    let list = data.books;
+    // Free and vending books are in the field too — hiding them behind "Show
+    // All" alongside sold/returned implied they were finished with.
+    if (!showAll) list = list.filter((b) => b.status === "safe" || b.status === "counter" || b.status === "vending" || b.status === "free");
+    const term = search.toLowerCase();
+    if (term) list = list.filter((b) => b.bookNumber.toLowerCase().includes(term) || (b.gameNumber || "").toLowerCase().includes(term) || (b.gameName || "").toLowerCase().includes(term));
+    if (gameFilter) list = list.filter((b) => b.gameNumber === gameFilter);
+    if (dateFilter) list = list.filter((b) => b.dateReceived === dateFilter);
+    return list.map((b) => ({ ...b, soldPct: soldPctOf(b) })).sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
+  }, [data.books, search, gameFilter, dateFilter, showAll]);
+
+  return (
+    <section className="office-panel active" id="office-manage">
+      <GameCatalogPanel />
+      <VendingMachineSetting />
+      <div className="helper-banner">
+        <span>&#9432;</span>
+        <span>Search every book ever received, filter by date or game.</span>
+      </div>
+      <div className="card">
+        <div className="list-toolbar">
+          <input className="search-input" placeholder="Search book # or game" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <div className="filter-bar">
+          <select value={gameFilter} onChange={(e) => setGameFilter(e.target.value)}>
+            <option value="">All games</option>
+            {games.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+          <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} />
+          <label className="chk">
+            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show All (incl. sold/returned)
+          </label>
+        </div>
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table" id="mgTable">
+              <thead>
+                <tr>
+                  <th>Book #</th>
+                  <th>Game #</th>
+                  <th>Name</th>
+                  <th>Price</th>
+                  <th>Status</th>
+                  <th>Received</th>
+                  <th>Sold %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {books.map((b) => {
+                  // Vending books were excluded here, so a machine book at
+                  // 90% never got flagged. Free books stay out on purpose:
+                  // there is nothing to settle on one.
+                  const badge80 = b.soldPct >= 80 && !b.settled && (b.status === "counter" || b.status === "vending");
+                  return (
+                    <tr key={b.bookNumber} className="clickable" onClick={() => openBookActions(b.bookNumber)}>
+                      <td>{b.bookNumber}</td>
+                      <td>{b.gameNumber || "—"}</td>
+                      <td>{b.gameName || "Untitled Game"}</td>
+                      <td>${b.price}</td>
+                      <td>
+                        {b.status}
+                        {badge80 && <span className="badge-80">80%+</span>}
+                        {b.settled && <span className="badge-settled">SET</span>}
+                      </td>
+                      <td>{b.dateReceived ? fmtDate(b.dateReceived) : "—"}</td>
+                      <td>{b.soldPct}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {books.length === 0 && (
+            <div className="empty-state">
+              <span className="glyph">&#128269;</span>
+              <p>No books match.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const REPORT_TABS = [
+  ["summary", "Summary"],
+  ["received", "Received"],
+  ["active", "Active"],
+  ["top", "Top Selling — 30 Days"],
+  ["settled", "Settled (On Counter)"],
+] as const;
+
+export function ReportsPanel() {
+  const { data } = useLottery();
+  const [tab, setTab] = useState<(typeof REPORT_TABS)[number][0]>("summary");
+
+  let head: React.ReactNode = null;
+  let rows: React.ReactNode[] = [];
+
+  if (tab === "summary") {
+    head = (
+      <tr>
+        <th>Game #</th>
+        <th>Name</th>
+        <th>Price</th>
+        <th>Received</th>
+        <th>Activated</th>
+        <th>Settled</th>
+      </tr>
+    );
+    rows = gameSummaries(data).map((g) => (
+      <tr key={g.gameNumber + g.gameName}>
+        <td>{g.gameNumber}</td>
+        <td>{g.gameName}</td>
+        <td>${g.price}</td>
+        <td>{g.received}</td>
+        <td>{g.activated}</td>
+        <td>{g.settled}</td>
+      </tr>
+    ));
+  } else if (tab === "received") {
+    head = (
+      <tr>
+        <th>Book #</th>
+        <th>Game #</th>
+        <th>Name</th>
+        <th>Received</th>
+        <th>Value</th>
+      </tr>
+    );
+    rows = data.books
+      .filter((b) => b.dateReceived)
+      .sort((a, b) => String(b.dateReceived).localeCompare(String(a.dateReceived)))
+      .map((b) => (
+        <tr key={b.bookNumber}>
+          <td>{b.bookNumber}</td>
+          <td>{b.gameNumber || "—"}</td>
+          <td>{b.gameName || "Untitled Game"}</td>
+          <td>{fmtDate(b.dateReceived)}</td>
+          <td>{money(b.totalValue)}</td>
+        </tr>
+      ));
+  } else if (tab === "active") {
+    head = (
+      <tr>
+        <th>Book #</th>
+        <th>Where</th>
+        <th>Game #</th>
+        <th>Name</th>
+        <th>Activated</th>
+        <th>Sold</th>
+        <th>Left</th>
+      </tr>
+    );
+    rows = activeBooks(data).map((b) => {
+      const sold = currentPosition(b);
+      const left = Math.max(0, (b.ticketCount || 0) - sold);
+      return (
+        <tr key={b.bookNumber}>
+          <td>{b.bookNumber}</td>
+          <td>{whereLabel(b)}</td>
+          <td>{b.gameNumber || "—"}</td>
+          <td>{b.gameName || "Untitled Game"}</td>
+          <td>{b.dateActivated ? fmtDate(b.dateActivated) : "—"}</td>
+          <td>{sold}</td>
+          <td>{left}</td>
+        </tr>
+      );
+    });
+  } else if (tab === "top") {
+    head = (
+      <tr>
+        <th>Rank</th>
+        <th>Game #</th>
+        <th>Name</th>
+        <th>Price</th>
+        <th>Total Sold</th>
+      </tr>
+    );
+    rows = topSellingGames30(data).map((g, i) => (
+      <tr key={g.gameNumber + g.gameName}>
+        <td className="rank">#{i + 1}</td>
+        <td>{g.gameNumber}</td>
+        <td>{g.gameName}</td>
+        <td>${g.price}</td>
+        <td>{money(g.total)}</td>
+      </tr>
+    ));
+  } else if (tab === "settled") {
+    head = (
+      <tr>
+        <th>Book #</th>
+        <th>Where</th>
+        <th>Activated</th>
+        <th>Sold</th>
+        <th>Left</th>
+        <th>Sold %</th>
+      </tr>
+    );
+    rows = activeBooks(data).map((b) => {
+      const sold = currentPosition(b);
+      const total = b.ticketCount || 0;
+      const left = Math.max(0, total - sold);
+      const pct = soldPctOf(b);
+      return (
+        <tr key={b.bookNumber}>
+          <td>
+            {b.bookNumber}
+            {pct >= 80 && !b.settled && <span className="badge-80">80%+</span>}
+            {b.settled && <span className="badge-settled">SETTLED</span>}
+          </td>
+          <td>{whereLabel(b)}</td>
+          <td>{b.dateActivated ? fmtDate(b.dateActivated) : "—"}</td>
+          <td>{sold}</td>
+          <td>{left}</td>
+          <td>
+            <span className="progress-track">
+              <span className={`progress-fill${pct >= 80 ? " high" : ""}`} style={{ width: `${pct}%` }} />
+            </span>{" "}
+            {pct}%
+          </td>
+        </tr>
+      );
+    });
+  }
+
+  return (
+    <section className="office-panel active" id="office-reports">
+      {isReportsStale(data) && (
+        <div className="alert-banner">
+          <span>&#9888;</span>
+          <span>Today&apos;s scratch-off readings haven&apos;t been entered yet — Summary and Settled figures may be out of date.</span>
+        </div>
+      )}
+      <div className="liability-strip">
+        <div className="lbl">Total Lottery Liability / Exposure</div>
+        <div className="amt">{money(totalLiability(data))}</div>
+        <div className="sub">Unsold ticket value across every active &amp; safe book</div>
+      </div>
+      <div className="pill-tabs">
+        {REPORT_TABS.map(([key, label]) => (
+          <button key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="card">
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>{head}</thead>
+              <tbody>{rows}</tbody>
+            </table>
+          </div>
+          {rows.length === 0 && (
+            <div className="empty-state">
+              <span className="glyph">&#128202;</span>
+              <p>Nothing to show yet.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------
+   How many vending machines this store runs.
+--------------------------------------------------------- */
+// Lives in the Office rather than the daily screen: it's a property of the
+// store, set once, not something a clerk changes mid-count.
+function VendingMachineSetting() {
+  const { data, actions, showToast } = useLottery();
+  const count = Math.max(1, data.vendingMachines || 1);
+  const [busy, setBusy] = useState(false);
+
+  async function setCount(next: number) {
+    if (next < 1 || next > 20 || next === count) return;
+    // Removing a machine would strand any books sitting in it — they'd stay
+    // "in vending" with no tab to reach them.
+    if (next < count) {
+      const stranded = data.books.filter((b) => b.status === "vending" && (b.vendingMachine ?? 1) > next);
+      if (stranded.length > 0) {
+        showToast(
+          `Machine ${count} still has ${stranded.length} book${stranded.length === 1 ? "" : "s"} in it. Move or sell them out first.`
+        );
+        return;
+      }
+    }
+    setBusy(true);
+    const ok = await actions.setVendingMachines(next);
+    setBusy(false);
+    if (ok) showToast(next === 1 ? "Back to one vending machine" : `${next} vending machines`);
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Vending machines</h3>
+        <span className="row-value">{count}</span>
+      </div>
+      <div className="card-body">
+        <div className="stepper-row">
+          <button className="stepper-btn" disabled={busy || count <= 1} onClick={() => setCount(count - 1)} aria-label="One fewer machine">
+            &minus;
+          </button>
+          <span className="stepper-value">{count}</span>
+          <button className="stepper-btn" disabled={busy || count >= 20} onClick={() => setCount(count + 1)} aria-label="One more machine">
+            +
+          </button>
+        </div>
+        <p className="helper-inline">
+          {count === 1
+            ? "One machine, so Vending is a single list. Add another and each gets its own tab with its own count."
+            : `Vending shows ${count} tabs, one per machine. Books are counted per machine so two machines never pool into one number.`}
+        </p>
+        {count > 1 && (
+          <ul className="row-list">
+            {Array.from({ length: count }, (_, i) => i + 1).map((m) => {
+              const n = data.books.filter((b) => b.status === "vending" && (b.vendingMachine ?? 1) === m).length;
+              return (
+                <li key={m} className="row-item">
+                  <div className="row-top">
+                    <span className="row-game">
+                      <span className="gname">Machine {m}</span>
+                    </span>
+                    <span className="row-value">
+                      {n} book{n === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------
+   The store's scratch-off catalog.
+--------------------------------------------------------- */
+// Filling this in once is what makes scanning a two-second job: with the game
+// on file, a scan knows the name, the price and the book size, so the clerk
+// only says where it's going. Without it they type three fields on the first
+// book of every game.
+//
+// It's typed rather than looked up because no state lottery publishes a
+// machine-readable game list — Pennsylvania's site refuses automated requests
+// outright — so the store's own order paperwork is the authoritative source.
+function GameCatalogPanel() {
+  const { data, showToast } = useLottery();
+  const [open, setOpen] = useState(false);
+  const [paste, setPaste] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [games, setGames] = useState(() => Object.values(data.games));
+
+  const parsed = useMemo(() => parseGameRows(paste), [paste]);
+
+  async function save() {
+    if (parsed.rows.length === 0) return;
+    setBusy(true);
+    const res = await fetch("/api/lottery/games", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ games: parsed.rows }),
+    });
+    setBusy(false);
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(d.error || "Couldn't save those games");
+      return;
+    }
+    setGames(d.games ?? []);
+    setPaste("");
+    showToast(`${d.saved} game${d.saved === 1 ? "" : "s"} saved${d.rejected ? `, ${d.rejected} skipped` : ""}`);
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Game catalog</h3>
+        <span className="row-value">{games.length}</span>
+      </div>
+      <div className="card-body">
+        <p className="helper-inline">
+          Games on file fill themselves in when a ticket is scanned — name, price and book size — so the person at the
+          counter only taps where the book is going. Games also get added automatically the first time one is entered by
+          hand.
+        </p>
+
+        {!open ? (
+          <button className="btn btn-gold btn-block" onClick={() => setOpen(true)}>
+            Add games in bulk
+          </button>
+        ) : (
+          <>
+            <div className="form-field">
+              <label>Paste from your order sheet</label>
+              <textarea
+                rows={7}
+                value={paste}
+                disabled={busy}
+                placeholder={"1801, The Wizard of Oz, 1, 300\n1747, Jurassic Park, 10, 50"}
+                onChange={(e) => setPaste(e.target.value)}
+              />
+              <p className="helper-inline">
+                One game a line: <strong>game number, name, price, tickets in book</strong>. Commas or tabs both work,
+                so a spreadsheet column pastes straight in.
+              </p>
+            </div>
+
+            {paste.trim() !== "" && (
+              <div className="findings">
+                <div className={`finding finding-${parsed.bad.length > 0 ? "warning" : "info"}`}>
+                  <div className="finding-title">
+                    {parsed.rows.length} game{parsed.rows.length === 1 ? "" : "s"} ready
+                    {parsed.bad.length > 0 ? `, ${parsed.bad.length} line${parsed.bad.length === 1 ? "" : "s"} unreadable` : ""}
+                  </div>
+                  {parsed.rows.length > 0 && (
+                    <div className="finding-detail">
+                      {parsed.rows.slice(0, 3).map((r) => `${r.gameNumber} ${r.gameName} $${r.price} x${r.ticketCount}`).join(" · ")}
+                      {parsed.rows.length > 3 ? ` · +${parsed.rows.length - 3} more` : ""}
+                    </div>
+                  )}
+                  {parsed.bad.length > 0 && (
+                    <div className="finding-action">Skipping: {parsed.bad.slice(0, 3).join(" · ")}</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="toolbar-actions" style={{ marginTop: 10 }}>
+              <button className="btn btn-primary btn-sm" disabled={busy || parsed.rows.length === 0} onClick={save}>
+                {busy ? "Saving…" : `Save ${parsed.rows.length || ""} game${parsed.rows.length === 1 ? "" : "s"}`}
+              </button>
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setOpen(false); setPaste(""); }}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+
+        {games.length > 0 && (
+          <div className="table-scroll" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th className="left">Game</th>
+                  <th className="left">Name</th>
+                  <th>Price</th>
+                  <th>Tickets</th>
+                </tr>
+              </thead>
+              <tbody>
+                {games
+                  .slice()
+                  .sort((a, b) => a.gameNumber.localeCompare(b.gameNumber))
+                  .map((g) => (
+                    <tr key={g.gameNumber}>
+                      <td className="left">{g.gameNumber}</td>
+                      <td className="left">{g.gameName || "—"}</td>
+                      <td>${g.price}</td>
+                      <td>{g.ticketCount}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface GameRow {
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+}
+
+// Tolerant on purpose: this gets pasted from a spreadsheet, an email, or typed
+// by hand, and rejecting the whole block over one bad line would be useless.
+// Each line stands or falls on its own and the caller is told which failed.
+export function parseGameRows(text: string): { rows: GameRow[]; bad: string[] } {
+  const rows: GameRow[] = [];
+  const bad: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(/\t|,/).map((p) => p.trim());
+    if (parts.length < 4) {
+      bad.push(line.slice(0, 30));
+      continue;
+    }
+    const gameNumber = parts[0].replace(/\D/g, "");
+    const gameName = parts.slice(1, parts.length - 2).join(", ").trim();
+    const price = Number(parts[parts.length - 2].replace(/[^0-9.]/g, ""));
+    const ticketCount = Math.round(Number(parts[parts.length - 1].replace(/[^0-9]/g, "")));
+
+    if (!gameNumber || !Number.isFinite(price) || price <= 0 || !Number.isFinite(ticketCount) || ticketCount <= 0) {
+      bad.push(line.slice(0, 30));
+      continue;
+    }
+    // A repeated game number in one paste would save twice; keep the last.
+    if (seen.has(gameNumber)) {
+      const i = rows.findIndex((r) => r.gameNumber === gameNumber);
+      if (i >= 0) rows.splice(i, 1);
+    }
+    seen.add(gameNumber);
+    rows.push({ gameNumber, gameName, price, ticketCount });
+  }
+  return { rows, bad };
+}

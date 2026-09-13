@@ -1,0 +1,491 @@
+// Pure derived-data logic for the Lottery module, ported from
+// ticketledger_1.html's in-page <script> (same formulas, same edge cases —
+// see the original comments preserved below). Operates on a `LotteryData`
+// blob instead of a global `state` object so it can run on the server (API
+// routes) or the client (React) identically.
+
+import type {
+  LotteryData,
+  LotteryBook,
+  DailyReportRow,
+  SettlementWeekRow,
+} from "./types";
+import { emptyReport } from "./types";
+
+/* ---------------------------------------------------------
+   DATES
+--------------------------------------------------------- */
+export function isoDate(d: Date): string {
+  return (
+    d.getFullYear() +
+    "-" +
+    String(d.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(d.getDate()).padStart(2, "0")
+  );
+}
+export function todayStr(): string {
+  return isoDate(new Date());
+}
+export function addDays(dateStr: string, n: number): string {
+  const d = new Date(dateStr + "T12:00:00");
+  d.setDate(d.getDate() + n);
+  return isoDate(d);
+}
+export function fmtDate(dateStr: string): string {
+  const d = new Date(dateStr + "T12:00:00");
+  return d.getMonth() + 1 + "/" + d.getDate() + "/" + d.getFullYear();
+}
+export function startOfWeek(dateStr: string): string {
+  const d = new Date(dateStr + "T12:00:00");
+  d.setDate(d.getDate() - d.getDay()); // back up to Sunday
+  return isoDate(d);
+}
+
+/* ---------------------------------------------------------
+   FORMATTERS
+--------------------------------------------------------- */
+export function money(n: number | null | undefined): string {
+  n = Number(n) || 0;
+  const neg = n < 0;
+  const abs = Math.abs(n).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return neg ? "($" + abs + ")" : "$" + abs;
+}
+
+/* ---------------------------------------------------------
+   DERIVED DATA HELPERS
+--------------------------------------------------------- */
+export function getReport(data: LotteryData, date: string): DailyReportRow {
+  return data.reportsByDate[date] || emptyReport(date);
+}
+
+export function safeBooks(data: LotteryData): LotteryBook[] {
+  return data.books
+    .filter((b) => b.status === "safe")
+    .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
+}
+// A book that sold out is off the counter from the next day — but on the day
+// it ran out it still belongs in the list, because that day's last tickets are
+// real sales and the row is where their count and dollars are shown. Dropping
+// it immediately made the day's total disagree with the books that produced
+// it. Pass the date being viewed to include the ones that ended on it.
+// A sold-out book still belongs to the place it sold out in, which is what
+// vendingMachine records. Without that test it matched both lists at once and
+// a search across locations returned the same book twice.
+function soldOutOnDate(b: LotteryBook, soldOutOn?: string): boolean {
+  return b.status === "sold" && !!soldOutOn && b.dateSoldOut === soldOutOn;
+}
+export function counterBooks(data: LotteryData, soldOutOn?: string): LotteryBook[] {
+  return data.books
+    .filter((b) => b.status === "counter" || (soldOutOnDate(b, soldOutOn) && b.vendingMachine === null))
+    .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
+}
+// Books that are out and selling but not settled for in cash.
+export function freeBooks(data: LotteryData): LotteryBook[] {
+  return data.books
+    .filter((b) => b.status === "free")
+    .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
+}
+export function vendingBooks(data: LotteryData, machine?: number, soldOutOn?: string): LotteryBook[] {
+  return data.books
+    .filter((b) => b.status === "vending" || (soldOutOnDate(b, soldOutOn) && b.vendingMachine !== null))
+    // Machine 1 absorbs anything with no machine recorded — books activated
+    // before the store had more than one, which would otherwise disappear
+    // from every tab.
+    .filter((b) => machine === undefined || (b.vendingMachine ?? 1) === machine)
+    .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
+}
+
+function priorReading(book: LotteryBook, date: string): number {
+  const dates = Object.keys(book.readings).filter((d) => d < date).sort();
+  if (dates.length === 0) return book.activationStart || 0;
+  return book.readings[dates[dates.length - 1]];
+}
+export function readingOn(book: LotteryBook, date: string): number | null {
+  const v = book.readings[date];
+  return v === undefined ? null : v;
+}
+export function startFor(book: LotteryBook, date: string): number {
+  return priorReading(book, date);
+}
+export function soldFor(book: LotteryBook, date: string): number {
+  const end = readingOn(book, date);
+  if (end === null) return 0;
+  const diff = end - startFor(book, date);
+  return diff > 0 ? diff : 0;
+}
+export function dollarsFor(book: LotteryBook, date: string): number {
+  return soldFor(book, date) * (book.price || 0);
+}
+
+export interface ReadingHistoryRow {
+  date: string;
+  start: number;
+  end: number;
+  sold: number;
+}
+// Every reading ever taken on a book, in order, each with the number it
+// started that day on. This is the answer to "why does this row say what it
+// says" — the single question a counter row can't answer by itself, because
+// its Start comes from a day that isn't on screen.
+//
+// Walks once and carries the previous reading forward, rather than calling
+// startFor per row: startFor re-scans and re-sorts the whole readings map
+// every time, which on a book with a year of history is the same work over
+// and over inside a hover.
+export function readingHistory(book: LotteryBook): ReadingHistoryRow[] {
+  const dates = Object.keys(book.readings).sort();
+  let prev = book.activationStart || 0;
+  return dates.map((date) => {
+    const end = book.readings[date];
+    const row = { date, start: prev, end, sold: Math.max(0, end - prev) };
+    prev = end;
+    return row;
+  });
+}
+
+// How a book is written on the ticket and everywhere a person reads it:
+// the 4-digit game number, then the pack. The two are distinct fields — the
+// game says which ticket it is, the pack says which box of them — and joining
+// them into one opaque string is what made rows unidentifiable.
+export function bookLabel(book: { gameNumber?: string; bookNumber: string }): string {
+  return book.gameNumber ? `${book.gameNumber}-${book.bookNumber}` : book.bookNumber;
+}
+
+// Where a book physically is. One definition, because three panels were each
+// deciding it with their own ternary and a free book came out labelled
+// "Counter" in two of them.
+export function whereLabel(b: LotteryBook): string {
+  if (b.status === "vending") return b.vendingMachine && b.vendingMachine > 1 ? `Machine ${b.vendingMachine}` : "Vending";
+  if (b.status === "free") return "Free";
+  if (b.status === "safe") return "Safe";
+  if (b.status === "sold") return "Sold out";
+  if (b.status === "returned") return "Returned";
+  return "Counter";
+}
+
+// Rack order: books with a bin number first, in bin order, then everything
+// unassigned. `fallback` decides that tail — a book nobody has placed yet
+// still has to land somewhere predictable.
+export function bySlot(fallback: (a: LotteryBook, b: LotteryBook) => number) {
+  return (a: LotteryBook, b: LotteryBook): number => {
+    const sa = a.slot ?? null;
+    const sb = b.slot ?? null;
+    if (sa !== null && sb !== null && sa !== sb) return sa - sb;
+    if (sa !== null && sb === null) return -1;
+    if (sa === null && sb !== null) return 1;
+    return fallback(a, b);
+  };
+}
+
+// Most recent ticket reading ever logged for a book, regardless of date —
+// i.e. how far into the book selling has actually gotten. A book still in
+// the Safe (never activated) is at position 0.
+export function currentPosition(book: LotteryBook): number {
+  const dates = Object.keys(book.readings).sort();
+  if (dates.length === 0) return book.activationStart || 0;
+  return book.readings[dates[dates.length - 1]];
+}
+// Dollar value of the tickets still unsold in a book right now — this is
+// what you actually get credit for on a return, not the book's full face
+// value (that would overcredit a book that's already partly sold).
+export function remainingValue(book: LotteryBook): number {
+  const remaining = Math.max(0, (book.ticketCount || 0) - currentPosition(book));
+  return remaining * (book.price || 0);
+}
+
+// Sums a specific list of books (e.g. just Counter, or just Vending) —
+// unlike instantSalesTodayTotal (which totals every non-safe book for the
+// Report tab's overall Cash Balance), this keeps each location's own footer
+// scoped to only its own books.
+export function totalDollarsForBooks(books: LotteryBook[], date: string): number {
+  return books.reduce((s, b) => s + dollarsFor(b, date), 0);
+}
+
+// Cash-settled instant sales: what the store owes on. A free book sells real
+// tickets, but the store never pays for them, so its dollars must not reach a
+// settlement total. They are reported separately by freeSalesTodayTotal and
+// added back wherever the question is about inventory rather than cash.
+export function instantSalesTodayTotal(data: LotteryData, date: string): number {
+  let total = 0;
+  data.books
+    .filter((b) => b.status !== "safe" && b.status !== "free")
+    .forEach((b) => {
+      if (b.readings[date] !== undefined) total += dollarsFor(b, date);
+    });
+  return total;
+}
+// Face value of tickets sold out of free books. Not money owed — shown so the
+// count is visible rather than silently missing.
+export function freeSalesTodayTotal(data: LotteryData, date: string): number {
+  let total = 0;
+  data.books
+    .filter((b) => b.status === "free")
+    .forEach((b) => {
+      if (b.readings[date] !== undefined) total += dollarsFor(b, date);
+    });
+  return total;
+}
+export function receivedTodayValue(data: LotteryData, date: string): number {
+  return data.books
+    .filter((b) => b.dateReceived === date)
+    .reduce((s, b) => s + Number(b.totalValue || 0), 0);
+}
+export function receivedTodayCount(data: LotteryData, date: string): number {
+  return data.books.filter((b) => b.dateReceived === date).length;
+}
+export function activatedTodayCount(data: LotteryData, date: string): number {
+  return data.books.filter((b) => b.dateActivated === date).length;
+}
+// A return is "full" if the book hadn't sold any tickets yet (still had its
+// full face value), and "partial" if some tickets had already sold before
+// it came back — same credit formula either way (remaining tickets ×
+// price), just filed under a different bucket.
+export function isFullReturn(b: LotteryBook): boolean {
+  return (b.returnType || "full") === "full";
+}
+export function fullReturnTodayValue(data: LotteryData, date: string): number {
+  return data.books
+    .filter((b) => b.dateReturned === date && isFullReturn(b))
+    .reduce((s, b) => s + Number(b.returnValue != null ? b.returnValue : b.totalValue || 0), 0);
+}
+export function fullReturnTodayCount(data: LotteryData, date: string): number {
+  return data.books.filter((b) => b.dateReturned === date && isFullReturn(b)).length;
+}
+export function partialReturnTodayValue(data: LotteryData, date: string): number {
+  return data.books
+    .filter((b) => b.dateReturned === date && !isFullReturn(b))
+    .reduce((s, b) => s + Number(b.returnValue != null ? b.returnValue : 0), 0);
+}
+export function partialReturnTodayCount(data: LotteryData, date: string): number {
+  return data.books.filter((b) => b.dateReturned === date && !isFullReturn(b)).length;
+}
+
+/* ---------------------------------------------------------
+   LOTTERY OFFICE HELPERS (Settlement / Manage Books / Reports)
+--------------------------------------------------------- */
+export function tierClass(price: number): string {
+  const p = Number(price) || 0;
+  if (p >= 50) return "tier-50";
+  if (p >= 30) return "tier-30";
+  if (p >= 20) return "tier-20";
+  if (p >= 10) return "tier-10";
+  if (p >= 5) return "tier-5";
+  if (p >= 3) return "tier-3";
+  if (p >= 2) return "tier-2";
+  return "tier-1";
+}
+// How far into a book selling has gotten, as a 0-100 percent (clamped).
+export function soldPctOf(b: LotteryBook): number {
+  const total = b.ticketCount || 0;
+  if (total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((currentPosition(b) / total) * 100)));
+}
+// Debits are card payments already counted inside grossSales, so they come
+// back out: the register rang them, but that money is not in the drawer.
+// Subtracted here once, and the cash balance reads this — never both.
+export function onlineNetForDate(data: LotteryData, date: string): number {
+  const rep = getReport(data, date);
+  return (
+    Number(rep.grossSales || 0) -
+    Number(rep.cancels || 0) -
+    Number(rep.debits || 0) -
+    Number(rep.paysOnline || 0) -
+    Number(rep.couponCash || 0) -
+    Number(rep.discounts || 0)
+  );
+}
+export function instantNetForDate(data: LotteryData, date: string): number {
+  const rep = getReport(data, date);
+  return instantSalesTodayTotal(data, date) - Number(rep.paysInstant || 0);
+}
+
+// Every distinct week (by its Sunday) that has any recorded activity — a
+// started day, a book event, or a daily report entry.
+export function settlementWeeksList(data: LotteryData): string[] {
+  const active = new Set<string>();
+  Object.values(data.reportsByDate).forEach((r) => {
+    if (r.dayStarted) active.add(r.date);
+  });
+  Object.keys(data.reportsByDate).forEach((d) => active.add(d));
+  data.books.forEach((b) => {
+    [b.dateReceived, b.dateActivated, b.dateReturned, b.dateSoldOut].forEach((d) => {
+      if (d) active.add(d);
+    });
+  });
+  const weeks = new Set<string>();
+  active.forEach((d) => weeks.add(startOfWeek(d)));
+  return Array.from(weeks).sort();
+}
+export interface WeekTotals {
+  start: string;
+  end: string;
+  online: number;
+  instant: number;
+  gross: number;
+  commission: number;
+  amountOwed: number;
+}
+export function computeWeekTotals(data: LotteryData, weekStart: string): WeekTotals {
+  const end = addDays(weekStart, 6);
+  let online = 0,
+    instant = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(weekStart, i);
+    online += onlineNetForDate(data, d);
+    instant += instantNetForDate(data, d);
+  }
+  const gross = online + instant;
+  const commission = gross * (Number(data.commissionRate) || 0);
+  return { start: weekStart, end, online, instant, gross, commission, amountOwed: gross - commission };
+}
+
+function gameKey(b: LotteryBook): string {
+  return b.gameNumber ? "g:" + b.gameNumber : "n:" + (b.gameName || "unknown");
+}
+export interface GameSummary {
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  received: number;
+  activated: number;
+  settled: number;
+}
+export function gameSummaries(data: LotteryData): GameSummary[] {
+  const map: Record<string, GameSummary> = {};
+  data.books.forEach((b) => {
+    const key = gameKey(b);
+    if (!map[key]) {
+      map[key] = {
+        gameNumber: b.gameNumber || "—",
+        gameName: b.gameName || "Untitled Game",
+        price: b.price || 0,
+        received: 0,
+        activated: 0,
+        settled: 0,
+      };
+    }
+    map[key].received++;
+    if (b.dateActivated) map[key].activated++;
+    if (b.settled) map[key].settled++;
+  });
+  return Object.values(map).sort((a, b) => String(a.gameNumber).localeCompare(String(b.gameNumber)));
+}
+export interface TopSellingGame {
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  total: number;
+}
+export function topSellingGames30(data: LotteryData): TopSellingGame[] {
+  const since = addDays(todayStr(), -30);
+  const map: Record<string, TopSellingGame> = {};
+  data.books.forEach((b) => {
+    Object.keys(b.readings).forEach((d) => {
+      if (d < since) return;
+      const sold = soldFor(b, d);
+      if (sold <= 0) return;
+      const key = gameKey(b);
+      if (!map[key]) {
+        map[key] = { gameNumber: b.gameNumber || "—", gameName: b.gameName || "Untitled Game", price: b.price || 0, total: 0 };
+      }
+      map[key].total += sold * (b.price || 0);
+    });
+  });
+  return Object.values(map).sort((a, b) => b.total - a.total);
+}
+export function totalLiability(data: LotteryData): number {
+  return data.books
+    .filter((b) => b.status === "safe" || b.status === "counter" || b.status === "vending")
+    .reduce((s, b) => s + remainingValue(b), 0);
+}
+// Flags the Reports panel as possibly out of date: today's day has been
+// started but at least one counter/vending book has no reading logged yet
+// today.
+export function isReportsStale(data: LotteryData): boolean {
+  const today = todayStr();
+  const rep = data.reportsByDate[today];
+  if (!rep || !rep.dayStarted) return true;
+  const active = [...counterBooks(data), ...vendingBooks(data), ...freeBooks(data)];
+  return active.length > 0 && !active.some((b) => readingOn(b, today) !== null);
+}
+
+// Every book that is out selling but has no reading filed for this date.
+// This is what the close-of-day check asks about: a book nobody counted is
+// indistinguishable from a book that sold nothing, and the difference is real
+// money.
+export function booksMissingReading(data: LotteryData, date: string): LotteryBook[] {
+  return [...counterBooks(data), ...vendingBooks(data), ...freeBooks(data)].filter(
+    (b) => readingOn(b, date) === null
+  );
+}
+
+// Earliest date we have any real data for — the wall the backward walk
+// stops at, so it can never recurse past the start of actual inventory.
+function earliestAnchorDate(data: LotteryData): string {
+  const dates = data.books.map((b) => b.dateReceived).filter(Boolean);
+  if (dates.length === 0) return todayStr();
+  dates.sort();
+  return dates[0];
+}
+
+export function beginForDate(data: LotteryData, date: string, cache?: Map<string, number>): number {
+  const rep = data.reportsByDate[date];
+  if (rep && rep.beginOverride !== null && rep.beginOverride !== undefined) {
+    return Number(rep.beginOverride);
+  }
+  const anchor = earliestAnchorDate(data);
+  if (date <= anchor) return 0;
+  return endForDate(data, addDays(date, -1), cache);
+}
+
+// Walks forward day-by-day from the anchor date up to the requested date,
+// computing End for each day along the way (using a cache so repeated calls
+// in one render don't recompute the same chain). Deliberately a loop, not
+// recursion — a date picker can jump decades away in one click. A day-count
+// cap is a last-resort safety valve against pathological jumps.
+const DATE_WALK_CAP = 20000; // ~54 years
+export function endForDate(data: LotteryData, date: string, cache: Map<string, number> = new Map()): number {
+  const anchor = earliestAnchorDate(data);
+  if (date < anchor) return 0; // nothing tracked before the very first book ever received
+  if (cache.has(date)) return cache.get(date)!;
+
+  let cursor = anchor;
+  let runningBegin = 0;
+  let currentEnd = 0;
+  let steps = 0;
+
+  while (steps < DATE_WALK_CAP) {
+    steps++;
+    if (cache.has(cursor)) {
+      currentEnd = cache.get(cursor)!;
+    } else {
+      const rep = data.reportsByDate[cursor];
+      const override = rep && rep.beginOverride !== null && rep.beginOverride !== undefined ? Number(rep.beginOverride) : null;
+      const begin = override !== null ? override : runningBegin;
+      const received = receivedTodayValue(data, cursor);
+      // Inventory, not cash: a ticket sold from a free book has still left
+      // the store, so it has to come off the value on hand.
+      const sold = instantSalesTodayTotal(data, cursor) + freeSalesTodayTotal(data, cursor);
+      const returnFull = fullReturnTodayValue(data, cursor);
+      const returnPart = partialReturnTodayValue(data, cursor);
+      currentEnd = begin + received - returnPart - returnFull - sold;
+      cache.set(cursor, currentEnd);
+    }
+    if (cursor === date) break;
+    runningBegin = currentEnd;
+    cursor = addDays(cursor, 1);
+  }
+  return currentEnd;
+}
+
+export function isDayStarted(data: LotteryData, date: string): boolean {
+  return !!data.reportsByDate[date]?.dayStarted;
+}
+
+export function getSettlementWeek(data: LotteryData, weekStart: string): SettlementWeekRow {
+  return data.settlementWeeks[weekStart] || { weekStart, settled: false, dateSettled: null };
+}

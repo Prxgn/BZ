@@ -1,0 +1,292 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LotteryData } from "@/lib/lottery/types";
+import { LotteryApp } from "./LotteryApp";
+import { Overlay, Toast } from "./primitives";
+import { MODULES } from "@/lib/lottery/modules";
+import { canSeeModule } from "@/lib/auth/policy";
+import { LockedModule } from "../modules/LockedModule";
+import { logout } from "@/lib/lottery/client";
+import { PosModule } from "../pos/PosModule";
+import { SetupModule } from "../modules/SetupModule";
+import { DailyModule } from "../modules/DailyModule";
+import { InboxModule } from "../modules/InboxModule";
+import { ReportModule } from "../modules/ReportModule";
+import { BankModule, DocumentsModule, ScanDataModule, MultiStoreModule, AccountModule } from "../modules/MiscModules";
+import { ShiftModule, FuelModule, PriceBookModule } from "../modules/ShiftModule";
+import { JobberModule, InvoiceModule } from "../modules/JobberModule";
+import { TaxModule } from "../modules/TaxModule";
+
+type LayoutMode = "sidebar" | "dashboard";
+const LAYOUT_KEY = "tl.layout";
+
+function NavButtons({
+  selected,
+  onSelect,
+  role,
+  badges,
+}: {
+  selected: string;
+  onSelect: (id: string) => void;
+  role: "OWNER" | "CLERK";
+  badges?: Record<string, number>;
+}) {
+  return (
+    <>
+      {MODULES.map((m) => {
+        const locked = !canSeeModule(role, m.id);
+        const badge = badges?.[m.id] ?? 0;
+        return (
+          <button
+            key={m.id}
+            className={`${selected === m.id ? "active" : ""}${locked ? " nav-locked" : ""}`}
+            onClick={() => onSelect(m.id)}
+            title={locked ? `${m.label} is manager-only` : undefined}
+          >
+            {m.label}
+            {/* A task nobody knows about is the same as no task at all, so the
+                count has to be visible without opening anything. */}
+            {badge > 0 && <span className="nav-badge">{badge}</span>}
+            {locked && <span className="nav-lock" aria-label="locked">&#128274;</span>}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+export function AppShell({
+  initialData,
+  userEmail,
+  role,
+}: {
+  initialData: LotteryData;
+  userEmail: string;
+  role: "OWNER" | "CLERK";
+}) {
+  const [selected, setSelected] = useState("lottery");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [layout, setLayout] = useState<LayoutMode>("sidebar");
+  const current = MODULES.find((m) => m.id === selected) ?? MODULES[0];
+
+  const [inboxCount, setInboxCount] = useState(0);
+  const refreshInbox = useCallback(async () => {
+    try {
+      const res = await fetch("/api/inbox");
+      if (!res.ok) return;
+      const d = await res.json();
+      setInboxCount((d.unreadTotal ?? 0) + (d.openTaskCount ?? 0));
+    } catch {
+      // A failed poll is not worth a toast: the badge just stays as it was.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshInbox();
+    // Two minutes. Often enough that a task set at the office shows up on the
+    // counter within a shift, rare enough that it costs nothing.
+    const t = setInterval(() => void refreshInbox(), 120_000);
+    return () => clearInterval(t);
+  }, [refreshInbox]);
+
+  // Coming back to the tab is the moment someone is actually looking.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshInbox();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [refreshInbox]);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Layout is a per-person preference, not a store setting — two people
+  // sharing one login can still each get the view they prefer.
+  useEffect(() => {
+    const saved = window.localStorage.getItem(LAYOUT_KEY);
+    if (saved === "sidebar" || saved === "dashboard") setLayout(saved);
+  }, []);
+
+  const setLayoutMode = useCallback((mode: LayoutMode) => {
+    setLayout(mode);
+    window.localStorage.setItem(LAYOUT_KEY, mode);
+  }, []);
+
+  function renderModule() {
+    // The API refuses these paths anyway; this stops the component from
+    // mounting and firing requests that would only 403.
+    if (!canSeeModule(role, selected)) {
+      return <LockedModule moduleId={selected} label={current.label} />;
+    }
+    switch (selected) {
+      case "inbox":
+        return <InboxModule onToast={showToast} onCountsChanged={refreshInbox} />;
+      case "pos":
+        return <PosModule onToast={showToast} />;
+      case "setup":
+        return <SetupModule onToast={showToast} />;
+      case "daily":
+        return <DailyModule onToast={showToast} />;
+      case "monthly":
+        return <ReportModule mode="monthly" onToast={showToast} />;
+      case "report":
+        return <ReportModule mode="report" onToast={showToast} />;
+      case "inventory":
+        return <ReportModule mode="inventory" onToast={showToast} />;
+      case "tax":
+        return <TaxModule onToast={showToast} />;
+      case "shifts":
+        return <ShiftModule onToast={showToast} />;
+      case "fuel":
+        return <FuelModule onToast={showToast} />;
+      case "pricebook":
+        return <PriceBookModule onToast={showToast} />;
+      case "jobber":
+        return <JobberModule onToast={showToast} />;
+      case "invoices":
+        return <InvoiceModule onToast={showToast} />;
+      case "bank":
+        return <BankModule onToast={showToast} />;
+      case "documents":
+        return <DocumentsModule onToast={showToast} />;
+      case "scandata":
+        return <ScanDataModule onToast={showToast} />;
+      case "multistore":
+        return <MultiStoreModule storeName={initialData.storeName} />;
+      case "account":
+        return <AccountModule userEmail={userEmail} onToast={showToast} />;
+      default:
+        return null;
+    }
+  }
+
+  const body =
+    selected === "lottery" ? (
+      <LotteryApp initialData={initialData} />
+    ) : (
+      <div className="module-body">
+        <h1 className="module-title">{current.label}</h1>
+        {renderModule()}
+      </div>
+    );
+
+  const layoutToggle = (
+    <div className="layout-toggle" role="group" aria-label="Layout">
+      <button
+        className={layout === "sidebar" ? "on" : ""}
+        onClick={() => setLayoutMode("sidebar")}
+        aria-pressed={layout === "sidebar"}
+        title="Sidebar layout"
+      >
+        Sidebar
+      </button>
+      <button
+        className={layout === "dashboard" ? "on" : ""}
+        onClick={() => setLayoutMode("dashboard")}
+        aria-pressed={layout === "dashboard"}
+        title="Dashboard layout"
+      >
+        Dashboard
+      </button>
+    </div>
+  );
+
+  const signedIn = (
+    <>
+      Signed in as {userEmail}
+      <br />
+      <a
+        href="#"
+        onClick={(e) => {
+          e.preventDefault();
+          logout().then(() => window.location.reload());
+        }}
+      >
+        Log out
+      </a>
+    </>
+  );
+
+  return (
+    <div className={`side-shell layout-${layout}`}>
+      {layout === "sidebar" ? (
+        <nav className="side-nav">
+          <div className="side-nav-title">Modules</div>
+          <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} />
+          <div className="side-nav-footer">
+            {layoutToggle}
+            {signedIn}
+          </div>
+        </nav>
+      ) : (
+        <nav className="top-nav">
+          <div className="top-nav-in">
+            <span className="top-brand">{initialData.storeName || "Your Store"}</span>
+            <div className="top-tabs">
+              <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} />
+            </div>
+            <div className="top-nav-right">
+              {layoutToggle}
+              <a
+                href="#"
+                className="top-logout"
+                onClick={(e) => {
+                  e.preventDefault();
+                  logout().then(() => window.location.reload());
+                }}
+              >
+                Log out
+              </a>
+            </div>
+          </div>
+        </nav>
+      )}
+
+      <div className="side-main">
+        <div className="mobile-module-bar">
+          <button aria-label="Modules" onClick={() => setMenuOpen(true)}>
+            &#9776;
+          </button>
+          <span className="current">{current.label}</span>
+        </div>
+        {body}
+      </div>
+
+      <Overlay open={menuOpen} onClose={() => setMenuOpen(false)} title="Modules">
+        <div className="module-menu-list">
+          <NavButtons
+            role={role}
+            badges={{ inbox: inboxCount }}
+            selected={selected}
+            onSelect={(id) => {
+              setSelected(id);
+              setMenuOpen(false);
+            }}
+          />
+        </div>
+        <div style={{ padding: "12px 4px 0" }}>{layoutToggle}</div>
+        <p className="footer-note">
+          Signed in as {userEmail} ·{" "}
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              logout().then(() => window.location.reload());
+            }}
+          >
+            Log out
+          </a>
+        </p>
+      </Overlay>
+
+      <Toast message={toast} />
+    </div>
+  );
+}

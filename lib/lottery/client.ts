@@ -1,0 +1,96 @@
+"use client";
+
+import type { BookStatus, LotteryData, LotteryStateCode, ReturnType } from "./types";
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body?.error || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export function login(email: string, password: string) {
+  return api<{ ok: true }>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+}
+export function logout() {
+  return api<{ ok: true }>("/api/auth/logout", { method: "POST" });
+}
+export function fetchBootstrap() {
+  return api<LotteryData>("/api/lottery/bootstrap");
+}
+
+export function saveReport(
+  date: string,
+  patch: Record<string, number | null>,
+  dayStarted?: boolean
+) {
+  return api("/api/lottery/report", { method: "POST", body: JSON.stringify({ date, patch, dayStarted }) });
+}
+
+export function receiveBook(input: {
+  bookNumber: string;
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+  totalValue: number;
+  dateReceived: string;
+  packNumber?: string;
+  activateTo?: "counter" | "vending" | "free" | null;
+  vendingMachine?: number | null;
+}) {
+  return api("/api/lottery/books", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function patchBook(
+  bookNumber: string,
+  patch: Partial<{
+    status: BookStatus;
+    vendingMachine: number | null;
+    slot: number | null;
+    dateActivated: string | null;
+    dateSoldOut: string | null;
+    dateReturned: string | null;
+    dateSettled: string | null;
+    lastReconciledDate: string | null;
+    activationStart: number;
+    returnValue: number | null;
+    returnType: ReturnType | null;
+    settled: boolean;
+    flagged: boolean;
+    gameNumber: string;
+    packNumber: string;
+  }>
+) {
+  return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+export function deleteBook(bookNumber: string) {
+  return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "DELETE" });
+}
+
+export function saveReading(bookNumber: string, date: string, endCount: number | null) {
+  return api("/api/lottery/readings", { method: "POST", body: JSON.stringify({ bookNumber, date, endCount }) });
+}
+
+export function addSettlementAdjustment(input: { start: string; end: string; amount: number; note: string }) {
+  return api("/api/lottery/settlements", { method: "POST", body: JSON.stringify(input) });
+}
+export function toggleSettlementAdjustment(id: string, settled: boolean) {
+  return api(`/api/lottery/settlements/${id}`, { method: "PATCH", body: JSON.stringify({ settled }) });
+}
+export function removeSettlementAdjustment(id: string) {
+  return api(`/api/lottery/settlements/${id}`, { method: "DELETE" });
+}
+export function toggleSettlementWeek(weekStart: string, settled: boolean, dateSettled?: string | null) {
+  return api("/api/lottery/settlement-weeks", { method: "POST", body: JSON.stringify({ weekStart, settled, dateSettled }) });
+}
+
+export function updateStore(patch: Partial<{ name: string; legalEntity: string; lotteryState: LotteryStateCode; commissionRate: number }>) {
+  return api("/api/lottery/store", { method: "PATCH", body: JSON.stringify(patch) });
+}

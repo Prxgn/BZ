@@ -1,0 +1,472 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Tiles, money, todayStr } from "./common";
+import { downloadCsv, printReport, reportFilename } from "@/lib/modules/export";
+
+interface Summary {
+  totals: {
+    insideSales: number;
+    fuelSales: number;
+    salesTax: number;
+    totalSales: number;
+    purchaseCost: number;
+    purchaseRetail: number;
+    expenses: number;
+    fuelCost: number;
+    fuelGallonsIn: number;
+    lotteryInstant: number;
+    lotteryOnline: number;
+    lotteryCommission: number;
+    insideCogs: number;
+    insideGrossProfit: number;
+    fuelCogs: number;
+    fuelGrossProfit: number;
+    fuelGallonsSold: number;
+    grossProfit: number;
+    netProfit: number;
+    customerCount: number;
+    daysCounted: number;
+    costToRetail: number | null;
+    fuelCostPerGallon: number | null;
+    marginPct: number;
+    basis: { cogsEstimated: boolean; hasPurchaseBasis: boolean; hasFuelBasis: boolean };
+  };
+  daily: {
+    date: string;
+    insideSales: number;
+    fuelSales: number;
+    salesTax: number;
+    customerCount: number;
+    purchaseCost: number;
+    expenses: number;
+    source: string;
+  }[];
+  departments: { name: string; cost: number; retail: number; sales: number }[];
+  expensesByAccount: { name: string; amount: number }[];
+}
+
+function monthStart(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+// Monthly, Report, and Inventory are three questions over one dataset. The
+// mode only changes which window is preselected and which cards are shown —
+// the numbers all come from the same place so they can't disagree.
+export function ReportModule({
+  mode,
+  onToast,
+}: {
+  mode: "monthly" | "report" | "inventory";
+  onToast: (m: string) => void;
+}) {
+  const [start, setStart] = useState(mode === "report" ? todayStr().slice(0, 8) + "01" : monthStart());
+  const [end, setEnd] = useState(todayStr());
+  const [data, setData] = useState<Summary | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/reports/summary?start=${start}&end=${end}`);
+      if (!res.ok) throw new Error();
+      setData(await res.json());
+    } catch {
+      onToast("Couldn't build that report");
+    } finally {
+      setLoading(false);
+    }
+  }, [start, end, onToast]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const t = data?.totals;
+  // Margin is against total sales, the same base the gross profit is built
+  // from. Dividing by inside sales alone while the profit includes fuel and
+  // lottery inflates the percentage.
+  const marginPct = t && t.totalSales > 0 ? t.marginPct.toFixed(1) + "%" : "—";
+
+  return (
+    <>
+      <div className="module-toolbar">
+        <label className="date-field">
+          <span>From</span>
+          <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="date-field">
+          <span>To</span>
+          <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+        <div className="toolbar-actions no-print">
+          <button className="btn btn-ghost btn-sm" onClick={printReport} disabled={!data}>
+            Print / PDF
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            disabled={!data}
+            onClick={() => {
+              if (!data) return;
+              downloadCsv(
+                reportFilename(mode === "inventory" ? "inventory" : mode === "monthly" ? "monthly" : "report", start, end),
+                [
+                  { key: "date", label: "Date" },
+                  { key: "insideSales", label: "Inside Sales" },
+                  { key: "fuelSales", label: "Fuel Sales" },
+                  { key: "salesTax", label: "Sales Tax" },
+                  { key: "customerCount", label: "Customers" },
+                  { key: "purchaseCost", label: "Purchase Cost" },
+                  { key: "expenses", label: "Expenses" },
+                  { key: "source", label: "Source" },
+                ],
+                data.daily as unknown as Record<string, unknown>[]
+              );
+            }}
+          >
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div className="print-only print-head">
+        <h1>{mode === "inventory" ? "Inventory" : mode === "monthly" ? "Monthly Summary" : "Report"}</h1>
+        <p>
+          {start} to {end}
+        </p>
+      </div>
+
+      {loading || !t ? (
+        <div className="empty-state">Building report…</div>
+      ) : t.daysCounted === 0 ? (
+        <div className="empty-state">
+          <p style={{ fontWeight: 700, marginBottom: 6 }}>Nothing recorded in this range</p>
+          <p>Enter a close out under Daily, or import a register report under POS.</p>
+        </div>
+      ) : (
+        <>
+          <Tiles
+            items={
+              mode === "inventory"
+                ? [
+                    { label: "Purchases at cost", value: money(t.purchaseCost), hero: true, sub: `${t.daysCounted} days` },
+                    { label: "Purchases at retail", value: money(t.purchaseRetail) },
+                    { label: "Inside sales", value: money(t.insideSales) },
+                    { label: "Fuel gallons in", value: t.fuelGallonsIn.toLocaleString() },
+                    { label: "Fuel cost", value: money(t.fuelCost) },
+                  ]
+                : [
+                    { label: "Total sales", value: money(t.totalSales), hero: true, sub: `${t.daysCounted} days` },
+                    { label: "Gross profit", value: money(t.grossProfit), sub: `${marginPct} margin` },
+                    { label: "Expenses", value: money(t.expenses) },
+                    { label: "Net profit", value: money(t.netProfit) },
+                    { label: "Customers", value: t.customerCount.toLocaleString() },
+                  ]
+            }
+          />
+
+          {mode !== "inventory" && (
+            <>
+              {(!t.basis.hasPurchaseBasis || (t.fuelSales > 0 && !t.basis.hasFuelBasis)) && (
+                <div className="findings">
+                  <div className="finding finding-warning">
+                    <div className="finding-title">Profit is incomplete for this range</div>
+                    <div className="finding-detail">
+                      {!t.basis.hasPurchaseBasis && "No purchases with a retail value were recorded, so there's no cost basis for inside sales. "}
+                      {t.fuelSales > 0 && !t.basis.hasFuelBasis && "No fuel deliveries were recorded, so fuel cost can't be applied to the gallons pumped."}
+                    </div>
+                    <div className="finding-action">
+                      Enter purchases under Daily, or import vendor invoices, to get a real margin.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="card">
+                <div className="card-head">
+                  <h3>Profit</h3>
+                  <span className="row-value">{money(t.netProfit)}</span>
+                </div>
+                <div className="card-body tight">
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Line</th>
+                          <th>Sales</th>
+                          <th>Cost of goods</th>
+                          <th>Gross profit</th>
+                          <th>Margin</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td>Inside</td>
+                          <td>{money(t.insideSales)}</td>
+                          <td>{money(t.insideCogs)}</td>
+                          <td>{money(t.insideGrossProfit)}</td>
+                          <td>{t.insideSales > 0 ? ((t.insideGrossProfit / t.insideSales) * 100).toFixed(1) + "%" : "—"}</td>
+                        </tr>
+                        <tr>
+                          <td>Fuel</td>
+                          <td>{money(t.fuelSales)}</td>
+                          <td>{money(t.fuelCogs)}</td>
+                          <td>{money(t.fuelGrossProfit)}</td>
+                          <td>{t.fuelSales > 0 ? ((t.fuelGrossProfit / t.fuelSales) * 100).toFixed(1) + "%" : "—"}</td>
+                        </tr>
+                        <tr>
+                          <td>Lottery commission</td>
+                          <td>{money(t.lotteryInstant + t.lotteryOnline)}</td>
+                          <td>—</td>
+                          <td>{money(t.lotteryCommission)}</td>
+                          <td>—</td>
+                        </tr>
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td>Gross profit</td>
+                          <td>{money(t.totalSales)}</td>
+                          <td>{money(t.insideCogs + t.fuelCogs)}</td>
+                          <td>{money(t.grossProfit)}</td>
+                          <td>{marginPct}</td>
+                        </tr>
+                        <tr>
+                          <td>Less expenses</td>
+                          <td />
+                          <td />
+                          <td>({money(t.expenses)})</td>
+                          <td />
+                        </tr>
+                        <tr>
+                          <td>Net profit</td>
+                          <td />
+                          <td />
+                          <td>{money(t.netProfit)}</td>
+                          <td>{t.totalSales > 0 ? ((t.netProfit / t.totalSales) * 100).toFixed(1) + "%" : "—"}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <p className="helper-inline">
+                    Cost of goods is estimated, not counted. Inside cost uses the cost-to-retail ratio of what you
+                    bought
+                    {t.costToRetail !== null ? ` (${(t.costToRetail * 100).toFixed(1)}%)` : ""}; fuel cost uses
+                    {t.fuelCostPerGallon !== null ? ` $${t.fuelCostPerGallon.toFixed(3)}/gal delivered` : " delivered cost"} applied
+                    to {t.fuelGallonsSold.toLocaleString()} gallons pumped. Purchases in the period were{" "}
+                    {money(t.purchaseCost)} — that is what you bought, not what you sold.
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
+
+          {mode !== "inventory" && data.daily.length > 1 && <SalesChart daily={data.daily} />}
+
+          <div className="pos-grid">
+            <div className="card">
+              <div className="card-head">
+                <h3>By day</h3>
+                <span className="row-value">{money(t.totalSales)}</span>
+              </div>
+              <div className="card-body tight">
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Inside</th>
+                        <th>Fuel</th>
+                        <th>Purchases</th>
+                        <th>Expenses</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.daily.map((d) => (
+                        <tr key={d.date}>
+                          <td>
+                            {d.date.slice(5)}
+                            {d.source === "register" && <span className="status-tag"> reg</span>}
+                          </td>
+                          <td>{money(d.insideSales)}</td>
+                          <td>{money(d.fuelSales)}</td>
+                          <td>{money(d.purchaseCost)}</td>
+                          <td>{money(d.expenses)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <td>Total</td>
+                        <td>{money(t.insideSales)}</td>
+                        <td>{money(t.fuelSales)}</td>
+                        <td>{money(t.purchaseCost)}</td>
+                        <td>{money(t.expenses)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {data.departments.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <h3>By department</h3>
+                </div>
+                <div className="card-body tight">
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Department</th>
+                          <th>Cost</th>
+                          <th>Retail</th>
+                          <th>Sales</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.departments.map((d) => (
+                          <tr key={d.name}>
+                            <td>{d.name}</td>
+                            <td>{money(d.cost)}</td>
+                            <td>{money(d.retail)}</td>
+                            <td>{d.sales ? money(d.sales) : "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {data.expensesByAccount.length > 0 && mode !== "inventory" && (
+              <div className="card">
+                <div className="card-head">
+                  <h3>Expenses by account</h3>
+                  <span className="row-value">{money(t.expenses)}</span>
+                </div>
+                <div className="card-body tight">
+                  <ul className="row-list">
+                    {data.expensesByAccount.map((e) => (
+                      <li key={e.name} className="row-item">
+                        <div className="row-top">
+                          <span className="row-game">
+                            <span className="gname">{e.name}</span>
+                          </span>
+                          <span className="row-value">{money(e.amount)}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {t.lotteryInstant > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <h3>Lottery</h3>
+                </div>
+                <div className="card-body">
+                  <div className="field-row readonly">
+                    <label>Instant sales from book readings</label>
+                    <input readOnly value={money(t.lotteryInstant)} />
+                  </div>
+                  <p className="helper-inline">
+                    Computed from the same book readings the Lottery module uses, so the two always agree.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/* ---------------------------------------------------------
+   The shape of the month, as a chart.
+--------------------------------------------------------- */
+// Drawn as inline SVG rather than pulled from a chart library: it's one bar
+// series over at most ~31 points, and a charting dependency would cost more
+// in bundle size than the whole module. It also prints properly, which most
+// canvas-based charts don't.
+function SalesChart({ daily }: { daily: Summary["daily"] }) {
+  const rows = daily.map((d) => ({
+    date: d.date,
+    inside: d.insideSales,
+    fuel: d.fuelSales,
+    total: d.insideSales + d.fuelSales,
+  }));
+
+  const peak = Math.max(...rows.map((r) => r.total), 1);
+  const hasFuel = rows.some((r) => r.fuel > 0);
+
+  const W = 100;
+  const H = 34;
+  const gap = rows.length > 20 ? 0.18 : 0.3;
+  const slot = W / rows.length;
+  const barW = Math.max(slot - gap * 2, 0.6);
+
+  const best = rows.reduce((a, b) => (b.total > a.total ? b : a), rows[0]);
+  const average = rows.reduce((s, r) => s + r.total, 0) / rows.length;
+
+  return (
+    <div className="card chart-card">
+      <div className="card-head">
+        <h3>Sales by day</h3>
+        <span className="row-value">{money(average)} avg</span>
+      </div>
+      <div className="card-body">
+        <div className="chart-legend">
+          <span>
+            <i className="swatch swatch-inside" /> Inside
+          </span>
+          {hasFuel && (
+            <span>
+              <i className="swatch swatch-fuel" /> Fuel
+            </span>
+          )}
+          <span className="chart-peak">
+            Best day {best.date.slice(5)} · {money(best.total)}
+          </span>
+        </div>
+
+        <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
+             aria-label={`Sales by day. Best day ${best.date}, ${money(best.total)}.`}>
+          {/* Quarter gridlines give the eye something to measure against. */}
+          {[0.25, 0.5, 0.75, 1].map((f) => (
+            <line key={f} x1="0" x2={W} y1={H - H * f} y2={H - H * f} className="chart-grid" />
+          ))}
+          {rows.map((r, i) => {
+            const x = i * slot + gap;
+            const insideH = (r.inside / peak) * H;
+            const fuelH = (r.fuel / peak) * H;
+            return (
+              <g key={r.date}>
+                {/* Fuel stacks on inside so the bar height is the day's total. */}
+                <rect className="bar-inside" x={x} y={H - insideH} width={barW} height={insideH} />
+                {fuelH > 0 && (
+                  <rect className="bar-fuel" x={x} y={H - insideH - fuelH} width={barW} height={fuelH} />
+                )}
+              </g>
+            );
+          })}
+        </svg>
+
+        <div className="chart-axis" style={{ gridTemplateColumns: `repeat(${rows.length}, 1fr)` }}>
+          {rows.map((r) => (
+            <span key={r.date} title={`${r.date}: ${money(r.total)}`}>
+              {r.date.slice(8)}
+            </span>
+          ))}
+        </div>
+        <p className="helper-inline">
+          Bars are the day&apos;s total sales{hasFuel ? ", inside and fuel stacked" : ""}. Tallest is {money(peak)}.
+        </p>
+      </div>
+    </div>
+  );
+}

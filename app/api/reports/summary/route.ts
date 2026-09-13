@@ -1,0 +1,221 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/auth/require";
+
+// Monthly, Report, and Inventory are all the same question asked over
+// different windows — "what happened between these two dates" — so they share
+// one endpoint rather than three near-identical aggregators that could drift
+// apart and disagree with each other.
+export async function GET(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+
+  const p = new URL(request.url).searchParams;
+  const start = p.get("start") || "";
+  const end = p.get("end") || "";
+  if (!start || !end) return NextResponse.json({ error: "start and end are required" }, { status: 400 });
+
+  const storeId = session.storeId;
+  const range = { gte: start, lte: end };
+
+  const [store, sales, purchases, expenses, fuel, posDays, books] = await Promise.all([
+    prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: { commissionRate: true } }),
+    prisma.dailySale.findMany({ where: { storeId, date: range }, orderBy: { date: "asc" } }),
+    prisma.purchase.findMany({
+      where: { storeId, date: range },
+      include: { lines: { include: { department: true } }, vendor: true },
+    }),
+    prisma.expense.findMany({ where: { storeId, date: range }, include: { account: true } }),
+    prisma.fuelPurchase.findMany({ where: { storeId, date: range } }),
+    prisma.posDay.findMany({
+      where: { storeId, businessDate: range },
+      include: { departments: true, fuel: true },
+      orderBy: { businessDate: "asc" },
+    }),
+    // FREE books are deliberately excluded. A free book sells real tickets,
+    // but the store settles no cash for them and earns no commission on
+    // them — counting their face value here would invent revenue and then
+    // invent a commission on top of it.
+    prisma.book.findMany({ where: { storeId, status: { not: "FREE" } }, include: { readings: { where: { date: range } } } }),
+  ]);
+
+  const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+
+  const purchaseCost = sum(purchases.flatMap((p) => p.lines.map((l) => l.cost)));
+  const purchaseRetail = sum(purchases.flatMap((p) => p.lines.map((l) => l.retail)));
+  const expenseTotal = sum(expenses.map((e) => e.amount));
+  const fuelCost = sum(fuel.map((f) => f.amount + f.taxes + f.freight));
+  const fuelGallonsIn = sum(fuel.map((f) => f.netGallons));
+
+  // Prefer the close-out a person entered; fall back to the register feed for
+  // days nobody closed out by hand, so a partly-manual month still totals.
+  const posByDate = new Map(posDays.map((d) => [d.businessDate, d]));
+  // Every day with ANY activity gets a row, not just days that had sales. A
+  // delivery on a Sunday or an expense posted mid-week otherwise vanished from
+  // the rows while still counting toward the footer — a table that doesn't add
+  // up to its own total is the fastest way to lose a reader's trust.
+  const dates = new Set([
+    ...sales.map((s) => s.date),
+    ...posDays.map((d) => d.businessDate),
+    ...purchases.map((p) => p.date),
+    ...expenses.map((e) => e.date),
+  ]);
+
+  const daily = [...dates]
+    .sort()
+    .map((date) => {
+      const s = sales.find((x) => x.date === date);
+      const pos = posByDate.get(date);
+      const posFuel = pos ? pos.fuel.reduce((a, f) => a + f.amount, 0) : 0;
+      const posInside = pos ? pos.netSales - posFuel : 0;
+
+      // A hand-entered close-out wins over the register — but only where it
+      // actually says something. `??` alone let a half-filled close-out (saved
+      // with 0 in a field the manager hadn't got to) silently erase a real
+      // register figure from every report that reads this.
+      const entered = <T,>(v: T | undefined, fallback: T): T => (v === undefined || v === 0 ? fallback : v);
+      const inside = entered(s?.insideSales, posInside);
+      const fuelSale = entered(s?.fuelSales, posFuel);
+      const tax = entered(s?.salesTax, pos?.taxTotal ?? 0);
+      const customers = s?.customerCount || pos?.customerCount || 0;
+      const dayPurchase = sum(
+        purchases.filter((x) => x.date === date).flatMap((x) => x.lines.map((l) => l.cost))
+      );
+      const dayExpense = sum(expenses.filter((x) => x.date === date).map((x) => x.amount));
+      return {
+        date,
+        insideSales: inside,
+        fuelSales: fuelSale,
+        salesTax: tax,
+        customerCount: customers,
+        purchaseCost: dayPurchase,
+        expenses: dayExpense,
+        source: s ? "entered" : "register",
+      };
+    });
+
+  const insideTotal = sum(daily.map((d) => d.insideSales));
+  const fuelTotal = sum(daily.map((d) => d.fuelSales));
+  const taxTotal = sum(daily.map((d) => d.salesTax));
+
+  // Department rollup, merging what was purchased against what the register
+  // rang up, so a category's margin is visible in one row.
+  const deptMap = new Map<string, { name: string; cost: number; retail: number; sales: number }>();
+  for (const p of purchases) {
+    for (const l of p.lines) {
+      const name = l.department?.name || "Unassigned";
+      const cur = deptMap.get(name) ?? { name, cost: 0, retail: 0, sales: 0 };
+      cur.cost += l.cost;
+      cur.retail += l.retail;
+      deptMap.set(name, cur);
+    }
+  }
+  for (const d of posDays) {
+    for (const dep of d.departments) {
+      const cur = deptMap.get(dep.name) ?? { name: dep.name, cost: 0, retail: 0, sales: 0 };
+      cur.sales += dep.amount;
+      deptMap.set(dep.name, cur);
+    }
+  }
+
+  const expenseByAccount = new Map<string, number>();
+  for (const e of expenses) {
+    const k = e.account?.name || "Uncategorized";
+    expenseByAccount.set(k, (expenseByAccount.get(k) ?? 0) + e.amount);
+  }
+
+  // Lottery instant sales come from book readings, the same math the Lottery
+  // module uses, so the two modules can never disagree about a month.
+  let lotteryInstant = 0;
+  for (const b of books) {
+    const rs = b.readings.slice().sort((x, y) => x.date.localeCompare(y.date));
+    for (let i = 0; i < rs.length; i++) {
+      const prev = i === 0 ? null : rs[i - 1].endCount;
+      const start = prev ?? b.activationStart ?? 0;
+      const sold = Math.max(0, rs[i].endCount - start);
+      lotteryInstant += sold * b.price;
+    }
+  }
+
+  /* -------------------------------------------------------
+     Cost of goods sold.
+
+     Purchases are NOT cost of goods sold. Purchases are what you bought this
+     period; COGS is what you sold. Subtracting purchases from sales reports a
+     loss in any month you stock up and a windfall in any month you draw the
+     shelves down — it tracks your buying schedule, not your business.
+
+     Properly, COGS = opening inventory + purchases - closing inventory. With
+     no physical counts, the standard retail method estimates it instead: apply
+     the cost-to-retail ratio of what you bought to what you sold. That ratio
+     is what the purchase lines already record (cost and retail per line), so
+     it costs nothing to compute and is far closer to the truth.
+  ------------------------------------------------------- */
+  const costToRetail = purchaseRetail > 0 ? purchaseCost / purchaseRetail : null;
+  // With no purchases recorded there's no ratio to apply, and inventing one
+  // would be worse than saying so. The response flags this.
+  const insideCogs = costToRetail !== null ? insideTotal * costToRetail : 0;
+  const insideGrossProfit = insideTotal - insideCogs;
+
+  // Fuel is the same problem in gallons. Cost per gallon delivered, applied to
+  // gallons actually pumped — not the whole cost of a 8,000-gallon drop landing
+  // on the day it arrived.
+  const fuelGallonsSold = sum(posDays.flatMap((d) => d.fuel.map((f) => f.gallons)));
+  const fuelCostPerGallon = fuelGallonsIn > 0 ? fuelCost / fuelGallonsIn : null;
+  const fuelCogs = fuelCostPerGallon !== null ? fuelGallonsSold * fuelCostPerGallon : 0;
+  // With no delivery recorded there's no cost basis, and calling the whole of
+  // fuel sales profit would be a lie in the store's favour. Report zero and
+  // flag the gap instead.
+  const fuelGrossProfit = fuelCostPerGallon !== null ? fuelTotal - fuelCogs : 0;
+
+  // Lottery earns commission, not the face value of the tickets. Booking the
+  // sales as revenue would overstate the business several times over.
+  const lotteryOnline = sum(posDays.map((d) => d.lotteryOnline ?? 0));
+  const lotteryCommission = (lotteryInstant + lotteryOnline) * store.commissionRate;
+
+  const grossProfit = insideGrossProfit + fuelGrossProfit + lotteryCommission;
+
+  return NextResponse.json({
+    range: { start, end },
+    totals: {
+      insideSales: insideTotal,
+      fuelSales: fuelTotal,
+      salesTax: taxTotal,
+      totalSales: insideTotal + fuelTotal,
+      purchaseCost,
+      purchaseRetail,
+      expenses: expenseTotal,
+      fuelCost,
+      fuelGallonsIn,
+      lotteryInstant,
+      lotteryOnline,
+      lotteryCommission,
+      insideCogs,
+      insideGrossProfit,
+      fuelCogs,
+      fuelGrossProfit,
+      fuelGallonsSold,
+      grossProfit,
+      netProfit: grossProfit - expenseTotal,
+      // How the estimate was reached, so the UI can be honest about it rather
+      // than presenting a modelled number as a counted one.
+      costToRetail,
+      fuelCostPerGallon,
+      marginPct: insideTotal + fuelTotal > 0 ? (grossProfit / (insideTotal + fuelTotal)) * 100 : 0,
+      basis: {
+        cogsEstimated: true,
+        hasPurchaseBasis: costToRetail !== null,
+        hasFuelBasis: fuelCostPerGallon !== null,
+      },
+      customerCount: sum(daily.map((d) => d.customerCount)),
+      // Days that actually traded. Rows exist for delivery- and expense-only
+      // days so the table reconciles, but those aren't selling days and
+      // counting them would understate every per-day average.
+      daysCounted: daily.filter((d) => d.insideSales !== 0 || d.fuelSales !== 0).length,
+      rowCount: daily.length,
+    },
+    daily,
+    departments: [...deptMap.values()].sort((a, b) => b.sales + b.cost - (a.sales + a.cost)),
+    expensesByAccount: [...expenseByAccount.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
+  });
+}

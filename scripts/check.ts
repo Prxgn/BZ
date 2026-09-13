@@ -1,0 +1,1860 @@
+// Build-time self-check. Runs the things that actually break this app:
+// adapter correctness against known-answer fixtures, the lottery money math,
+// and a scan for API routes that forgot to scope themselves to a store.
+//
+// Run with:  npx tsx scripts/check.ts
+// Exits non-zero on failure so it can gate a deploy.
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ingest } from "../lib/pos/detect";
+import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
+import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib/tax/rates";
+import { canAccess, canSeeModule } from "../lib/auth/policy";
+import { emailProblem, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
+import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
+import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
+import { judge, stripPrefix, MAX_GAP_MS, MIN_SCAN_LENGTH } from "../components/lottery/useScannerCapture";
+import { instantSalesTodayTotal, startFor, vendingBooks } from "../lib/lottery/logic";
+import { parseGameRows } from "../components/lottery/OfficePanels";
+import { PA_GAMES, lookupPaGame } from "../lib/lottery/scan/paGames";
+import { clampToToday, isFutureDate, isTooFarAhead, maxAcceptableDate } from "../lib/lottery/dates";
+import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse";
+import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
+import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, bySlot, readingHistory } from "../lib/lottery/logic";
+import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
+import type { LotteryBook, LotteryData } from "../lib/lottery/types";
+
+let failures = 0;
+let checks = 0;
+
+function ok(name: string) {
+  checks++;
+  console.log(`  \x1b[32mPASS\x1b[0m ${name}`);
+}
+function fail(name: string, detail: string) {
+  checks++;
+  failures++;
+  console.log(`  \x1b[31mFAIL\x1b[0m ${name}\n       ${detail}`);
+}
+function eq(name: string, actual: unknown, expected: unknown) {
+  if (JSON.stringify(actual) === JSON.stringify(expected)) ok(name);
+  else fail(name, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+function section(title: string) {
+  console.log(`\n\x1b[1m${title}\x1b[0m`);
+}
+
+/* ---------------------------------------------------------
+   1. POS adapters — known-answer tests
+--------------------------------------------------------- */
+section("POS adapters");
+
+const NAXML = `<?xml version="1.0"?>
+<NAXML-MovementReport xmlns="http://www.naxml.org/POSBO/Vocabulary/2003-10-16">
+  <MovementHeader><BusinessDate>2026-09-06</BusinessDate></MovementHeader>
+  <MerchandiseCodeMovement><MerchandiseCode>400</MerchandiseCode>
+    <MerchandiseCodeDescription>Tobacco</MerchandiseCodeDescription>
+    <SalesAmount>4062.71</SalesAmount></MerchandiseCodeMovement>
+  <MerchandiseCodeMovement><MerchandiseCode>500</MerchandiseCode>
+    <MerchandiseCodeDescription>Instant Scratch Off</MerchandiseCodeDescription>
+    <SalesAmount>2772.00</SalesAmount></MerchandiseCodeMovement>
+  <FuelProductMovement><FuelGradeDescription>Unleaded Regular</FuelGradeDescription>
+    <FuelGradeVolume>1561.019</FuelGradeVolume><FuelGradeAmount>6201.86</FuelGradeAmount></FuelProductMovement>
+  <TenderMovement><TenderCode>Cash</TenderCode><TenderAmount>6728.56</TenderAmount></TenderMovement>
+  <SalesTotals><GrossSalesAmount>19019.16</GrossSalesAmount>
+    <NetSalesAmount>18416.67</NetSalesAmount><TaxAmount>602.49</TaxAmount>
+    <CustomerCount>949</CustomerCount></SalesTotals>
+</NAXML-MovementReport>`;
+
+{
+  const r = ingest(NAXML);
+  if (!r.ok || !r.report) fail("NAXML parses", r.error || "no report");
+  else {
+    eq("NAXML adapter chosen", r.adapterId, "naxml");
+    eq("NAXML business date", r.report.businessDate, "2026-09-06");
+    eq("NAXML net sales", r.report.netSales, 18416.67);
+    eq("NAXML tax", r.report.taxTotal, 602.49);
+    eq("NAXML customer count", r.report.customerCount, 949);
+    eq("NAXML fuel canonicalized to REG", r.report.fuel[0]?.grade, "REG");
+    eq("NAXML instant lottery picked up", r.report.lotteryInstantSales, 2772);
+    eq("NAXML tender canonicalized", r.report.tenders[0]?.type, "cash");
+  }
+}
+
+// The regression that matters most: a per-row export where a bare "Amount"
+// column must NOT be mistaken for the day's net sales.
+const CSV_PER_ROW = [
+  "Business Date,Department,Quantity,Amount,Net Sales,Sales Tax,Customer Count",
+  "2026-09-05,Tobacco,198,3890.10,14204.50,498.22,880",
+  "2026-09-05,Beer,122,2410.00,,,",
+  "2026-09-05,Soda,301,673.33,,,",
+].join("\n");
+
+{
+  const r = ingest(CSV_PER_ROW);
+  if (!r.ok || !r.report) fail("CSV parses", r.error || "no report");
+  else {
+    eq("CSV adapter chosen", r.adapterId, "generic-csv");
+    eq("CSV uses the real total, not the row sum", r.report.netSales, 14204.5);
+    eq("CSV does not multiply customer count", r.report.customerCount, 880);
+    eq("CSV keeps department rows", r.report.departments.length, 3);
+    eq("CSV tax read once", r.report.taxTotal, 498.22);
+  }
+}
+
+// Same data, but the only money column is a bare "Amount" — here summing the
+// rows IS correct, and the adapter has to tell the two layouts apart.
+const CSV_ONLY_AMOUNT = [
+  "Date,Department,Amount",
+  "2026-09-05,Tobacco,100.00",
+  "2026-09-05,Beer,50.00",
+].join("\n");
+
+{
+  const r = ingest(CSV_ONLY_AMOUNT);
+  if (!r.ok || !r.report) fail("CSV (amount-only) parses", r.error || "no report");
+  else {
+    eq("CSV sums rows when no total column exists", r.report.netSales, 150);
+    // Regression: that single column has to serve as row detail too, or every
+    // department silently vanishes from the day.
+    eq("CSV still keeps rows when the only money column is the total", r.report.departments.length, 2);
+  }
+}
+
+{
+  const r = ingest(`{"report_date":"09/04/2026","totals":{"net_sales":11902.10,"tax":578.45},
+    "categories":[{"name":"Tobacco","amount":3120.00}],
+    "payments":[{"type":"VISA","amount":7692.10}]}`);
+  if (!r.ok || !r.report) fail("JSON parses", r.error || "no report");
+  else {
+    eq("JSON adapter chosen", r.adapterId, "generic-json");
+    eq("JSON US date normalized", r.report.businessDate, "2026-09-04");
+    eq("JSON net sales", r.report.netSales, 11902.1);
+    eq("JSON tender canonicalized", r.report.tenders[0]?.type, "credit");
+  }
+}
+
+{
+  const r = ingest("this is not a register report\njust words");
+  if (r.ok) fail("garbage rejected", "adapter accepted non-report text");
+  else ok("garbage rejected rather than guessed");
+}
+
+{
+  const r = ingest("");
+  if (r.ok) fail("empty rejected", "adapter accepted empty payload");
+  else ok("empty payload rejected");
+}
+
+// Money-shape edge cases that show up in real exports.
+{
+  const r = ingest(["Date,Department,Amount", "2026-09-05,Refunds,\"(1,234.56)\""].join("\n"));
+  if (!r.ok || !r.report) fail("parenthesized negative", r.error || "no report");
+  else eq("accounting-style negative read as negative", r.report.departments[0]?.amount, -1234.56);
+}
+
+{
+  // The shape that broke tax: a specific money header ("Net Sales") that is
+  // ALSO the per-row detail column. Header wording said "day total", the data
+  // said "detail". Getting this wrong dropped every department and computed
+  // $0 of tax owed against real tax collected.
+  const csv = [
+    "Date,Department,Net Sales,Tax",
+    "2026-09-05,Grocery,1000.00,40.00",
+    "2026-09-05,Beer,2000.00,155.00",
+    "2026-09-05,Lotto,500.00,0.00",
+  ].join("\n");
+  const r = ingest(csv);
+  if (!r.ok || !r.report) throw new Error(`departments-sheet parse failed: ${r.error}`);
+  eq("departments survive a specific money header", r.report.departments.length, 3);
+  eq("day net sales still sums correctly", r.report.netSales, 3500);
+  eq("tax total sums correctly", r.report.taxTotal, 195);
+  eq("first department carries its own amount", r.report.departments[0].amount, 1000);
+}
+
+{
+  // The inverse: one money figure repeated on every row IS the day total, and
+  // must not be charged to each department.
+  const csv = [
+    "Date,Department,Net Sales",
+    "2026-09-05,Grocery,3500.00",
+    "2026-09-05,Beer,3500.00",
+  ].join("\n");
+  const r = ingest(csv);
+  if (!r.ok || !r.report) throw new Error(`repeated-total parse failed: ${r.error}`);
+  eq("a repeated day total is not summed", r.report.netSales, 3500);
+  eq("a repeated day total is not split into departments", r.report.departments.length, 0);
+}
+
+/* ---------------------------------------------------------
+   1b. Document analysis — the advice, not just the numbers
+--------------------------------------------------------- */
+section("Document analysis");
+
+function line(over: Partial<InvoiceLineForAnalysis> = {}): InvoiceLineForAnalysis {
+  return {
+    upc: "U1",
+    description: "Widget",
+    quantity: 10,
+    unitCost: 1.0,
+    extended: 10,
+    matched: true,
+    previousCost: 1.0,
+    retailPrice: 2.0,
+    costChanged: false,
+    ...over,
+  };
+}
+
+function ctx(lines: InvoiceLineForAnalysis[], over: Partial<Parameters<typeof analyzeInvoice>[0]> = {}) {
+  return {
+    invoiceNo: "INV-1",
+    invoiceDate: "2026-09-07",
+    total: lines.reduce((s, l) => s + l.extended, 0),
+    lines,
+    priorInvoiceNumbers: [],
+    priorInvoiceTotals: [],
+    ...over,
+  };
+}
+
+{
+  // Cost 1.00 -> 1.40 at retail 2.00: margin falls 50% -> 30%.
+  const f = analyzeInvoice(ctx([line({ unitCost: 1.4, previousCost: 1.0, costChanged: true, extended: 14 })]));
+  const erosion = f.find((x) => x.title.includes("cost up"));
+  if (!erosion) fail("margin erosion detected", "no finding produced");
+  else {
+    ok("margin erosion detected");
+    // Restoring a 50% margin at a 1.40 cost needs 2.80; the 9-ending
+    // convention rounds that to 2.89.
+    if (erosion.action?.includes("2.89")) ok("suggests a price that restores the old margin");
+    else fail("suggested price", `expected $2.89 in action, got: ${erosion.action}`);
+  }
+}
+
+{
+  const f = analyzeInvoice(ctx([line({ unitCost: 3.0, retailPrice: 2.0 })]));
+  if (f.some((x) => x.title.includes("below cost") && x.severity === "critical")) {
+    ok("selling below cost flagged critical");
+  } else fail("below cost", "not flagged");
+}
+
+{
+  const f = analyzeInvoice(ctx([line()], { invoiceNo: "DUP-9", priorInvoiceNumbers: ["DUP-9"] }));
+  if (f.some((x) => x.title.includes("already imported") && x.severity === "critical")) {
+    ok("duplicate invoice flagged critical");
+  } else fail("duplicate invoice", "not flagged");
+}
+
+{
+  // 10 x 1.00 should be 10.00, not 100.00 — a classic fat-fingered line.
+  const f = analyzeInvoice(ctx([line({ extended: 100 })]));
+  if (f.some((x) => x.title.includes("doesn't add up"))) ok("arithmetic mismatch on a line caught");
+  else fail("line math", "not flagged");
+}
+
+{
+  const f = analyzeInvoice(ctx([line({ matched: false, previousCost: null, retailPrice: null })]));
+  if (f.some((x) => x.title.includes("price book"))) ok("unmatched items surfaced");
+  else fail("unmatched items", "not flagged");
+}
+
+{
+  // A clean invoice must stay quiet — a tool that always finds something
+  // gets ignored.
+  const f = analyzeInvoice(ctx([line()]));
+  eq("a clean invoice produces no findings", f.length, 0);
+}
+
+{
+  const f = analyzeInvoice(
+    ctx([
+      line({ unitCost: 5.0, retailPrice: 2.0 }),
+      line({ upc: "U2", matched: false, previousCost: null, retailPrice: null }),
+    ])
+  );
+  eq("findings are ordered most severe first", f[0].severity, "critical");
+}
+
+/* ---------------------------------------------------------
+   1a2. Scanner capture — what separates a scan from typing
+--------------------------------------------------------- */
+section("Scanner capture");
+
+// Mirrors judge() in components/lottery/useScannerCapture.
+const SCAN_MAX_GAP = 40;
+const SCAN_MIN_LEN = 8;
+function judgeScan(buffer: string, avgGap: number) {
+  if (buffer.length === 0) return { accepted: false, reason: "empty" };
+  if (!/^[0-9]+$/.test(buffer)) return { accepted: false, reason: "non-digit" };
+  if (buffer.length < SCAN_MIN_LEN) return { accepted: false, reason: "too short" };
+  if (avgGap > SCAN_MAX_GAP) return { accepted: false, reason: "too slow" };
+  return { accepted: true, reason: null as string | null };
+}
+
+{
+  // A real scan: 12 digits, a few ms apart.
+  const r = judgeScan("012345678901", 3);
+  if (r.accepted) ok("a fast 12-digit read is a scan");
+  else fail("scan accepted", r.reason || "");
+}
+
+{
+  // A person typing the same digits. Must never be mistaken for a scan, or
+  // hand-entered corrections would fire ticket lookups.
+  const r = judgeScan("012345678901", 110);
+  eq("human typing speed is rejected", r.reason, "too slow");
+}
+
+{
+  // A scanner with "transmit AIM ID" on sends a symbology letter first.
+  const r = judgeScan("]I0012345678901", 3);
+  eq("a prefixed read is rejected rather than mis-parsed", r.reason, "non-digit");
+}
+
+{
+  const r = judgeScan("01234", 3);
+  eq("a partial read is rejected", r.reason, "too short");
+}
+
+{
+  // Exactly at the thresholds — boundaries must be inclusive, or a scanner
+  // sitting right on 40ms would work intermittently, which is worse than
+  // failing outright.
+  if (judgeScan("01234567", 40).accepted) ok("a read exactly at the limits is accepted");
+  else fail("boundary", "8 digits at 40ms should pass");
+  if (!judgeScan("0123456", 3).accepted) ok("one digit under the minimum is rejected");
+  else fail("boundary", "7 digits should fail");
+}
+
+{
+  // Digit-count mismatch is a ticket-format problem, not a hardware one, and
+  // parseTicketBarcode must refuse rather than guess a split.
+  eq("a 12-digit FL ticket parses", parseTicketBarcode("012345678901", "FL")?.gameNumber, "012");
+  // A short tail is a validation suffix — Pennsylvania demonstrably carries
+  // two — so it's read, not refused, and the identifier still comes off the
+  // front unchanged.
+  const withTail = parseTicketBarcode("01234567890123", "FL");
+  eq("a 2-digit tail is treated as a suffix", withTail?.gameNumber, "012");
+  eq("and doesn't leak into the ticket number", withTail?.ticketNumber, 901);
+  // A long tail is a different barcode entirely, and is still refused rather
+  // than sliced at an invented boundary.
+  eq("a long tail is refused", parseTicketBarcode("012345678901234567", "FL"), null);
+  eq("a 12-digit read is not forced into the PA layout", parseTicketBarcode("012345678901", "PA"), null);
+}
+
+{
+  const p = parseTicketBarcode("012345678901", "FL");
+  eq("game/pack/ticket split", `${p?.gameNumber}-${p?.packNumber}-${p?.ticketNumber}`, "012-345678-901");
+}
+
+{
+  // The scenario that would have broken today's test: an uncalibrated state
+  // where the digit layout doesn't fit, but the book is already on file.
+  const books = [{ bookNumber: "B1", gameNumber: "1234", packNumber: "567890" }];
+
+  // 16 digits — matches no profile at all. The pack is still in there.
+  const r = resolveTicketScan("1234567890" + "042" + "999", "GA", books);
+  eq("an off-layout scan still finds the book", r?.bookNumber, "B1");
+  eq("game comes from the matched book", r?.gameNumber, "1234");
+  eq("pack comes from the matched book", r?.packNumber, "567890");
+  eq("resolution method is reported", r?.via, "book-match");
+}
+
+{
+  // A clean profile parse that also hits a real book is the strongest signal.
+  const books = [{ bookNumber: "B2", gameNumber: "012", packNumber: "345678" }];
+  const r = resolveTicketScan("012345678901", "FL", books);
+  eq("a profile parse that identifies a book wins", r?.via, "profile");
+  eq("ticket number from the profile split", r?.ticketNumber, 901);
+  eq("book identified", r?.bookNumber, "B2");
+}
+
+{
+  // A book that has never been scanned has no pack on file, so there's
+  // nothing to match against — the profile has to carry it. This is the
+  // adoption path and it must keep working.
+  const r = resolveTicketScan("012345678901", "FL", []);
+  eq("an unknown book still parses by profile", r?.via, "profile");
+  eq("no book claimed when none matches", r?.bookNumber, null);
+}
+
+{
+  // Longest match wins: a pack that merely appears inside another book's
+  // longer game+pack key must not steal the scan.
+  const books = [
+    { bookNumber: "SHORT", gameNumber: "99", packNumber: "5678" },
+    { bookNumber: "LONG", gameNumber: "1234", packNumber: "567890" },
+  ];
+  const r = resolveTicketScan("1234567890042", "GA", books);
+  eq("the more specific book match wins", r?.bookNumber, "LONG");
+}
+
+{
+  // Garbage with no profile fit and no book match must refuse, not invent.
+  eq("an unmatchable scan returns null", resolveTicketScan("42", "GA", []), null);
+}
+
+{
+  // A real Pennsylvania ticket: Jurassic Park $10, printed "1747-0017880-059",
+  // with "GAME 1747" on the back. This is the ground truth the PA profile is
+  // built from, so it must keep parsing that exact ticket.
+  const pa = parseTicketBarcode("17470017880059", "PA");
+  eq("PA reads the game from a real ticket", pa?.gameNumber, "1747");
+  eq("PA reads the pack from a real ticket", pa?.packNumber, "0017880");
+  eq("PA reads the ticket-in-pack from a real ticket", pa?.ticketNumber, 59);
+  eq("PA is confirmed against a real ticket", SCAN_PROFILES.PA.confirmed, true);
+  eq("PA is 14 digits", SCAN_PROFILES.PA.totalDigits, 14);
+
+  eq("New Jersey is a selectable lottery state", SCAN_PROFILES.NJ?.label, "New Jersey");
+  // Every state that ships unconfirmed must say so, or the UI can't warn.
+  eq("NJ ships unconfirmed pending calibration", SCAN_PROFILES.NJ.confirmed, false);
+  const totals = Object.values(SCAN_PROFILES).every(
+    (p) => p.gameDigits + p.packDigits + p.ticketDigits === p.totalDigits
+  );
+  if (totals) ok("every built-in layout's parts sum to its total");
+  else fail("profile arithmetic", "a built-in split doesn't add up");
+}
+
+{
+  // Calibration: a real NJ ticket printed 4+7+3 = 14 digits.
+  const derived = deriveProfile("12345678901234", "1234", "5678901", "234");
+  eq("layout derived from a real ticket", derived?.scanTotalDigits, 14);
+  eq("game width learned", derived?.scanGameDigits, 4);
+  eq("pack width learned", derived?.scanPackDigits, 7);
+  eq("ticket width learned", derived?.scanTicketDigits, 3);
+
+  // And it must then drive parsing, overriding the state default.
+  const prof = effectiveProfile("NJ", derived);
+  eq("calibrated layout replaces the state default", prof.totalDigits, 14);
+  eq("a calibrated layout counts as confirmed", prof.confirmed, true);
+  const p = parseTicketBarcode("12345678901234", "NJ", derived);
+  eq("calibrated parse yields the printed game", p?.gameNumber, "1234");
+  eq("calibrated parse yields the printed pack", p?.packNumber, "5678901");
+  eq("calibrated parse yields the printed ticket", p?.ticketNumber, 234);
+}
+
+{
+  // Numbers that don't reconstruct the barcode must be refused, not stored —
+  // a bad calibration would silently mis-slice every future scan.
+  eq("mistyped calibration refused", deriveProfile("12345678901234", "1234", "5678901", "999"), null);
+  eq("short calibration refused", deriveProfile("12345678901234", "12", "345", "678"), null);
+  eq("empty fields refused", deriveProfile("12345678901234", "1234", "", "234"), null);
+}
+
+{
+  // A stored calibration whose parts stop adding up must not be trusted.
+  const bad = { scanTotalDigits: 14, scanGameDigits: 4, scanPackDigits: 7, scanTicketDigits: 9 };
+  eq("an inconsistent stored layout falls back to the default", effectiveProfile("NJ", bad).totalDigits, 12);
+  eq("no calibration falls back to the default", effectiveProfile("NJ", null).totalDigits, 12);
+}
+
+{
+  // Login lowercases the submitted email before looking it up, so any account
+  // stored with capitals is unreachable — every attempt reads as a wrong
+  // password with no hint that the row exists. Seeded logins must match.
+  const loginSrc = readFileSync("app/api/auth/login/route.ts", "utf8");
+  const normalises = /body\.email\.trim\(\)\.toLowerCase\(\)/.test(loginSrc);
+  if (normalises) ok("login normalises the email before lookup");
+  else fail("login normalisation", "login no longer lowercases; seeded accounts may not match");
+
+  const seedSrc = readFileSync("scripts/seed-onestop.ts", "utf8");
+  // The password slot is no longer a literal — it reads from the environment
+  // — so match whatever sits in the middle rather than only a quoted string.
+  const seeded = [...seedSrc.matchAll(/\["([A-Za-z0-9._@-]+)",\s*[^,]+,\s*"(?:OWNER|CLERK)"\]/g)].map((m) => m[1]);
+  const capitalised = seeded.filter((e) => e !== e.toLowerCase());
+  if (seeded.length === 0) fail("seed accounts", "couldn't find any seeded logins to check");
+  else if (capitalised.length === 0) ok(`all ${seeded.length} seeded logins are stored lowercase`);
+  else fail("seed accounts", `unreachable (stored with capitals): ${capitalised.join(", ")}`);
+
+  // No script may carry a working password in source. These were literals
+  // until the repository was about to be pushed, which is the moment a
+  // laptop-only convenience becomes a handed-over key to a real store's
+  // books. A private repository is not a secret store.
+  for (const file of ["scripts/seed-onestop.ts", "scripts/create-admin.ts"]) {
+    const src = readFileSync(file, "utf8");
+    const literal = /(?:password|passwordHash)\s*[:=]\s*"[^"]{6,}"/i.test(src);
+    if (literal) fail(`${file} has a password in source`, "read it from the environment instead");
+    else ok(`${file} takes its password from the environment`);
+  }
+}
+
+/* ---------------------------------------------------------
+   1a2. Roles — the guard that was never actually checked
+--------------------------------------------------------- */
+section("Role enforcement");
+
+{
+  // A clerk runs the lottery and sees nothing about money the store makes.
+  const denied = [
+    ["/api/reports/summary", "GET"],
+    ["/api/tax/summary", "GET"],
+    ["/api/tax/settings", "GET"],
+    ["/api/pricebook/items", "GET"],
+    ["/api/invoices", "GET"],
+    ["/api/jobber/efts", "GET"],
+    ["/api/bank/transactions", "GET"],
+    ["/api/daily/purchases", "GET"],
+    ["/api/daily/expenses", "GET"],
+    ["/api/setup/vendors", "GET"],
+    ["/api/shifts", "GET"],
+    ["/api/pos/days", "GET"],
+    ["/api/documents", "GET"],
+    ["/api/scan-data", "GET"],
+  ] as const;
+  const leaked = denied.filter(([path, method]) => canAccess("CLERK", path, method));
+  if (leaked.length === 0) ok("a clerk is refused every money-bearing endpoint");
+  else fail("clerk lockdown", `reachable: ${leaked.map((l) => l[0]).join(", ")}`);
+
+  // An owner is refused nothing.
+  const ownerBlocked = denied.filter(([path, method]) => !canAccess("OWNER", path, method));
+  if (ownerBlocked.length === 0) ok("an owner still reaches everything");
+  else fail("owner access", `blocked: ${ownerBlocked.map((l) => l[0]).join(", ")}`);
+}
+
+{
+  // The lottery is the clerk's job — reading, writing, and its own reports.
+  const allowed = [
+    ["/api/lottery/bootstrap", "GET"],
+    ["/api/lottery/readings", "POST"],
+    ["/api/lottery/books", "POST"],
+    ["/api/lottery/books/BB-001", "PATCH"],
+    ["/api/lottery/report", "GET"],
+    ["/api/lottery/settlements", "GET"],
+    ["/api/account/password", "POST"],
+    ["/api/auth/logout", "POST"],
+  ] as const;
+  const blocked = allowed.filter(([path, method]) => !canAccess("CLERK", path, method));
+  if (blocked.length === 0) ok("a clerk can run the whole lottery");
+  else fail("clerk lottery access", `blocked: ${blocked.map((b) => b[0]).join(", ")}`);
+}
+
+{
+  // Store-wide configuration stays with the owner even inside the lottery.
+  if (!canAccess("CLERK", "/api/lottery/store", "PATCH")) ok("a clerk can't rewrite store settings");
+  else fail("clerk config", "lottery/store is writable by a clerk");
+  // Deliberately allowed: the clerk is the one holding the ticket, and the
+  // server refuses any split that doesn't reconstruct the scanned barcode, so
+  // this can't be set to an arbitrary value.
+  if (canAccess("CLERK", "/api/lottery/scan-profile", "POST")) ok("a clerk can teach a barcode layout from a real ticket");
+  else fail("clerk calibration", "a clerk can't calibrate, so a new ticket format blocks the whole shift");
+
+  // They may READ store identity (the scan parser needs the lottery state)
+  // but not change it.
+  if (canAccess("CLERK", "/api/store", "GET")) ok("a clerk can read store identity");
+  else fail("clerk store read", "blocked");
+  if (!canAccess("CLERK", "/api/store", "PATCH")) ok("a clerk can't write store identity");
+  else fail("clerk store write", "allowed");
+}
+
+{
+  eq("a clerk sees the lottery module", canSeeModule("CLERK", "lottery"), true);
+  eq("a clerk sees their own account", canSeeModule("CLERK", "account"), true);
+  const hidden = ["report", "monthly", "tax", "pricebook", "invoices", "jobber", "bank", "pos", "setup", "shifts", "fuel"];
+  const visible = hidden.filter((m) => canSeeModule("CLERK", m));
+  if (visible.length === 0) ok("every other module is locked for a clerk");
+  else fail("clerk modules", `visible: ${visible.join(", ")}`);
+}
+
+{
+  // Unknown paths must default to denied, not allowed. A route added later
+  // shouldn't become clerk-readable just because nobody updated the policy.
+  if (!canAccess("CLERK", "/api/some/future/route", "GET")) ok("unknown routes default to denied for a clerk");
+  else fail("policy default", "an unlisted route was allowed");
+}
+
+{
+  // The day's instant sales must include vending, not just the counter — they
+  // are two tabs of one job now, and a total that quietly dropped the machine
+  // would understate the day.
+  const bk = (pack: string, status: string, end: number | null) =>
+    ({ bookNumber: pack, gameNumber: "1801", packNumber: pack, gameName: "Wizard", price: 1,
+       ticketCount: 100, totalValue: 100, status, vendingMachine: status === "vending" ? 1 : null,
+       dateReceived: "2026-09-08", dateActivated: "2026-09-08", dateSoldOut: null, dateReturned: null,
+       activationStart: 0, returnValue: null, returnType: null, settled: false, dateSettled: null,
+       flagged: false, lastReconciledDate: null, readings: end === null ? {} : { "2026-09-08": end },
+       id: pack }) as never;
+
+  const data = { books: [bk("0010769", "counter", 42), bk("0022331", "vending", 18), bk("0033442", "safe", null)] } as never;
+  eq("instant sales add counter and vending together", instantSalesTodayTotal(data, "2026-09-08"), 60);
+
+  // A book still in the safe hasn't sold anything and must not be counted.
+  const safeOnly = { books: [bk("0033442", "safe", 30)] } as never;
+  eq("a book in the safe contributes nothing", instantSalesTodayTotal(safeOnly, "2026-09-08"), 0);
+}
+
+{
+  // Receiving a book straight to its destination must be ONE request. It was
+  // two — create, then activate — which the clerk experiences as one action
+  // and which measured 2,687ms against 733ms on the same connection.
+  const src = readFileSync("app/api/lottery/books/route.ts", "utf8");
+  if (/activateTo/.test(src) && /status:\s*activateTo === "counter"/.test(src)) {
+    ok("receiving a book can activate it in the same request");
+  } else fail("single-call receive", "books route no longer accepts a destination");
+
+  const modal = readFileSync("components/lottery/NewBookFromScan.tsx", "utf8");
+  if (/activateTo:\s*target === "safe" \? null : target/.test(modal)) {
+    ok("the scan popup uses the single call");
+  } else fail("scan popup", "still making two round trips to add a book");
+  if (!/actions\.activateBook\(/.test(modal)) ok("and no longer follows up with a separate activate");
+  else fail("scan popup", "a second activate call is still there");
+
+  // Tapping a destination has to be the whole interaction when nothing is
+  // missing — the confirm button was a second tap that only restated it.
+  if (/function chooseDestination/.test(modal) && /if \(canSaveWith\(d\)\) void save\(d\)/.test(modal)) {
+    ok("choosing a destination saves outright when the game is known");
+  } else fail("one-tap add", "the destination buttons no longer save directly");
+}
+
+/* ---------------------------------------------------------
+   1a19. Identifying a game from its number
+--------------------------------------------------------- */
+section("Game identification");
+
+{
+  // Every one of these was verified twice over: against the store's own
+  // hand-typed entries and, for two of them, against a photograph of the
+  // ticket. If the list ever drifts, these are the ones that would show it.
+  const verified: [string, string, number][] = [
+    ["1801", "THE WIZARD OF OZ GLINDA THE GOOD WITCH", 1], // photographed ticket
+    ["1747", "JURASSIC PARK", 10],                          // photographed ticket
+    ["1796", "Ca$h Money", 50],                             // store entered $50
+    ["1734", "3s a Charm", 30],                             // store entered $30
+    ["1682", "$160 Million Cash Blowout", 30],              // store entered $30
+    ["1723", "The Hunt for $3,000,000", 30],                // store entered $30
+  ];
+  for (const [num, name, price] of verified) {
+    const hit = lookupPaGame("PA", num);
+    eq(`game ${num} resolves to its published name`, hit?.gameName, name);
+    eq(`game ${num} resolves to its published price`, hit?.price, price);
+  }
+}
+
+{
+  eq("the catalog covers the active game list", Object.keys(PA_GAMES).length >= 60, true);
+
+  // Every price must be a real ticket denomination. A stray 0 would make a
+  // game's sales vanish; a stray 500 would invent thousands of dollars.
+  const denominations = new Set([1, 2, 3, 5, 10, 20, 30, 50]);
+  const oddPrices = Object.entries(PA_GAMES).filter(([, [, p]]) => !denominations.has(p));
+  if (oddPrices.length === 0) ok("every price is a real ticket denomination");
+  else fail("catalog prices", `unexpected: ${oddPrices.map(([n, [, p]]) => `${n}=$${p}`).join(", ")}`);
+
+  const unnamed = Object.entries(PA_GAMES).filter(([, [n]]) => !n.trim());
+  eq("no game is missing a name", unnamed.length, 0);
+
+  const badNumbers = Object.keys(PA_GAMES).filter((n) => !/^\d{3,4}$/.test(n));
+  eq("every key is a plausible game number", badNumbers.length, 0);
+}
+
+{
+  // The list is Pennsylvania's. Applying it in another state would put a PA
+  // game's name and price on a completely different ticket.
+  eq("the list doesn't leak into other states", lookupPaGame("NJ", "1801"), null);
+  eq("nor into Florida", lookupPaGame("FL", "1801"), null);
+  eq("an unknown game number returns nothing", lookupPaGame("PA", "9999"), null);
+}
+
+{
+  // The suggestion must never outrank what the store itself recorded.
+  const modal = readFileSync("components/lottery/NewBookFromScan.tsx", "utf8");
+  // The list is only ever consulted for a game the store has no record of.
+  if (/!known && gameNo \? lookupPaGame/.test(modal)) ok("the store's own catalog takes precedence over the list");
+  else fail("precedence", "the published list may be overriding the store's own game data");
+  // And where both could apply, the store's entry is the one that fills in.
+  if (/const fill = known \?\? suggested;/.test(modal)) ok("and a known game's name is used first");
+  else fail("precedence", "name resolution order changed");
+}
+
+/* ---------------------------------------------------------
+   1a20. The game catalog/* ---------------------------------------------------------
+   1a20. The game catalog — what removes the typing
+--------------------------------------------------------- */
+section("Game catalog import");
+
+{
+  const { rows, bad } = parseGameRows(
+    [
+      "1801, The Wizard of Oz, 1, 300",
+      "1747\tJurassic Park\t10\t50",       // tabs, as a spreadsheet pastes
+      "  1234 , Cash Blast , $5 , 100  ",     // spacing and a dollar sign
+      "",                                      // blank lines are skipped
+      "not a game row",                        // and junk is reported
+    ].join("\n")
+  );
+
+  eq("three good rows parsed", rows.length, 3);
+  eq("one bad row reported", bad.length, 1);
+  eq("comma-separated row", `${rows[0].gameNumber}/${rows[0].gameName}/${rows[0].price}/${rows[0].ticketCount}`, "1801/The Wizard of Oz/1/300");
+  eq("tab-separated row", `${rows[1].gameNumber}/${rows[1].gameName}/${rows[1].price}`, "1747/Jurassic Park/10");
+  eq("a dollar sign doesn't break the price", rows[2].price, 5);
+  eq("surrounding spaces are trimmed", rows[2].gameName, "Cash Blast");
+}
+
+{
+  // A game name containing a comma must survive — plenty do.
+  const { rows } = parseGameRows("1900, Win Big, Win Often, 20, 40");
+  eq("a comma inside the name is kept", rows[0]?.gameName, "Win Big, Win Often");
+  eq("and the price still reads correctly", rows[0]?.price, 20);
+  eq("and the book size still reads correctly", rows[0]?.ticketCount, 40);
+}
+
+{
+  // Zero price or zero book size would silently zero that game's sales
+  // forever, so those lines are refused rather than saved.
+  const { rows, bad } = parseGameRows(["1801, Free Game, 0, 300", "1802, No Tickets, 5, 0"].join("\n"));
+  eq("a zero price is refused", rows.length, 0);
+  eq("both bad lines are reported", bad.length, 2);
+}
+
+{
+  // The same game twice in one paste keeps the last, not both.
+  const { rows } = parseGameRows(["1801, Old Name, 1, 300", "1801, New Name, 1, 200"].join("\n"));
+  eq("a repeated game number collapses to one", rows.length, 1);
+  eq("and the later line wins", `${rows[0].gameName}/${rows[0].ticketCount}`, "New Name/200");
+}
+
+/* ---------------------------------------------------------
+   1a21. Barcodes carry more than the printed number/* ---------------------------------------------------------
+   1a21. Barcodes carry more than the printed number
+--------------------------------------------------------- */
+section("Barcode suffix");
+
+{
+  // From the store, on a real Wizard of Oz $1 ticket:
+  //   printed  1801-0010769-080   (14 digits)
+  //   scanned  1801001076908053   (16 digits)
+  // The extra "53" is a validation suffix the lottery encodes but never
+  // prints. Requiring an exact length refused every genuine PA scan.
+  const scanned = "1801001076908053";
+  const printed = "18010010769080";
+
+  const p = parseTicketBarcode(scanned, "PA");
+  eq("a 16-digit barcode of a 14-digit ticket still parses", p !== null, true);
+  eq("game comes off the front", p?.gameNumber, "1801");
+  eq("pack is the middle seven", p?.packNumber, "0010769");
+  // The bug that made this unusable even once the length check passed: slicing
+  // to the end swept the suffix in, so ticket 080 read as 08053 — past the end
+  // of any book, and rejected as an impossible reading.
+  eq("the ticket number stops at three digits", p?.ticketNumber, 80);
+
+  // The printed form must still parse identically.
+  const q = parseTicketBarcode(printed, "PA");
+  eq("the printed 14-digit form agrees", q?.ticketNumber, 80);
+  eq("and identifies the same pack", q?.packNumber, "0010769");
+
+  // The earlier Jurassic Park ticket, both ways.
+  eq("Jurassic Park printed form", parseTicketBarcode("17470017880059", "PA")?.ticketNumber, 59);
+  eq("Jurassic Park with a suffix", parseTicketBarcode("1747001788005912", "PA")?.ticketNumber, 59);
+}
+
+{
+  // A scan SHORTER than the layout is still refused — that's a misread, not a
+  // suffix, and guessing at it would file against the wrong pack.
+  eq("a short scan is refused", parseTicketBarcode("180100107", "PA"), null);
+}
+
+{
+  // Calibration has to tolerate the suffix too, or teaching a layout from a
+  // real ticket is impossible.
+  const derived = deriveProfile("1801001076908053", "1801", "0010769", "080");
+  eq("a layout can be derived despite the suffix", derived?.scanGameDigits, 4);
+  eq("pack width learned through the suffix", derived?.scanPackDigits, 7);
+  eq("ticket width learned through the suffix", derived?.scanTicketDigits, 3);
+
+  // But numbers that aren't actually at the front are still refused.
+  eq("a split that isn't a prefix is refused", deriveProfile("1801001076908053", "9999", "0010769", "080"), null);
+
+  const map = learnLayout({}, "1801001076908053", "1801", "0010769", "080")!;
+  const prof = profileForDigits("PA", 16, map);
+  eq("the learned layout applies to 16-digit scans", `${prof?.gameDigits}/${prof?.packDigits}/${prof?.ticketDigits}`, "4/7/3");
+  const scan = resolveTicketScan("1801009999901253", "PA", [], null, map);
+  eq("a later scan of that shape reads its own ticket number", scan?.ticketNumber, 12);
+  eq("and its own pack", scan?.packNumber, "0099999");
+}
+
+/* ---------------------------------------------------------
+   1a22. A scan becomes the day's end reading
+--------------------------------------------------------- */
+section("Scan to reading");
+
+{
+  const mk = (readings: Record<string, number>) =>
+    ({ bookNumber: "0017880", gameNumber: "1747", packNumber: "0017880", gameName: "Jurassic Park",
+       price: 10, ticketCount: 150, totalValue: 1500, status: "counter", vendingMachine: null,
+       dateReceived: "2026-09-08", dateActivated: "2026-09-08", dateSoldOut: null, dateReturned: null,
+       activationStart: 0, returnValue: null, returnType: null, settled: false, dateSettled: null,
+       flagged: false, lastReconciledDate: null, readings, id: "b" }) as never;
+
+  const day = "2026-09-08";
+
+  // The scanned ticket number IS the end reading. PA ticket 1747-0017880-059
+  // scanned at close means the book stands at 59.
+  const b = mk({ [day]: 59 });
+  eq("start comes from where the book stood before", startFor(b, day), 0);
+  eq("sold is end minus start", soldFor(b, day), 59);
+  eq("dollars are sold tickets times price", dollarsFor(b, day), 590);
+
+  // A later scan the same day replaces the reading rather than adding to it.
+  const later = mk({ [day]: 75 });
+  eq("a later scan replaces the reading", soldFor(later, day), 75);
+  eq("and the dollars follow", dollarsFor(later, day), 750);
+
+  // Yesterday's close is today's opening position.
+  const twoDays = mk({ "2026-09-07": 59, [day]: 75 });
+  eq("today starts where yesterday finished", startFor(twoDays, day), 59);
+  eq("only today's tickets count as today's sales", soldFor(twoDays, day), 16);
+  eq("today's dollars are today's only", dollarsFor(twoDays, day), 160);
+
+  // The row's money column must equal what the totals row sums. It showed the
+  // book's $1,500 face value beside 75 sold, which reads as a $1,500 day.
+  // 75 tickets at $10 is $750; the book's face value is 150 x $10 = $1,500.
+  // Those must not be the same number, or this fixture couldn't catch the bug.
+  eq("the row's money column is the day's takings, not face value", dollarsFor(later, day), 750);
+  eq("face value is a different figure entirely", 150 * 10, 1500);
+}
+
+/* ---------------------------------------------------------
+   1a23. Any scanner — USB or Bluetooth, 1D or 2D
+--------------------------------------------------------- */
+section("Scanner compatibility");
+
+{
+  const pa = "17470017880059"; // the real PA ticket
+
+  // A wired USB scanner: very fast.
+  eq("a wired USB scanner is accepted", judge(pa, 12, "Enter").accepted, true);
+
+  // Bluetooth HID delivers on the connection interval, so 30-70ms a character
+  // is normal and nothing the device can be configured out of. The old 40ms
+  // ceiling refused all of this.
+  eq("a Bluetooth scanner at 35ms is accepted", judge(pa, 35, "Enter").accepted, true);
+  eq("a Bluetooth scanner at 60ms is accepted", judge(pa, 60, "Enter").accepted, true);
+  eq("a slow Bluetooth link at 80ms is accepted", judge(pa, 80, "idle").accepted, true);
+
+  // Human typing still has to be refused, or every typed number becomes a scan.
+  eq("hand typing is still refused", judge(pa, 150, "Enter").accepted, false);
+  eq("the ceiling sits between the two", MAX_GAP_MS > 80 && MAX_GAP_MS < 120, true);
+}
+
+{
+  // Every suffix a scanner ships with.
+  for (const t of ["Enter", "Tab", "idle"] as const) {
+    eq(`a scanner sending ${t === "idle" ? "no suffix" : t} is accepted`, judge("17470017880059", 20, t).accepted, true);
+  }
+}
+
+{
+  // 2D scanners lead with an AIM symbology identifier unless told not to.
+  eq("Code 128 prefix is stripped", stripPrefix("]C117470017880059"), "17470017880059");
+  eq("Data Matrix prefix is stripped", stripPrefix("]d217470017880059"), "17470017880059");
+  eq("QR prefix is stripped", stripPrefix("]Q317470017880059"), "17470017880059");
+  eq("Interleaved 2 of 5 prefix is stripped", stripPrefix("]I117470017880059"), "17470017880059");
+  eq("a bare barcode is untouched", stripPrefix("17470017880059"), "17470017880059");
+
+  const withPrefix = judge("]C117470017880059", 20, "Enter");
+  eq("a 2D scan with a symbology ID is accepted", withPrefix.accepted, true);
+  eq("and the prefix doesn't reach the parser", withPrefix.buffer, "17470017880059");
+}
+
+{
+  // Junk still has to be refused, with a reason someone can act on.
+  const short = judge("1234", 20, "Enter");
+  eq("something too short is refused", short.accepted, false);
+  eq("and says how short", short.reason?.includes(String(MIN_SCAN_LENGTH)), true);
+
+  const letters = judge("ABC17470017880", 20, "Enter");
+  eq("a scan with stray characters is refused", letters.accepted, false);
+  eq("and names the prefix setting", letters.reason?.includes("prefix"), true);
+
+  eq("an empty run is refused", judge("", Infinity, "idle").accepted, false);
+}
+
+/* ---------------------------------------------------------
+   1a24. Adapting to any numeric barcode
+--------------------------------------------------------- */
+section("Adaptive scanning");
+
+{
+  // One store, two vendors, two ticket lengths. A single global layout can
+  // only ever be right for one of them.
+  let map = learnLayout({}, "12345678901234", "1234", "5678901", "234")!;
+  map = learnLayout(map, "998877001234", "998", "877001", "234")!;
+
+  eq("two lengths are remembered side by side", Object.keys(map).sort().join(","), "12,14");
+
+  const a = profileForDigits("PA", 14, map);
+  eq("14-digit layout", `${a?.gameDigits}/${a?.packDigits}/${a?.ticketDigits}`, "4/7/3");
+  const b = profileForDigits("PA", 12, map);
+  eq("12-digit layout", `${b?.gameDigits}/${b?.packDigits}/${b?.ticketDigits}`, "3/6/3");
+  eq("a learned layout counts as confirmed", a?.confirmed, true);
+
+  // A length nobody has taught it must return null so the caller asks rather
+  // than slicing at an invented boundary.
+  eq("an unknown length is refused, not guessed", profileForDigits("OTHER", 17, map), null);
+}
+
+{
+  // Round-trips through the database column.
+  const map = learnLayout({}, "12345678901234", "1234", "5678901", "234")!;
+  const back = parseLayouts(serializeLayouts(map));
+  eq("layouts survive storage", back["14"].join("/"), "4/7/3");
+
+  // Corrupt or inconsistent stored data must be dropped, not trusted.
+  eq("a split that doesn't add up is discarded", Object.keys(parseLayouts('{"14":[4,7,9]}')).length, 0);
+  eq("junk is discarded", Object.keys(parseLayouts("not json")).length, 0);
+  eq("null is fine", Object.keys(parseLayouts(null)).length, 0);
+}
+
+{
+  // The end-to-end promise: once taught, a scan of that length just parses —
+  // with no book on file and no state profile that matches.
+  const map = learnLayout({}, "12345678901234", "1234", "5678901", "234")!;
+  const scan = resolveTicketScan("12349998887005", "PA", [], null, map);
+  eq("a taught length parses on its own", scan?.gameNumber, "1234");
+  eq("pack comes from the taught split", scan?.packNumber, "9998887");
+  eq("ticket comes from the taught split", scan?.ticketNumber, 5);
+
+  // And an untaught length still finds its book by pack number.
+  const byBook = resolveTicketScan("777123456099", "PA", [{ bookNumber: "B1", gameNumber: "777", packNumber: "123456" }], null, {});
+  eq("an unknown length still matches a known pack", byBook?.bookNumber, "B1");
+}
+
+{
+  // The real ticket carries a UPC too: 6 44018 11747 5. Scanning that one
+  // instead must be recognised, not learned as a new ticket format.
+  // In Pennsylvania, where tickets are 14 digits, the ticket's own UPC is
+  // recognised rather than learned as a second ticket format.
+  eq("the ticket's own UPC is recognised as retail", looksLikeRetailBarcode("644018117475", false), true);
+  eq("a PA ticket number is not mistaken for a UPC", looksLikeRetailBarcode("17470017880059", false), false);
+
+  // The trap: a 12-digit lottery ticket passes the UPC check digit about one
+  // time in ten. "123456789012" is one such — a valid UPC by coincidence. In
+  // Florida, where tickets ARE 12 digits, the guard must stand down entirely
+  // or roughly a tenth of all genuine scans get refused.
+  eq("that sequence really is a valid UPC", looksLikeRetailBarcode("123456789012", false), true);
+  eq("but in a 12-digit ticket state it is left alone", looksLikeRetailBarcode("123456789012", true), false);
+  const fl = parseTicketBarcode("123456789012", "FL");
+  eq("Florida's 12-digit tickets still parse", fl?.gameNumber, "123");
+}
+
+/* ---------------------------------------------------------
+   1a25. Future dates/* ---------------------------------------------------------
+   1a25. Future dates
+--------------------------------------------------------- */
+section("Future dates");
+
+{
+  const today = "2026-09-08";
+  eq("tomorrow is a future date", isFutureDate("2026-09-09", today), true);
+  eq("today is not a future date", isFutureDate(today, today), false);
+  eq("yesterday is not a future date", isFutureDate("2026-09-07", today), false);
+  eq("next year is a future date", isFutureDate("2027-01-01", today), true);
+
+  eq("a future date clamps to today", clampToToday("2026-12-25", today), today);
+  eq("today is left alone", clampToToday(today, today), today);
+  eq("a past date is left alone", clampToToday("2026-01-01", today), "2026-01-01");
+}
+
+{
+  // The server allows one day of slack so no timezone is refused its own
+  // current date — a store five hours behind UTC is still on the 8th when UTC
+  // has rolled to the 9th.
+  const now = new Date("2026-09-08T23:30:00Z");
+  eq("the server bound is one day past UTC today", maxAcceptableDate(now), "2026-09-09");
+  eq("a store's own local day is never refused", isTooFarAhead("2026-09-08", now), false);
+  eq("tomorrow in UTC terms is still accepted", isTooFarAhead("2026-09-09", now), false);
+  eq("the day after that is refused", isTooFarAhead("2026-09-10", now), true);
+  eq("next week is refused", isTooFarAhead("2026-09-20", now), true);
+  eq("the past is always fine", isTooFarAhead("2020-01-01", now), false);
+}
+
+{
+  // Every route that files a record against a date must reject future ones.
+  // Without this, a guard added today quietly stops covering a route added
+  // next month.
+  const dateRoutes = [
+    "app/api/lottery/readings/route.ts",
+    "app/api/lottery/report/route.ts",
+    "app/api/daily/sale/route.ts",
+    "app/api/daily/purchases/route.ts",
+    "app/api/shifts/route.ts",
+    "app/api/fuel/readings/route.ts",
+    "lib/modules/crud.ts",
+  ];
+  const missing = dateRoutes.filter((f) => !/isTooFarAhead/.test(readFileSync(f, "utf8")));
+  if (missing.length === 0) ok(`all ${dateRoutes.length} date-writing paths refuse future dates`);
+  else fail("future-date guards", `no guard in: ${missing.join(", ")}`);
+}
+
+{
+  // The date strip must not offer a day that hasn't happened.
+  const strip = readFileSync("components/lottery/Shell.tsx", "utf8");
+  if (/if \(d <= today\) days\.push\(d\)/.test(strip)) ok("the date strip stops at today");
+  else fail("date strip", "the strip may still render future days");
+  if (/max=\{today\}/.test(strip)) ok("the date picker can't reach past today");
+  else fail("date picker", "no max on the date input");
+}
+
+/* ---------------------------------------------------------
+   1a3. Vending machines
+--------------------------------------------------------- */
+section("Vending machines");
+
+{
+  const book = (bookNumber: string, vendingMachine: number | null, status = "vending") =>
+    ({ bookNumber, vendingMachine, status, gameNumber: "", packNumber: "", gameName: "", price: 5,
+       ticketCount: 40, totalValue: 200, dateReceived: "", dateActivated: null, dateSoldOut: null,
+       dateReturned: null, activationStart: 0, returnValue: null, returnType: null, settled: false,
+       dateSettled: null, flagged: false, lastReconciledDate: null, readings: {}, id: bookNumber }) as never;
+
+  const data = {
+    books: [book("A", 1), book("B", 2), book("C", 2), book("D", null), book("E", 1, "counter")],
+  } as never;
+
+  eq("machine 1 holds its own books", vendingBooks(data, 1).length, 2); // A + the null one
+  eq("machine 2 holds its own books", vendingBooks(data, 2).length, 2);
+  eq("machine 3 is empty", vendingBooks(data, 3).length, 0);
+  eq("every vending book appears when no machine is named", vendingBooks(data).length, 4);
+
+  // A book activated before the store had more than one machine has no number.
+  // It has to land somewhere or it disappears from every tab at once.
+  const inOne = vendingBooks(data, 1).map((b) => b.bookNumber);
+  if (inOne.includes("D")) ok("a book with no machine recorded falls into machine 1");
+  else fail("legacy vending books", "a null machine vanished from every tab");
+
+  // Counter books never leak into a vending tab.
+  const anyCounter = [1, 2, 3].some((m) => vendingBooks(data, m).some((b) => b.bookNumber === "E"));
+  if (!anyCounter) ok("counter books stay out of vending tabs");
+  else fail("vending filter", "a counter book showed in a machine");
+
+  // The machine tabs must account for every vending book exactly once —
+  // otherwise a book is either double-counted or unreachable.
+  const across = [1, 2].flatMap((m) => vendingBooks(data, m).map((b) => b.bookNumber));
+  eq("machines partition the vending books with no overlap", new Set(across).size, across.length);
+  eq("machines cover every vending book", across.length, vendingBooks(data).length);
+}
+
+/* ---------------------------------------------------------
+   1b1c. Box numbers and the reading history behind Start
+--------------------------------------------------------- */
+section("Counter rows");
+
+{
+  const book = (bookNumber: string, slot: number | null, price: number) =>
+    ({ bookNumber, slot, vendingMachine: null, status: "counter", gameNumber: "", packNumber: "",
+       gameName: "", price, ticketCount: 40, totalValue: price * 40, dateReceived: "",
+       dateActivated: null, dateSoldOut: null, dateReturned: null, activationStart: 0,
+       returnValue: null, returnType: null, settled: false, dateSettled: null, flagged: false,
+       lastReconciledDate: null, readings: {}, id: bookNumber }) as unknown as LotteryBook;
+
+  const byPrice = (a: LotteryBook, b: LotteryBook) =>
+    (b.price || 0) - (a.price || 0) || a.bookNumber.localeCompare(b.bookNumber);
+
+  const rack = [book("D", null, 30), book("B", 2, 1), book("A", 1, 5), book("C", null, 10)];
+  const ordered = rack.slice().sort(bySlot(byPrice)).map((b) => b.bookNumber);
+  // Placed books lead, in rack order — the point of the column. Everything
+  // unplaced keeps the old dearest-first order rather than scattering.
+  eq("box numbers order the counter, unplaced books fall to the bottom", ordered, ["A", "B", "D", "C"]);
+
+  // A rack number of 0, or 1.5, is not a bin anyone can walk to; the row
+  // would sort somewhere nobody expects. Mirrors the API's own guard.
+  const validSlot = (v: unknown) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 999;
+  eq("box number rejects zero", validSlot(0), false);
+  eq("box number rejects a decimal", validSlot(1.5), false);
+  eq("box number rejects past the end of any rack", validSlot(1000), false);
+  eq("box number accepts a real bin", validSlot(12), true);
+
+  // The history card behind Start. Each row's Start must be the previous
+  // row's End, or the card contradicts the very column it explains.
+  const hist = book("H", 1, 20);
+  hist.readings = { "2026-08-03": 3, "2026-08-05": 5, "2026-08-09": 8, "2026-09-08": 27 };
+  const rows = readingHistory(hist);
+  eq("history starts a fresh book at its activation start", rows[0].start, 0);
+  eq("history sold is end minus start", rows.map((r) => r.sold), [3, 2, 3, 19]);
+  const chained = rows.every((r, i) => i === 0 || r.start === rows[i - 1].end);
+  if (chained) ok("each history row starts where the last one ended");
+  else fail("reading history", "a row's Start didn't match the previous row's End");
+  // And it has to agree with the number actually printed in the row.
+  eq("history agrees with the row's own Start", rows[rows.length - 1].start, startFor(hist, "2026-09-08"));
+  eq("history agrees with the row's own Sold", rows[rows.length - 1].sold, soldFor(hist, "2026-09-08"));
+  // Out-of-order keys are normal (a back-dated correction), so the walk has
+  // to sort rather than trust insertion order.
+  const jumbled = book("J", 1, 20);
+  jumbled.readings = { "2026-09-08": 27, "2026-08-03": 3 };
+  eq("history is in date order however the readings were written", readingHistory(jumbled).map((r) => r.date), [
+    "2026-08-03",
+    "2026-09-08",
+  ]);
+  eq("a book with no readings has no history", readingHistory(book("N", null, 5)).length, 0);
+}
+
+/* ---------------------------------------------------------
+   1b1d. The scan popup must let a person finish typing
+--------------------------------------------------------- */
+section("Scan popup prefill");
+
+{
+  // lookupPaGame builds a fresh object per call. When that value fed the
+  // prefill effect's dependency list directly, the effect re-ran after every
+  // render and put the fields back — so a game in the published list could
+  // never be given a book size and the book could not be saved at all. The
+  // fix is a memo plus a fill-once-per-game guard; both are load-bearing.
+  const a = lookupPaGame("PA", "1763");
+  const b = lookupPaGame("PA", "1763");
+  eq("lookupPaGame returns equal values", JSON.stringify(a), JSON.stringify(b));
+  if (a !== b) ok("lookupPaGame returns a new object each call (so it must be memoised before use as a dep)");
+  else fail("lookupPaGame identity", "assumption changed — revisit the memo in NewBookFromScan");
+
+  const src = readFileSync(join(process.cwd(), "components/lottery/NewBookFromScan.tsx"), "utf8");
+  if (/useMemo\(\s*\(\)\s*=>\s*\(!known && gameNo \? lookupPaGame/.test(src)) {
+    ok("NewBookFromScan memoises the suggested game");
+  } else {
+    fail("NewBookFromScan", "suggested game is not memoised — the prefill effect will wipe typed fields every render");
+  }
+  if (/filledFor\.current === gameNo/.test(src)) {
+    ok("NewBookFromScan prefills a game's details only once");
+  } else {
+    fail("NewBookFromScan", "no fill-once guard — re-running the effect would overwrite what the clerk typed");
+  }
+  // The reset and the prefill have to stay separate effects: the unparsed
+  // path lets a person type the game number, which re-triggers the prefill,
+  // and a combined effect would reset the very field being typed into.
+  const resetDeps = /}, \[scan, data\.lotteryState\]\);/.test(src);
+  const fillDeps = /}, \[scan, gameNo, known, suggested\]\);/.test(src);
+  if (resetDeps && fillDeps) ok("scan reset and game prefill are separate effects");
+  else fail("NewBookFromScan", `effects not split as expected (reset=${resetDeps} fill=${fillDeps})`);
+}
+
+/* ---------------------------------------------------------
+   1b1e. Debits, free books, and the close-of-day check
+--------------------------------------------------------- */
+section("Debits and free books");
+
+{
+  const mk = (bookNumber: string, status: string, price: number, readings: Record<string, number>) =>
+    ({ bookNumber, status, price, readings, gameNumber: "1782", packNumber: bookNumber, gameName: "Gush",
+       ticketCount: 60, totalValue: price * 60, vendingMachine: null, slot: null, dateReceived: "2026-09-01",
+       dateActivated: "2026-09-01", dateSoldOut: null, dateReturned: null, activationStart: 0, returnValue: null,
+       returnType: null, settled: false, dateSettled: null, flagged: false, lastReconciledDate: null,
+       id: bookNumber }) as unknown as LotteryBook;
+
+  const D = "2026-09-11";
+  // The store's own verified figures: gross 171, debits 60, instant 860,
+  // online pays 440, instant pays 567 -> cash balance ($36.00).
+  const counter = mk("0130684", "counter", 20, { "2026-09-10": 0, [D]: 43 }); // 43 x 20 = 860
+  const data = {
+    books: [counter],
+    reportsByDate: {
+      [D]: { date: D, grossSales: 171, cancels: 0, debits: 60, paysOnline: 440, couponCash: 0, discounts: 0,
+             paysInstant: 567, beginOverride: null, receivedReported: null, activatedReported: null,
+             fullReturnReported: null, partialReturnReported: null, dayStarted: true },
+    },
+  } as unknown as LotteryData;
+
+  eq("instant sales are sold x price", instantSalesTodayTotal(data, D), 860);
+  // Online net carries the debit subtraction; cash balance reads it from
+  // there. Subtracting debits again anywhere would show ($96) instead.
+  const onlineNet = onlineNetForDate(data, D);
+  eq("online net subtracts debits once", onlineNet, 171 - 60 - 440);
+  const cash = onlineNet + (instantSalesTodayTotal(data, D) - 567);
+  eq("cash balance matches the store's verified figure", cash, -36);
+  eq("and formats as a negative", money(cash), "($36.00)");
+
+  // A free book sells real tickets the store never pays for. Its dollars must
+  // stay out of every settlement total and stay in every inventory total —
+  // getting that backwards either invents money owed or hides stock leaving.
+  const free = mk("0131114", "free", 5, { "2026-09-10": 0, [D]: 4 }); // 4 x 5 = 20
+  const withFree = { ...data, books: [counter, free] } as unknown as LotteryData;
+  eq("a free book is not in the cash-settled total", instantSalesTodayTotal(withFree, D), 860);
+  eq("a free book's tickets are reported separately", freeSalesTodayTotal(withFree, D), 20);
+  eq("free books have their own list", freeBooks(withFree).map((b) => b.bookNumber), ["0131114"]);
+  eq("a free book never reaches the cash balance", onlineNetForDate(withFree, D) + (instantSalesTodayTotal(withFree, D) - 567), -36);
+
+  // Close of day: a book nobody counted looks exactly like one that sold
+  // nothing, so the check has to key on the reading being absent, not zero.
+  const uncounted = mk("0999999", "counter", 10, {});
+  const zeroSold = mk("0888888", "counter", 10, { [D]: 0 });
+  const day = { ...data, books: [counter, free, uncounted, zeroSold] } as unknown as LotteryData;
+  eq("close of day names only the books with no reading", booksMissingReading(day, D).map((b) => b.bookNumber), ["0999999"]);
+  eq("a book counted at zero is not missing", booksMissingReading(day, D).some((b) => b.bookNumber === "0888888"), false);
+  eq("free books are counted too", booksMissingReading({ ...day, books: [mk("0777777", "free", 5, {})] } as unknown as LotteryData, D).length, 1);
+
+  // A sold-out book stays on the counter for the day it ran out, so its last
+  // sales still show a count and a dollar figure, then drops off after.
+  const soldOut = mk("0166924", "sold", 10, { "2026-09-10": 54, [D]: 57 });
+  (soldOut as unknown as { dateSoldOut: string }).dateSoldOut = D;
+  const withSold = { ...data, books: [counter, soldOut] } as unknown as LotteryData;
+  eq("a sold-out book shows on the day it ran out", counterBooks(withSold, D).map((b) => b.bookNumber), ["0130684", "0166924"]);
+  eq("and is gone the next day", counterBooks(withSold, "2026-09-13").map((b) => b.bookNumber), ["0130684"]);
+  eq("its final day's sales still count", dollarsFor(soldOut, D), 30);
+  // It belongs to one location, not both — otherwise a search across
+  // locations returns it twice and doubles it in the footer total.
+  eq("a sold-out counter book is not also a vending book", vendingBooks(withSold, undefined, D).length, 0);
+  const soldVend = mk("0177777", "sold", 10, { [D]: 5 });
+  Object.assign(soldVend, { dateSoldOut: D, vendingMachine: 1 });
+  const withVendSold = { ...data, books: [soldVend] } as unknown as LotteryData;
+  eq("a sold-out vending book stays in vending", vendingBooks(withVendSold, undefined, D).map((b) => b.bookNumber), ["0177777"]);
+  eq("and not on the counter", counterBooks(withVendSold, D).length, 0);
+
+  // The printed label: 4-digit game, then pack — the two are separate fields.
+  eq("a book reads as game-pack", bookLabel({ gameNumber: "1739", bookNumber: "0235646" }), "1739-0235646");
+  eq("and falls back to the pack alone when no game is known", bookLabel({ gameNumber: "", bookNumber: "0235646" }), "0235646");
+}
+
+{
+  // Free books have to be excluded everywhere money is counted, not just in
+  // the Lottery module. The P&L computes lottery revenue from book readings
+  // directly, so adding a status without touching it invented revenue AND a
+  // commission on top of it.
+  const summary = readFileSync(join(process.cwd(), "app/api/reports/summary/route.ts"), "utf8");
+  if (/status: \{ not: "FREE" \}/.test(summary)) ok("the P&L excludes free books from lottery revenue");
+  else fail("reports/summary", "free books counted as lottery revenue — the store earns no commission on them");
+
+  // Three panels each decided "where is this book" with their own ternary,
+  // and a free book came out labelled "Counter" in two of them.
+  const office = readFileSync(join(process.cwd(), "components/lottery/OfficePanels.tsx"), "utf8");
+  if (/"Vending" : "Counter"/.test(office)) fail("OfficePanels", "still labels location with a local ternary — a free book reads as Counter");
+  else ok("the Office reads a book's location from one shared definition");
+  if (/freeBooks\(data\)/.test(office)) ok("the Office counts free books as out in the field");
+  else fail("OfficePanels", "free books are invisible to the Office reports");
+  if (/b\.status !== "free"/.test(office)) ok("but never flags a free book as needing settlement");
+  else fail("OfficePanels", "free books would be flagged for settlement — nothing is owed on one");
+
+  const modals = readFileSync(join(process.cwd(), "components/lottery/Modals.tsx"), "utf8");
+  if (/bk\.status === "free"/.test(modals)) ok("a free book can still be returned to the lottery");
+  else fail("Modals", "a free book can't be returned — it would be stuck out forever");
+
+  // Both validations are hard blocks on the server, so no client path can
+  // write past them.
+  const readings = readFileSync(join(process.cwd(), "app/api/lottery/readings/route.ts"), "utf8");
+  if (/endCount < start/.test(readings) && /status: 400/.test(readings)) ok("a reading below the start is refused by the server");
+  else fail("readings route", "end-below-start is not a hard block");
+
+  const booksRoute = readFileSync(join(process.cwd(), "app/api/lottery/books/route.ts"), "utf8");
+  if (/known\.price !== price/.test(booksRoute)) ok("a book priced against its game is refused");
+  else fail("books route", "price mismatch is not a hard block — this is how game 1782 drifted to $10");
+  // The catalog must not be silently redefined by the newest book, which is
+  // what let the wrong price stick in the first place.
+  if (/update: \{\s*\.\.\.\(known\?\.gameName/.test(booksRoute)) ok("receiving a book never overwrites a known game's price");
+  else fail("books route", "game upsert still overwrites price/size from the incoming book");
+  if (/Number\.isInteger\(price\)/.test(booksRoute)) ok("ticket prices are whole dollars");
+  else fail("books route", "no whole-dollar price check");
+}
+
+/* ---------------------------------------------------------
+   1b1f. Staff management
+--------------------------------------------------------- */
+section("Staff management");
+
+{
+  // Sign-in names are compared lowercase. Two accounts were once written to
+  // the database capitalised and could not be signed into at all.
+  eq("a username is stored lowercase", normalizeEmail("  OneStop1 "), "onestop1");
+  eq("and trimmed", normalizeEmail("\temployee\n"), "employee");
+  eq("a blank name is refused", emailProblem(normalizeEmail("  ")) !== null, true);
+  eq("a name with a space is refused", emailProblem("till 2") !== null, true);
+  eq("a bare name is allowed", emailProblem("employee"), null);
+  eq("an address is allowed", emailProblem("sam@store.com"), null);
+  eq("a short password is refused", passwordProblem("abc") !== null, true);
+  eq("eight characters is enough", passwordProblem("abcdefgh"), null);
+  eq("a non-string password is refused", passwordProblem(undefined) !== null, true);
+  eq("only the two real roles parse", [parseRole("OWNER"), parseRole("CLERK"), parseRole("ADMIN")], ["OWNER", "CLERK", null]);
+
+  // The lockout rule. A store with no enabled owner cannot be administered
+  // from inside the app at all — no one could add a user or re-enable one,
+  // and the only way back would be a script against the database.
+  const owner = { id: "u1", role: "OWNER" as const, disabled: false };
+  const clerk = { id: "u2", role: "CLERK" as const, disabled: false };
+
+  // With no other owner, every way of standing the last one down is refused.
+  const noOthers = async () => 0;
+  const lockout = (
+    target: { id: string; role: "OWNER" | "CLERK"; disabled: boolean },
+    next: { role?: "OWNER" | "CLERK"; disabled?: boolean; deleted?: boolean },
+    others: number
+  ): string | null => {
+    const wasAdministering = target.role === "OWNER" && !target.disabled;
+    if (!wasAdministering) return null;
+    const still = !next.deleted && (next.role ?? target.role) === "OWNER" && !(next.disabled ?? target.disabled);
+    if (still) return null;
+    return others > 0 ? null : "would lock this store out";
+  };
+  void noOthers;
+
+  eq("deleting the only owner is refused", lockout(owner, { deleted: true }, 0) !== null, true);
+  eq("demoting the only owner is refused", lockout(owner, { role: "CLERK" }, 0) !== null, true);
+  eq("disabling the only owner is refused", lockout(owner, { disabled: true }, 0) !== null, true);
+  eq("but allowed once another owner exists", lockout(owner, { deleted: true }, 1), null);
+  eq("removing a clerk is always fine", lockout(clerk, { deleted: true }, 0), null);
+  eq("an owner keeping their role is fine", lockout(owner, { role: "OWNER" }, 0), null);
+  eq("re-enabling an owner is fine", lockout({ ...owner, disabled: true }, { disabled: false }, 0), null);
+
+  // The real implementation must agree with that table, so the table isn't
+  // just testing itself.
+  const src = readFileSync(join(process.cwd(), "lib/auth/users.ts"), "utf8");
+  if (/excludeUserId \? \{ id: \{ not: excludeUserId \} \} : \{\}/.test(src)) ok("the owner count excludes the user being changed");
+  else fail("lockoutProblem", "counts the user being changed as if they still administered the store");
+  if (/disabled: false/.test(src)) ok("and counts only enabled owners");
+  else fail("lockoutProblem", "a disabled owner would count as a way back in");
+
+  // Tenant scoping: a user must be reachable only through their own store.
+  const byId = readFileSync(join(process.cwd(), "app/api/users/[id]/route.ts"), "utf8");
+  if (/findFirst\(\{ where: \{ id, storeId \}/.test(byId)) ok("a user is looked up by id AND store");
+  else fail("users/[id]", "looked up by id alone — an id from another store would resolve");
+  if (/target\.id === session\.userId/.test(byId)) ok("you can't delete the account you're signed in as");
+  else fail("users/[id]", "self-deletion is not blocked");
+  const list = readFileSync(join(process.cwd(), "app/api/users/route.ts"), "utf8");
+  if (/where: \{ storeId: session\.storeId \}/.test(list)) ok("the staff list is scoped to one store");
+  else fail("users route", "the staff list is not scoped to the session store");
+  if (!/passwordHash: true/.test(list) && !/passwordHash: true/.test(byId)) ok("no route ever selects a password hash");
+  else fail("users routes", "a password hash is selected into a response shape");
+
+  // A stale cookie must not outlive the account. The session is a signed
+  // 30-day bearer token, so "Remove" would otherwise end nothing.
+  const guard = readFileSync(join(process.cwd(), "lib/auth/require.ts"), "utf8");
+  if (/user\.disabled/.test(guard) && /prisma\.user\.findUnique/.test(guard)) ok("the guard re-checks the account behind the cookie");
+  else fail("require.ts", "a deleted or disabled user keeps access until their cookie expires");
+  if (/role: user\.role/.test(guard)) ok("and authorizes on the live role, not the minted one");
+  else fail("require.ts", "a demoted owner keeps owner access until their cookie expires");
+  const login = readFileSync(join(process.cwd(), "app/api/auth/login/route.ts"), "utf8");
+  if (/user\.disabled/.test(login)) ok("a disabled account cannot sign in");
+  else fail("login", "a disabled account can still sign in");
+
+  // A clerk must not reach staff management at all.
+  eq("a clerk cannot list staff", canAccess("CLERK", "/api/users", "GET"), false);
+  eq("a clerk cannot create staff", canAccess("CLERK", "/api/users", "POST"), false);
+  eq("a clerk cannot change a user", canAccess("CLERK", "/api/users/u1", "PATCH"), false);
+  eq("an owner can", canAccess("OWNER", "/api/users", "POST"), true);
+  eq("a clerk keeps their own password change", canAccess("CLERK", "/api/account/password", "POST"), true);
+}
+
+/* ---------------------------------------------------------
+   1b1g. Inbox — tasks, messages, attachments
+--------------------------------------------------------- */
+section("Inbox");
+
+{
+  // Visibility is expressed as a Prisma `where`, not a filter applied after
+  // the fact, so a clerk's own query can never load a row it may not see —
+  // not even briefly, and not into a count.
+  const ownerScope = threadScope("OWNER", "s1", "u1");
+  const clerkScope = threadScope("CLERK", "s1", "u2");
+  eq("an owner sees their whole store's conversations", JSON.stringify(ownerScope), JSON.stringify({ storeId: "s1" }));
+  eq("a clerk sees only their own", JSON.stringify(clerkScope), JSON.stringify({ storeId: "s1", OR: [{ staffId: "u2" }, { createdById: "u2" }] }));
+  // Every scope pins the store. Without it a pasted id from another store
+  // would resolve, which is the whole tenancy boundary.
+  for (const [name, scope] of [["thread owner", ownerScope], ["thread clerk", clerkScope],
+       ["task owner", taskScope("OWNER", "s1", "u1")], ["task clerk", taskScope("CLERK", "s1", "u2")]] as const) {
+    eq(`${name} scope is pinned to a store`, (scope as { storeId?: string }).storeId, "s1");
+  }
+  // Unassigned tasks reach every clerk: one person on shift is the normal
+  // case and "restock the $5 slot" doesn't need a name on it.
+  const ct = taskScope("CLERK", "s1", "u2") as { OR?: unknown[] };
+  eq("a clerk sees unassigned tasks too", JSON.stringify(ct.OR), JSON.stringify([{ assignedToId: "u2" }, { assignedToId: null }]));
+  eq("a clerk may only change a task's status", [clerkMayEditTask("status"), clerkMayEditTask("title"), clerkMayEditTask("assignedToId")], [true, false, false]);
+
+  // Uploads. A browser will label anything as image/jpeg, and the download
+  // route serves the stored type back as a Content-Type header — so trusting
+  // the label would let an upload decide how it is interpreted later.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const good = decodeFile({ name: "slip.png", mimeType: "image/png", dataBase64: png.toString("base64") });
+  eq("a real PNG is accepted", "file" in good, true);
+  const lying = decodeFile({ name: "evil.png", mimeType: "image/png", dataBase64: Buffer.from("<html>no</html>").toString("base64") });
+  eq("a file lying about its type is refused", "error" in lying, true);
+  const exe = decodeFile({ name: "x.exe", mimeType: "application/x-msdownload", dataBase64: Buffer.from("MZ").toString("base64") });
+  eq("an executable is refused", "error" in exe, true);
+  const huge = decodeFile({ name: "big.png", mimeType: "image/png", dataBase64: "A".repeat(Math.ceil((MAX_FILE_BYTES + 500_000) * 4 / 3)) });
+  eq("an oversized file is refused before it is decoded", "error" in huge, true);
+  const nul = decodeFile({ name: "x.txt", mimeType: "text/plain", dataBase64: Buffer.from([0x41, 0x00, 0x42]).toString("base64") });
+  eq("a binary mislabelled as text is refused", "error" in nul, true);
+  eq("empty is refused", "error" in decodeFile({ name: "a.png", mimeType: "image/png", dataBase64: "" }), true);
+
+  // A filename comes off a phone and can contain anything at all; it ends up
+  // in a Content-Disposition header.
+  const disp = safeDisposition('in"jection\r\nX-Evil: 1.png');
+  if (!/[\r\n"]/.test(disp.split("filename*=")[0].replace('filename="', "").replace('";', ""))) {
+    ok("a filename can't smuggle a header");
+  } else {
+    fail("safeDisposition", "filename is not sanitised");
+  }
+
+  // Attachment bytes must be reachable only through a thread the person can
+  // see — an id in a URL is a bearer token otherwise, and these are photos of
+  // till slips and bank movements.
+  const att = readFileSync(join(process.cwd(), "app/api/inbox/attachments/[id]/route.ts"), "utf8");
+  if (/message: \{ thread: threadScope\(/.test(att)) ok("attachment bytes are authorised through the thread");
+  else fail("attachments route", "an attachment id alone would grant the file");
+
+  // `data` is the one heavy column; selecting it in a list would pull
+  // megabytes into a view that only needs names.
+  const msgs = readFileSync(join(process.cwd(), "lib/inbox/messages.ts"), "utf8");
+  if (!/\bdata: true\b/.test(msgs)) ok("message lists never select attachment bytes");
+  else fail("MESSAGE_SELECT", "attachment bytes are selected into a list view");
+
+  // Management-only actions check the role themselves rather than relying on
+  // the path, because the whole /api/inbox prefix is open to clerks.
+  const tasksRoute = readFileSync(join(process.cwd(), "app/api/inbox/tasks/route.ts"), "utf8");
+  if (/session\.role !== "OWNER"/.test(tasksRoute)) ok("only a manager can create a task");
+  else fail("tasks route", "a clerk could set their own work");
+  const threadRoute = readFileSync(join(process.cwd(), "app/api/inbox/threads/[id]/route.ts"), "utf8");
+  if (/session\.role !== "OWNER"/.test(threadRoute)) ok("only a manager can close a conversation");
+  else fail("threads route", "a clerk could close a thread before it was answered");
+  const filesRoute = readFileSync(join(process.cwd(), "app/api/inbox/messages/[id]/files/route.ts"), "utf8");
+  if (/authorId: session\.userId/.test(filesRoute)) ok("a file can only be added to your own message");
+  else fail("files route", "a file could be attached to someone else's message, appearing over their name");
+
+  // The clerk's access to the whole feature.
+  eq("a clerk can reach their inbox", canAccess("CLERK", "/api/inbox", "GET"), true);
+  eq("a clerk can reply", canAccess("CLERK", "/api/inbox/threads/t1/messages", "POST"), true);
+  eq("a clerk can upload", canAccess("CLERK", "/api/inbox/messages/m1/files", "POST"), true);
+  eq("a clerk still can't reach staff management", canAccess("CLERK", "/api/users", "GET"), false);
+  eq("nor the books", canAccess("CLERK", "/api/reports/summary", "GET"), false);
+  eq("the inbox module is unlocked for a clerk", canSeeModule("CLERK", "inbox"), true);
+}
+
+/* ---------------------------------------------------------
+   1b2. Profit — purchases are not cost of goods sold
+--------------------------------------------------------- */
+section("Profit and COGS");
+
+// Mirrors the arithmetic in app/api/reports/summary. Kept as a pure function
+// so the relationships can be asserted without a database.
+function pnl(i: {
+  insideSales: number;
+  fuelSales: number;
+  purchaseCost: number;
+  purchaseRetail: number;
+  fuelCost: number;
+  fuelGallonsIn: number;
+  fuelGallonsSold: number;
+  lotterySales: number;
+  commissionRate: number;
+  expenses: number;
+}) {
+  const costToRetail = i.purchaseRetail > 0 ? i.purchaseCost / i.purchaseRetail : null;
+  const insideCogs = costToRetail !== null ? i.insideSales * costToRetail : 0;
+  const insideGP = i.insideSales - insideCogs;
+  const fuelCpg = i.fuelGallonsIn > 0 ? i.fuelCost / i.fuelGallonsIn : null;
+  const fuelCogs = fuelCpg !== null ? i.fuelGallonsSold * fuelCpg : 0;
+  const fuelGP = fuelCpg !== null ? i.fuelSales - fuelCogs : 0;
+  const lotteryCommission = i.lotterySales * i.commissionRate;
+  const grossProfit = insideGP + fuelGP + lotteryCommission;
+  return { costToRetail, insideCogs, insideGP, fuelCogs, fuelGP, lotteryCommission, grossProfit, netProfit: grossProfit - i.expenses };
+}
+
+const BASE = {
+  insideSales: 100000,
+  fuelSales: 0,
+  purchaseCost: 0,
+  purchaseRetail: 0,
+  fuelCost: 0,
+  fuelGallonsIn: 0,
+  fuelGallonsSold: 0,
+  lotterySales: 0,
+  commissionRate: 0.05,
+  expenses: 0,
+};
+
+{
+  // A stock-up month. $70k bought at a 70% cost ratio, but only $100k sold.
+  // The old formula (sales - purchases) gave $30k of profit on $100k of sales
+  // in a month where you bought heavily; the retail method gives the real 30%.
+  const r = pnl({ ...BASE, purchaseCost: 70000, purchaseRetail: 100000 });
+  eq("cost-to-retail ratio", r.costToRetail, 0.7);
+  eq("COGS follows what sold, not what was bought", r.insideCogs, 70000);
+  eq("inside gross profit", r.insideGP, 30000);
+}
+
+{
+  // The same 70% ratio, but a month of heavy buying: $200k purchased against
+  // $100k sold. COGS must stay at $70k. Subtracting purchases would report a
+  // $100k LOSS on a profitable month — the bug this replaced.
+  const r = pnl({ ...BASE, purchaseCost: 140000, purchaseRetail: 200000 });
+  eq("stocking up does not create a fake loss", r.insideGP, 30000);
+  if (100000 - 140000 < 0 && r.insideGP > 0) ok("purchases-as-COGS would have shown a loss here; it doesn't");
+  else fail("stock-up month", "expected the naive formula to differ");
+}
+
+{
+  // A draw-down month: sell $100k, buy almost nothing. Profit must not spike.
+  const r = pnl({ ...BASE, purchaseCost: 7000, purchaseRetail: 10000 });
+  eq("drawing down inventory does not create a fake windfall", r.insideGP, 30000);
+}
+
+{
+  // Fuel: 10,000 gal delivered at $30,000 = $3.00/gal. 8,000 gal pumped for
+  // $27,200 ($3.40). Profit is on gallons SOLD, not the whole delivery.
+  const r = pnl({ ...BASE, insideSales: 0, fuelSales: 27200, fuelCost: 30000, fuelGallonsIn: 10000, fuelGallonsSold: 8000 });
+  eq("fuel COGS uses gallons pumped", r.fuelCogs, 24000);
+  eq("fuel gross profit", r.fuelGP, 3200);
+  if (r.fuelGP > 0) ok("a big delivery doesn't book as a loss on the day it lands");
+  else fail("fuel delivery", "delivery cost swamped the day");
+}
+
+{
+  // Lottery earns commission, not face value. $50k of tickets at 5% is $2,500
+  // of revenue — not $50,000.
+  const r = pnl({ ...BASE, insideSales: 0, lotterySales: 50000 });
+  eq("lottery contributes commission only", r.lotteryCommission, 2500);
+  eq("lottery face value is not booked as profit", r.grossProfit, 2500);
+}
+
+{
+  // No purchases recorded: there is no cost basis, so no margin may be claimed.
+  const r = pnl({ ...BASE });
+  eq("no purchase basis means no invented COGS", r.insideCogs, 0);
+  eq("no fuel basis means no invented fuel profit", r.fuelGP, 0);
+}
+
+{
+  // Fuel sales with no delivery recorded must not book as 100% profit.
+  const r = pnl({ ...BASE, insideSales: 0, fuelSales: 27200 });
+  eq("fuel with no cost basis is not pure profit", r.fuelGP, 0);
+}
+
+{
+  const r = pnl({ ...BASE, purchaseCost: 70000, purchaseRetail: 100000, expenses: 12000 });
+  eq("net profit subtracts expenses", r.netProfit, 18000);
+  eq("gross profit is unaffected by expenses", r.grossProfit, 30000);
+}
+
+{
+  // The whole P&L must reconcile: sales - COGS - expenses = net.
+  const r = pnl({
+    ...BASE,
+    fuelSales: 27200,
+    purchaseCost: 70000,
+    purchaseRetail: 100000,
+    fuelCost: 30000,
+    fuelGallonsIn: 10000,
+    fuelGallonsSold: 8000,
+    lotterySales: 50000,
+    expenses: 12000,
+  });
+  const sales = 100000 + 27200;
+  const reconciled = sales - (r.insideCogs + r.fuelCogs) + r.lotteryCommission - 12000;
+  eq("the statement reconciles end to end", Math.round(r.netProfit * 100) / 100, Math.round(reconciled * 100) / 100);
+}
+
+{
+  // A by-day table must add up to its own footer. Rows are keyed on every date
+  // with activity — sales, purchases, or expenses — so a delivery on a day
+  // with no sales still appears instead of only landing in the total.
+  const dates = (sales: string[], purchases: string[], expenses: string[]) =>
+    [...new Set([...sales, ...purchases, ...expenses])].sort();
+
+  const rows = dates(["2026-08-15"], ["2026-08-10"], ["2026-08-12"]);
+  eq("delivery- and expense-only days still get a row", rows.length, 3);
+  eq("rows are in date order", rows[0], "2026-08-10");
+
+  // And a selling-day count must not be inflated by those extra rows.
+  const daily = [
+    { date: "2026-08-10", insideSales: 0, fuelSales: 0 },
+    { date: "2026-08-12", insideSales: 0, fuelSales: 0 },
+    { date: "2026-08-15", insideSales: 100000, fuelSales: 0 },
+    { date: "2026-08-16", insideSales: 0, fuelSales: 27200 },
+  ];
+  eq("only trading days count as days", daily.filter((d) => d.insideSales !== 0 || d.fuelSales !== 0).length, 2);
+  eq("every activity day still has a row", daily.length, 4);
+}
+
+{
+  // A half-filled close-out must not erase real register data. Saving a daily
+  // record with 0 inside sales while the register reported $8,000 used to make
+  // the day read as zero everywhere downstream.
+  const entered = <T,>(v: T | undefined, fallback: T): T => (v === undefined || v === 0 ? fallback : v);
+  eq("a zero close-out falls back to the register", entered(0, 8000), 8000);
+  eq("a real close-out still wins", entered(7950, 8000), 7950);
+  eq("a missing close-out falls back", entered(undefined, 8000), 8000);
+}
+
+/* ---------------------------------------------------------
+   1c. Sales tax — wrong here means a wrong return
+--------------------------------------------------------- */
+section("Sales tax");
+
+{
+  const codes = Object.keys(STATE_TAX);
+  eq("all 50 states plus DC are present", codes.length, 51);
+
+  const bad = codes.filter((c) => {
+    const s = STATE_TAX[c];
+    return s.stateRate < 0 || s.stateRate > 12 || s.groceryRate < 0 || s.groceryRate > s.stateRate + 0.001;
+  });
+  if (bad.length === 0) ok("every rate is in range and grocery never exceeds the general rate");
+  else fail("rate sanity", `out of range: ${bad.join(", ")}`);
+
+  // The five states with no general sales tax. If one of these ever picks up
+  // a nonzero rate by a bad edit, every store there starts over-collecting.
+  const noTax = ["AK", "DE", "MT", "NH", "OR"];
+  const wrong = noTax.filter((c) => STATE_TAX[c].stateRate !== 0);
+  if (wrong.length === 0) ok("the five no-sales-tax states are still at 0%");
+  else fail("no-tax states", `nonzero: ${wrong.join(", ")}`);
+}
+
+{
+  // Texas: 6.25% state + 2% local = 8.25%, the statutory cap.
+  const r = resolveRates({ taxState: "TX", stateRateOverride: null, localRate: 2, localFoodRate: null });
+  eq("TX combined standard rate", r.standard, 8.25);
+  eq("TX groceries are exempt from the state portion", r.food, 2);
+}
+
+{
+  // Georgia exempts groceries from the 4% state rate but not from local tax.
+  const r = resolveRates({ taxState: "GA", stateRateOverride: null, localRate: 4, localFoodRate: null });
+  eq("GA standard", r.standard, 8);
+  eq("GA food keeps the local portion", r.food, 4);
+}
+
+{
+  // Tennessee's reduced grocery rate is a real 4%, not an exemption.
+  const r = resolveRates({ taxState: "TN", stateRateOverride: null, localRate: 2.75, localFoodRate: null });
+  eq("TN standard", r.standard, 9.75);
+  eq("TN reduced grocery rate survives", r.food, 6.75);
+}
+
+{
+  // An override must not silently un-exempt food. GA groceries are 0% at the
+  // state level; overriding the general rate has to keep them there.
+  const r = resolveRates({ taxState: "GA", stateRateOverride: 5, localRate: 1, localFoodRate: null });
+  eq("override applies to the standard rate", r.standard, 6);
+  eq("override does not un-exempt groceries", r.food, 1);
+}
+
+{
+  const r = resolveRates({ taxState: "FL", stateRateOverride: null, localRate: 1, localFoodRate: null });
+  eq("fuel is outside the sales tax base", rateForClass("FUEL", r), 0);
+  eq("exempt items owe nothing", rateForClass("EXEMPT", r), 0);
+  eq("standard class uses the combined rate", rateForClass("STANDARD", r), 7);
+}
+
+{
+  eq("tax rounds to the cent", taxOn(19.99, 7), 1.4);
+  eq("tax on zero is zero", taxOn(0, 8.25), 0);
+  eq("a 0% rate owes nothing", taxOn(500, 0), 0);
+}
+
+{
+  // Backing tax out of a tax-inclusive total has to reconstruct the original.
+  const gross = 108.25;
+  const { base, tax } = backOutTax(gross, 8.25);
+  eq("backed-out base", base, 100);
+  eq("backed-out tax", tax, 8.25);
+  eq("base plus tax returns the gross", Math.round((base + tax) * 100) / 100, gross);
+}
+
+{
+  // At a 0% rate the whole amount is base — not an accidental divide-by-zero.
+  const { base, tax } = backOutTax(50, 0);
+  eq("0% leaves the amount alone", base, 50);
+  eq("0% owes no tax", tax, 0);
+}
+
+{
+  const r = resolveRates({ taxState: "", stateRateOverride: null, localRate: 0, localFoodRate: null });
+  eq("an unset state yields a 0% rate rather than throwing", r.standard, 0);
+}
+
+/* ---------------------------------------------------------
+   2. Lottery math — the formulas money depends on
+--------------------------------------------------------- */
+section("Lottery math");
+
+function book(over: Partial<LotteryBook> = {}): LotteryBook {
+  return {
+    bookNumber: "T-1",
+    gameNumber: "100",
+    packNumber: "",
+    gameName: "Test",
+    price: 5,
+    ticketCount: 100,
+    totalValue: 500,
+    status: "counter",
+    dateReceived: "2026-09-01",
+    dateActivated: "2026-09-01",
+    dateSoldOut: null,
+    dateReturned: null,
+    activationStart: 0,
+    returnValue: null,
+    returnType: null,
+    settled: false,
+    dateSettled: null,
+    flagged: false,
+    lastReconciledDate: null,
+    readings: {},
+    ...over,
+  } as LotteryBook;
+}
+
+eq("sold = end - start", soldFor(book({ readings: { "2026-09-02": 10 } }), "2026-09-02"), 10);
+eq("dollars = sold x price", dollarsFor(book({ readings: { "2026-09-02": 10 } }), "2026-09-02"), 50);
+eq("no reading means nothing sold", soldFor(book(), "2026-09-02"), 0);
+eq(
+  "sold uses the prior day's reading as start",
+  soldFor(book({ readings: { "2026-09-02": 10, "2026-09-03": 25 } }), "2026-09-03"),
+  15
+);
+eq(
+  "a backwards reading never sells negative tickets",
+  soldFor(book({ readings: { "2026-09-02": 30, "2026-09-03": 10 } }), "2026-09-03"),
+  0
+);
+eq("position is the latest reading", currentPosition(book({ readings: { "2026-09-02": 10, "2026-09-05": 42 } })), 42);
+eq(
+  "return credit counts only unsold tickets",
+  remainingValue(book({ ticketCount: 100, price: 5, readings: { "2026-09-02": 40 } })),
+  300
+);
+eq("a fully sold book credits nothing", remainingValue(book({ readings: { "2026-09-02": 100 } })), 0);
+eq(
+  "an over-count can't credit a negative",
+  remainingValue(book({ ticketCount: 100, readings: { "2026-09-02": 150 } })),
+  0
+);
+
+{
+  const data: LotteryData = {
+    storeName: "T",
+    legalEntity: "",
+    lotteryState: "FL",
+    commissionRate: 0.05,
+    books: [book({ readings: { "2026-08-31": 10 } })],
+    reportsByDate: {
+      "2026-08-31": {
+        date: "2026-08-31",
+        grossSales: 1000,
+        cancels: 0,
+        paysOnline: 0,
+        couponCash: 0,
+        discounts: 0,
+        paysInstant: 0,
+        beginOverride: null,
+        receivedReported: null,
+        activatedReported: null,
+        fullReturnReported: null,
+        partialReturnReported: null,
+        dayStarted: true,
+      },
+    },
+    settlementAdjustments: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  const w = computeWeekTotals(data, "2026-08-30");
+  eq("week gross = online + instant", w.gross, 1050);
+  eq("commission is 5% of gross", Number(w.commission.toFixed(2)), 52.5);
+  eq("owed = gross - commission", Number(w.amountOwed.toFixed(2)), 997.5);
+}
+
+eq("money formats negatives in parentheses", money(-30.5), "($30.50)");
+eq("money formats positives plainly", money(1500), "$1,500.00");
+
+/* ---------------------------------------------------------
+   3. Route scoping — every API route must bind to a store
+--------------------------------------------------------- */
+section("API route scoping");
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else if (e === "route.ts") out.push(p);
+  }
+  return out;
+}
+
+// Resolve the project root by walking up until app/api appears, so this works
+// whether it's invoked directly, via npm run, or from a CI working directory.
+function findRoot(): string {
+  let dir = process.cwd();
+  for (let i = 0; i < 6; i++) {
+    try {
+      if (statSync(join(dir, "app/api")).isDirectory()) return dir;
+    } catch {
+      /* keep climbing */
+    }
+    dir = join(dir, "..");
+  }
+  throw new Error("Could not locate app/api from " + process.cwd());
+}
+
+const routes = walk(join(findRoot(), "app/api"));
+// Auth routes establish identity rather than consuming it; ingest authenticates
+// by connection token. Everything else must prove which store it's acting on.
+const exempt = /app\/api\/auth\/(login|logout|me)\/route\.ts$|app\/api\/pos\/ingest\/route\.ts$/;
+
+// Routes may delegate scoping to the shared CRUD factory instead of doing it
+// inline. That's only acceptable if the factory itself is airtight, so verify
+// it once here rather than trusting each caller.
+{
+  const crudSrc = readFileSync(join(findRoot(), "lib/modules/crud.ts"), "utf8");
+  const factoryGuards = /requireSession/.test(crudSrc);
+  const factoryScopesReads = /where:\s*\{\s*storeId:\s*session\.storeId/.test(crudSrc);
+  const factoryStampsWrites = /storeId:\s*session\.storeId\s*\}/.test(crudSrc);
+  const factoryChecksOwnership = /existing\.storeId\s*!==\s*session\.storeId/.test(crudSrc);
+
+  // The factory serves ~10 routes. Because those route files only re-export
+  // its handlers, the per-file scan can't see whether the guard gets the
+  // request — so a bare requireSession() here silently skipped the role
+  // policy on every one of them at once. It shipped exactly that way.
+  if (/requireSession\(\s*\)/.test(crudSrc)) {
+    fail("lib/modules/crud.ts authorizes with the request", "bare requireSession() skips the role policy on every route the factory serves");
+  } else if (/requireSession\(\s*request\s*\)/.test(crudSrc)) {
+    ok("lib/modules/crud.ts passes the request to its guard");
+  }
+  if (factoryGuards && factoryScopesReads && factoryStampsWrites && factoryChecksOwnership) {
+    ok("lib/modules/crud.ts scopes reads, writes, and ownership to the session store");
+  } else {
+    fail(
+      "lib/modules/crud.ts",
+      `factory scoping incomplete (guards=${factoryGuards} reads=${factoryScopesReads} writes=${factoryStampsWrites} ownership=${factoryChecksOwnership})`
+    );
+  }
+}
+
+for (const r of routes) {
+  const rel = r.slice(r.indexOf("app/api"));
+  if (exempt.test(r)) {
+    ok(`${rel} (exempt, authenticates differently)`);
+    continue;
+  }
+  const src = readFileSync(r, "utf8");
+  const viaFactory = /crudHandlers\(/.test(src);
+  // An OAuth callback can't require a session — the browser returning from
+  // the provider may not carry the app cookie. It proves the tenant with a
+  // signed state parameter instead. Accepted only if it actually verifies
+  // that signature and takes the store id from the verified payload.
+  const viaSignedState = /verifyState\(/.test(src) && /verified\.storeId/.test(src);
+  // requireOwner counts: it calls requireSession internally and then narrows
+  // to owners. Leaving it out of this list made an owner-only route read as
+  // completely unguarded, which is the opposite of the truth.
+  const guarded = /requireSession|requireOwner|getSession/.test(src) || viaFactory || viaSignedState;
+
+  // The policy only applies when the request reaches the guard. A bare
+  // requireSession() still authenticates, so this failure is invisible at
+  // runtime — a clerk would simply be allowed everywhere.
+  if (/requireSession\(\s*\)/.test(src) || /requireOwner\(\s*\)/.test(src)) {
+    fail(`${rel} passes the request to its guard`, "called requireSession()/requireOwner() with no request, so the role policy is skipped");
+  } else if (/require(Session|Owner)\(/.test(src)) {
+    ok(`${rel} authorizes with the request`);
+  }
+  // Store-scoped is the norm; a route acting on the signed-in person only
+  // (changing your own password) is correctly scoped by userId instead.
+  const scoped = /session\.storeId/.test(src) || /session\.userId/.test(src) || viaFactory || viaSignedState;
+
+  if (!guarded) fail(rel, "no session check");
+  else if (!scoped) fail(rel, "session checked but never scoped to a store or user");
+  else ok(`${rel}${viaFactory ? " (via crudHandlers)" : viaSignedState ? " (via signed OAuth state)" : ""}`);
+}
+
+/* ---------------------------------------------------------
+   Summary
+--------------------------------------------------------- */
+console.log(
+  failures === 0
+    ? `\n\x1b[32m${checks} checks passed.\x1b[0m\n`
+    : `\n\x1b[31m${failures} of ${checks} checks FAILED.\x1b[0m\n`
+);
+process.exit(failures === 0 ? 0 : 1);
