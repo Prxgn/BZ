@@ -32,6 +32,10 @@ the environment and refuse to run without them.
 Pushing to `main` deploys to production. Any other branch gets its own preview
 URL.
 
+Commits must be authored by a GitHub account with access to the Vercel
+project, or the deployment is blocked with `TEAM_ACCESS_REQUIRED` before it
+builds. Vercel matches on the commit author's email, not on who pushed.
+
 One caution: previews use the same environment variables as production, which
 means the same database. A preview branch is not a sandbox — it writes to the
 live store's data. Use a Neon database branch for anything that isn't a
