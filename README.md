@@ -27,6 +27,16 @@ npm run dev
 No credentials live in this repository. The seed scripts read passwords from
 the environment and refuse to run without them.
 
+## Deploying
+
+Pushing to `main` deploys to production. Any other branch gets its own preview
+URL.
+
+One caution: previews use the same environment variables as production, which
+means the same database. A preview branch is not a sandbox — it writes to the
+live store's data. Use a Neon database branch for anything that isn't a
+read-only change.
+
 ## The build gate
 
 `npm run build` runs `scripts/check.ts` before Next compiles anything, and
