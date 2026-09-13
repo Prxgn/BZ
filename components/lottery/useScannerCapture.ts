@@ -97,8 +97,15 @@ export function useScannerCapture(
   // the buffer mid-scan.
   const onScanRef = useRef(onScan);
   const onAttemptRef = useRef(onAttempt);
-  onScanRef.current = onScan;
-  onAttemptRef.current = onAttempt;
+  // Assigned after commit, not during render. A render can be discarded — by
+  // StrictMode, or by React abandoning work it started — and a ref written
+  // during one that never commits would leave the listener holding a callback
+  // from a render that never happened. The listener only ever reads these at
+  // event time, which is always after a commit, so nothing is missed.
+  useEffect(() => {
+    onScanRef.current = onScan;
+    onAttemptRef.current = onAttempt;
+  });
 
   useEffect(() => {
     if (!enabled) return;

@@ -1,0 +1,20 @@
+# Dependency updates, opened as pull requests.
+#
+# Every PR runs the full CI job above, so an update that breaks the money math
+# or the role policy fails visibly instead of being merged on trust.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for the routine noise, so the ones worth reading stand out.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

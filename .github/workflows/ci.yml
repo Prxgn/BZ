@@ -1,0 +1,106 @@
+name: CI
+
+# Runs on every push and every pull request.
+#
+# Until now the 503-check gate only ran in two places: on a laptop when
+# somebody remembered, and inside a Vercel build — where a failure is a failed
+# deploy rather than a clear signal on the commit that caused it. Here it runs
+# on the commit itself, before anything is deployed, and the result is attached
+# to the commit and the PR.
+#
+# No secrets. The checks and the build both run with an empty environment,
+# verified before this file was written, so this workflow needs no access to
+# the database or to anything else. A CI job that holds production credentials
+# is a credential that leaks with any compromised action.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# A second push to the same branch cancels the first — there is no value in
+# finishing a run for a commit that has already been replaced.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Checks, types, lint, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Matches the Node version Vercel builds with, so a version-specific
+          # failure shows up here rather than in a deploy.
+          node-version: 24
+          cache: npm
+
+      # `npm ci` installs exactly what package-lock.json pins, and fails if the
+      # lockfile and package.json disagree — which is itself worth catching.
+      # postinstall runs `prisma generate`, which needs only the schema file.
+      - name: Install
+        run: npm ci
+
+      # The gate first: it is the fastest and the most likely to catch a real
+      # regression, so it should fail before anything slower runs.
+      - name: Build gate (scripts/check.ts)
+        run: npm run check
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      # Reports, but does not gate.
+      #
+      # There are 25 outstanding errors, all of one rule:
+      # react-hooks/set-state-in-effect, which fires on the ordinary
+      # "load data on mount" pattern used across eight files. Clearing them
+      # means restructuring data fetching app-wide — real regression risk in
+      # code that works, for a stylistic rule.
+      #
+      # A gate that fails on day one for 25 pre-existing issues gets switched
+      # off within a week, and then it protects nothing. The build gate above
+      # is the real gate. Make this blocking once the count is zero; the step
+      # prints the count so it cannot quietly grow.
+      - name: Lint (advisory)
+        continue-on-error: true
+        run: |
+          npx eslint -f stylish || true
+          echo "---"
+          npx eslint -f json > /tmp/lint.json 2>/dev/null || true
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("/tmp/lint.json","utf8"));
+            const errs = r.flatMap(f => f.messages.filter(m => m.severity === 2));
+            const byRule = errs.reduce((a,m)=>(a[m.ruleId]=(a[m.ruleId]||0)+1,a),{});
+            console.log(`eslint errors: ${errs.length}`);
+            for (const [k,v] of Object.entries(byRule)) console.log(`  ${v}  ${k}`);
+            if (errs.length > 25) {
+              console.log("::error::eslint errors increased above the known baseline of 25");
+              process.exit(1);
+            }
+          '
+
+      - name: Build
+        run: npx next build
+
+      # Credentials in source is the failure this repository came closest to
+      # shipping: the live store's passwords sat in the seed scripts until the
+      # moment before the first push. This looks for the shapes that matter in
+      # the files actually committed.
+      - name: Scan for committed credentials
+        run: |
+          set -euo pipefail
+          PATTERN='npg_[A-Za-z0-9]{6}|postgres(ql)?://[^"'"'"'`[:space:]]*:[^"'"'"'`[:space:]]*@[a-z]|sk-ant-|ghp_[A-Za-z0-9]{20}|gho_[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY'
+          if git grep -nEI "$PATTERN" -- . ':!*.example' ':!.github/workflows/*' | grep -v 'process\.env'; then
+            echo "::error::A credential-shaped string is committed. Move it to the environment."
+            exit 1
+          fi
+          echo "No credentials found in tracked files."
