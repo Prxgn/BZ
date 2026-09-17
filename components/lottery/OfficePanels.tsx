@@ -13,7 +13,7 @@ import {
   gameSummaries,
   getSettlementWeek,
   isReportsStale,
-  money,
+  lottoMoney,
   settlementWeeksList,
   soldPctOf,
   topSellingGames30,
@@ -77,11 +77,11 @@ export function SettlementPanel({ onAddAdjustment }: { onAddAdjustment: () => vo
                   <span className="sr-period">
                     {fmtDate(t.start)} – {fmtDate(t.end)}
                   </span>
-                  <span className="sr-amt">{money(t.amountOwed)}</span>
+                  <span className="sr-amt">{lottoMoney(t.amountOwed)}</span>
                 </div>
                 <div className="sr-sub">
                   <span>
-                    Online {money(t.online)} + Instant {money(t.instant)} − Comm. {money(t.commission)}
+                    Online {lottoMoney(t.online)} + Instant {lottoMoney(t.instant)} − Comm. {lottoMoney(t.commission)}
                   </span>
                   <span className={`sr-status ${status.settled ? "settled" : "pending"}`}>{status.settled ? "Settled" : "Pending"}</span>
                 </div>
@@ -106,7 +106,7 @@ export function SettlementPanel({ onAddAdjustment }: { onAddAdjustment: () => vo
                     <span className="sr-period">
                       {fmtDate(s.start)} – {fmtDate(s.end)} <em style={{ fontStyle: "normal", color: "var(--ink-soft)", fontSize: 11 }}>(adj.)</em>
                     </span>
-                    <span className="sr-amt">{money(s.amount)}</span>
+                    <span className="sr-amt">{lottoMoney(s.amount)}</span>
                   </div>
                   <div className="sr-sub">
                     <span>{s.note || "Manual adjustment"}</span>
@@ -296,7 +296,7 @@ export function ReportsPanel() {
           <td>{b.gameNumber || "—"}</td>
           <td>{b.gameName || "Untitled Game"}</td>
           <td>{fmtDate(b.dateReceived)}</td>
-          <td>{money(b.totalValue)}</td>
+          <td>{lottoMoney(b.totalValue)}</td>
         </tr>
       ));
   } else if (tab === "active") {
@@ -342,7 +342,7 @@ export function ReportsPanel() {
         <td>{g.gameNumber}</td>
         <td>{g.gameName}</td>
         <td>${g.price}</td>
-        <td>{money(g.total)}</td>
+        <td>{lottoMoney(g.total)}</td>
       </tr>
     ));
   } else if (tab === "settled") {
@@ -393,7 +393,7 @@ export function ReportsPanel() {
       )}
       <div className="liability-strip">
         <div className="lbl">Total Lottery Liability / Exposure</div>
-        <div className="amt">{money(totalLiability(data))}</div>
+        <div className="amt">{lottoMoney(totalLiability(data))}</div>
         <div className="sub">Unsold ticket value across every active &amp; safe book</div>
       </div>
       <div className="pill-tabs">

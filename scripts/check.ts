@@ -21,7 +21,7 @@ import { PA_GAMES, lookupPaGame } from "../lib/lottery/scan/paGames";
 import { clampToToday, isFutureDate, isTooFarAhead, maxAcceptableDate } from "../lib/lottery/dates";
 import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse";
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
-import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, bySlot, readingHistory } from "../lib/lottery/logic";
+import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import type { LotteryBook, LotteryData } from "../lib/lottery/types";
 
@@ -1852,12 +1852,120 @@ eq(
 
   const w = computeWeekTotals(data, "2026-08-30");
   eq("week gross = online + instant", w.gross, 1050);
-  eq("commission is 5% of gross", Number(w.commission.toFixed(2)), 52.5);
-  eq("owed = gross - commission", Number(w.amountOwed.toFixed(2)), 997.5);
+  // Lottery is a whole-dollar business, so the commission is rounded at the
+  // source rather than on the way to the screen. 5% of 1050 is 52.50, which
+  // rounds to 53 — and the settlement row prints "Online + Instant - Comm."
+  // beside the amount owed, so the two must be consistent with each other,
+  // not merely each correct to the cent.
+  eq("commission is 5% of gross, rounded to whole dollars", w.commission, 53);
+  eq("owed = gross - rounded commission", w.amountOwed, 997);
+  eq("the settlement line adds up as displayed", w.online + w.instant - w.commission, w.amountOwed);
+  eq("commission carries no cents", w.commission, Math.round(w.commission));
+  eq("owed carries no cents", w.amountOwed, Math.round(w.amountOwed));
 }
 
 eq("money formats negatives in parentheses", money(-30.5), "($30.50)");
 eq("money formats positives plainly", money(1500), "$1,500.00");
+
+// The Lottery module has its own formatter. Lottery never deals in change:
+// tickets are priced in whole dollars and the paper report prints whole
+// dollars, so ".00" on every figure was noise on the busiest screen in the
+// app. Everywhere else keeps money() — fuel is priced to the tenth of a cent
+// and a P&L that hid cents would be wrong — so this pair of checks exists to
+// stop the two from being confused for one another.
+eq("lottoMoney drops the cents", lottoMoney(1500), "$1,500");
+eq("lottoMoney keeps thousands separators", lottoMoney(13099), "$13,099");
+eq("lottoMoney parenthesises negatives", lottoMoney(-36), "($36)");
+eq("lottoMoney rounds rather than truncates", lottoMoney(52.5), "$53");
+eq("lottoMoney rounds toward the nearer dollar", lottoMoney(171.4), "$171");
+eq("lottoMoney treats null as zero", lottoMoney(null), "$0");
+eq("money still shows cents, so the two are not interchangeable", money(52.5), "$52.50");
+
+/* ---------------------------------------------------------
+   2b. Whole dollars — the Lottery module must never print cents
+--------------------------------------------------------- */
+section("Lottery shows whole dollars");
+
+// Lottery does not deal in change, so every figure on that module is whole
+// dollars. The rule is easy to break by accident: money() is the app-wide
+// formatter and the obvious one to reach for, and a new money input copied
+// from any other module arrives with step="0.01" attached. Rather than trust
+// that, read the Lottery sources and prove no route to a decimal exists.
+//
+// Scoped to components/lottery on purpose. The rest of the app must keep
+// cents — fuel is priced to the tenth of a cent, and a P&L that hid cents
+// would be wrong — so this is a check about one directory, not a global rule.
+{
+  function lotteryFiles(dir: string, out: string[] = []): string[] {
+    for (const e of readdirSync(dir)) {
+      const fp = join(dir, e);
+      if (statSync(fp).isDirectory()) lotteryFiles(fp, out);
+      else if (/\.(ts|tsx)$/.test(e)) out.push(fp);
+    }
+    return out;
+  }
+
+  const files = lotteryFiles(join(findRoot(), "components/lottery"));
+  eq("found the lottery component sources", files.length > 5, true);
+
+  for (const f of files) {
+    const src = readFileSync(f, "utf8");
+    const name = f.slice(f.indexOf("components/lottery"));
+
+    // money() renders "$1,500.00". Only lottoMoney() belongs here.
+    const callsMoney = /(?<![A-Za-z0-9_])money\(/.test(src);
+    eq(`${name} does not call money()`, callsMoney, false);
+
+    // step="0.01" invites cents into a figure the screen will then round,
+    // which makes the total disagree with the rows that produced it.
+    const centStep = /step=["']0?\.\d+["']/.test(src);
+    eq(`${name} has no fractional number input`, centStep, false);
+
+    // toFixed(1|2|3) is the other way a decimal reaches the screen.
+    // useScannerCapture measures milliseconds, not money, so toFixed(0) there
+    // is fine — only fractional digits are the problem.
+    const toFixedFrac = /toFixed\(\s*[1-9]/.test(src);
+    eq(`${name} has no fractional toFixed`, toFixedFrac, false);
+  }
+}
+
+/* ---------------------------------------------------------
+   2c. JSX attribute strings do not process escapes
+--------------------------------------------------------- */
+section("No escape sequences in JSX attributes");
+
+// title="a \u2014 b" renders the six characters backslash-u-2-0-1-4, not an
+// em dash. A plain JSX attribute string is not a JavaScript string literal,
+// so the escape is never interpreted — it just shows up on screen. This has
+// already shipped to a real store's counter once, as a placeholder that read
+// "\u2013" instead of a dash, and it is invisible in review because the code
+// looks exactly like working code.
+//
+// Either write the character itself or wrap it in braces: title={"a \u2014 b"}.
+{
+  function tsxFiles(dir: string, out: string[] = []): string[] {
+    for (const e of readdirSync(dir)) {
+      const fp = join(dir, e);
+      if (statSync(fp).isDirectory()) tsxFiles(fp, out);
+      else if (e.endsWith(".tsx")) out.push(fp);
+    }
+    return out;
+  }
+  const root = findRoot();
+  const files = [...tsxFiles(join(root, "components")), ...tsxFiles(join(root, "app"))];
+  eq("found the component sources", files.length > 20, true);
+
+  // attr="...\u...." or attr='...\x..' — a backslash escape inside a quoted
+  // JSX attribute value on the same line as the attribute name.
+  const bad = /\s[a-zA-Z-]+=(?:"[^"\n]*\\[unx][^"\n]*"|'[^'\n]*\\[unx][^'\n]*')/;
+  const offenders = files.filter((f) => bad.test(readFileSync(f, "utf8")));
+  eq(
+    "no JSX attribute contains a backslash escape" +
+      (offenders.length ? ` (${offenders.map((f) => f.slice(f.indexOf("components"))).join(", ")})` : ""),
+    offenders.length,
+    0
+  );
+}
 
 /* ---------------------------------------------------------
    3. Route scoping — every API route must bind to a store

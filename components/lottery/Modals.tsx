@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
-import { bookLabel, fmtDate, money, safeBooks, tierClass } from "@/lib/lottery/logic";
+import { bookLabel, fmtDate, lottoMoney, safeBooks, tierClass } from "@/lib/lottery/logic";
 import { localToday } from "@/lib/lottery/dates";
 import type { LotteryStateCode } from "@/lib/lottery/types";
 
@@ -101,16 +101,18 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
         </div>
         <div className="form-field">
           <label>
-            Total Value <span style={{ textTransform: "none", fontWeight: 400, color: "var(--ink-soft)" }}>{autoTotal ? `= ${money(autoTotal)}` : ""}</span>
+            Total Value <span style={{ textTransform: "none", fontWeight: 400, color: "var(--ink-soft)" }}>{autoTotal ? `= ${lottoMoney(autoTotal)}` : ""}</span>
           </label>
           <input
             type="number"
-            step="0.01"
+            step="1"
+            inputMode="numeric"
             placeholder="auto: price × tickets"
             value={touchedTotal ? totalValue : autoTotal || ""}
             onChange={(e) => {
               setTouchedTotal(true);
-              setTotalValue(e.target.value);
+              // Digits only: a book's value is price x tickets, both whole.
+              setTotalValue(e.target.value.replace(/[^\d]/g, ""));
             }}
           />
         </div>
@@ -131,7 +133,7 @@ function BookRow({ book, right, onClick }: { book: ReturnType<typeof safeBooks>[
           <span className={`flag ${tierClass(book.price)}`}>${book.price}</span>
           <span className="gname">{book.gameName || "Untitled Game"}</span>
         </span>
-        <span className="row-value">{money(book.totalValue)}</span>
+        <span className="row-value">{lottoMoney(book.totalValue)}</span>
       </div>
       <div className="row-sub">
         <span>{bookLabel(book)}</span>
@@ -276,7 +278,7 @@ function ActivateForm({
         <span className="activate-game">{book.gameName || "Untitled Game"}</span>
       </div>
       <p className="activate-meta">
-        Received {fmtDate(book.dateReceived)} &middot; {book.ticketCount} tickets &middot; {money(book.totalValue)}
+        Received {fmtDate(book.dateReceived)} &middot; {book.ticketCount} tickets &middot; {lottoMoney(book.totalValue)}
       </p>
 
       <div className="field-row">
@@ -379,7 +381,7 @@ export function ReturnModal({ open, onClose }: { open: boolean; onClose: () => v
             onClick={async () => {
               onClose();
               const res = await actions.returnToLotto(b.bookNumber, selectedDate);
-              if (res) showToast(`${b.bookNumber} returned to Lotto — credit ${money(res.credit)}`);
+              if (res) showToast(`${b.bookNumber} returned to Lotto — credit ${lottoMoney(res.credit)}`);
             }}
           />
         ))}
@@ -432,7 +434,7 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
         confirm(`Return ${book.bookNumber} to Lotto?`, "Credit is calculated from tickets still unsold.", async () => {
           const res = await actions.returnToLotto(book.bookNumber, selectedDate);
           if (!res) return;
-          showToast(`${book.bookNumber} returned to Lotto — credit ${money(res.credit)}`);
+          showToast(`${book.bookNumber} returned to Lotto — credit ${lottoMoney(res.credit)}`);
           onClose();
         });
       },
@@ -514,7 +516,7 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
             <span className="flag">${book.price}</span>
             {book.gameName || "Untitled Game"}
           </span>
-          <span className="ba-value">{money(book.totalValue)}</span>
+          <span className="ba-value">{lottoMoney(book.totalValue)}</span>
         </div>
         <div className="ba-book">
           {book.bookNumber}
@@ -574,7 +576,16 @@ export function AddSettlementModal({ open, onClose }: { open: boolean; onClose: 
         </div>
         <div className="form-field">
           <label>Amount Owed (+) / Owed to Store (-)</label>
-          <input type="number" step="0.01" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          {/* Whole dollars, and a leading minus kept, because this one can be
+              owed to the store rather than by it. */}
+          <input
+            type="number"
+            step="1"
+            inputMode="numeric"
+            placeholder="0"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value.replace(/[^\d-]/g, "").replace(/(?!^)-/g, ""))}
+          />
         </div>
         <div className="form-field">
           <label>Note</label>

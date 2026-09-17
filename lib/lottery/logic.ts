@@ -55,6 +55,26 @@ export function money(n: number | null | undefined): string {
   return neg ? "($" + abs + ")" : "$" + abs;
 }
 
+// Whole dollars, for the Lottery module only.
+//
+// Lottery does not deal in change. Tickets are priced in whole dollars, a
+// book's value is a whole multiple of them, and the paper report a clerk
+// types from prints whole dollars too — so ".00" on the end of every figure
+// on the screen is pure noise, and it is noise on the one screen that has the
+// most figures on it. Everywhere else in the app keeps money(): fuel is
+// priced to the tenth of a cent, and a P&L that hid cents would be wrong.
+//
+// Rounds rather than truncates, so a value that somehow arrives with cents
+// lands on the nearer dollar instead of always drifting down. The one
+// calculation that can produce cents — the commission in computeWeekTotals —
+// is rounded at the source instead, so the settlement line's arithmetic still
+// adds up on screen.
+export function lottoMoney(n: number | null | undefined): string {
+  n = Math.round(Number(n) || 0);
+  const abs = Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  return n < 0 ? "($" + abs + ")" : "$" + abs;
+}
+
 /* ---------------------------------------------------------
    DERIVED DATA HELPERS
 --------------------------------------------------------- */
@@ -349,7 +369,12 @@ export function computeWeekTotals(data: LotteryData, weekStart: string): WeekTot
     instant += instantNetForDate(data, d);
   }
   const gross = online + instant;
-  const commission = gross * (Number(data.commissionRate) || 0);
+  // Rounded to whole dollars at the source, not just on the way to the
+  // screen. The settlement row shows "Online + Instant - Comm." next to the
+  // amount owed; if the commission carried cents and only the display was
+  // rounded, those four whole-dollar figures would visibly fail to add up.
+  // Deriving amountOwed from the rounded commission keeps the line honest.
+  const commission = Math.round(gross * (Number(data.commissionRate) || 0));
   return { start: weekStart, end, online, instant, gross, commission, amountOwed: gross - commission };
 }
 

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { fmtDate, money } from "@/lib/lottery/logic";
+import { fmtDate, lottoMoney, money } from "@/lib/lottery/logic";
 
 // Attaching a record to a message.
 //
@@ -64,7 +64,7 @@ export async function attachables(
       return rows.map((r) => ({
         id: r.id,
         label: fmtDate(r.date),
-        sub: `Gross ${money(r.grossSales)}${r.debits ? ` · debits ${money(r.debits)}` : ""}`,
+        sub: `Gross ${lottoMoney(r.grossSales)}${r.debits ? ` · debits ${lottoMoney(r.debits)}` : ""}`,
       }));
     }
     case "LOTTERY_BOOK": {
@@ -164,13 +164,15 @@ export async function snapshotRecord(
       const r = await prisma.dailyReport.findFirst({ where: { id, storeId } });
       if (!r) return null;
       return mk(`Lottery day · ${fmtDate(r.date)}`, [
-        ["Gross sales", money(r.grossSales)],
-        ["Cancels", money(r.cancels)],
-        ["Debits", money(r.debits)],
-        ["Pays / cashes (online)", money(r.paysOnline)],
-        ["Pays / cashes (instant)", money(r.paysInstant)],
-        ["Coupon cash", money(r.couponCash)],
-        ["Discounts", money(r.discounts)],
+        // Whole dollars: this is a lottery record, and it is read next to
+        // the Lottery module that now shows every figure the same way.
+        ["Gross sales", lottoMoney(r.grossSales)],
+        ["Cancels", lottoMoney(r.cancels)],
+        ["Debits", lottoMoney(r.debits)],
+        ["Pays / cashes (online)", lottoMoney(r.paysOnline)],
+        ["Pays / cashes (instant)", lottoMoney(r.paysInstant)],
+        ["Coupon cash", lottoMoney(r.couponCash)],
+        ["Discounts", lottoMoney(r.discounts)],
       ]);
     }
     case "LOTTERY_BOOK": {

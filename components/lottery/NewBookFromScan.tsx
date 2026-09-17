@@ -5,6 +5,7 @@ import { Overlay } from "./primitives";
 import { useLottery } from "./context";
 import { SCAN_PROFILES } from "@/lib/lottery/scan/profiles";
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
+import { lottoMoney } from "@/lib/lottery/logic";
 
 // Scanning a ticket from a book the app has never seen used to be a dead end:
 // a toast telling you to go find the Receive form. That's the opposite of the
@@ -366,7 +367,7 @@ export function NewBookFromScan({
 
           {priceNum > 0 && countNum > 0 && (
             <p className="helper-inline">
-              Book value <strong>${(priceNum * countNum).toFixed(2)}</strong>
+              Book value <strong>{lottoMoney(priceNum * countNum)}</strong>
             </p>
           )}
 

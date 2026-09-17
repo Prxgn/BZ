@@ -25,7 +25,7 @@ import {
   getReport,
   instantSalesTodayTotal,
   totalDollarsForBooks,
-  money,
+  lottoMoney,
   partialReturnTodayCount,
   partialReturnTodayValue,
   receivedTodayCount,
@@ -57,13 +57,20 @@ function FieldRow({
         {hint && <span className="hint">{hint}</span>}
       </label>
       {/* no-spin: the up/down arrows sit inside the box, crowd the number and
-          are useless for a figure you read off a paper report. */}
+          are useless for a figure you read off a paper report.
+
+          step=1 and a rounded onChange because lottery is a whole-dollar
+          business. The paper report prints whole dollars, so cents in these
+          boxes could only ever be a typo — and a stray "171.5" would have
+          quietly put cents into figures the rest of the module now shows
+          rounded, making the screen disagree with itself. */}
       <input
         type="number"
-        step="0.01"
+        step="1"
+        inputMode="numeric"
         className="no-spin"
         value={value}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+        onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(e.target.value)))}
       />
     </div>
   );
@@ -155,7 +162,7 @@ export function ReportPanel({ active }: { active: boolean }) {
       <div className="card">
         <div className="stat-big">
           <span className="label">Cash Balance</span>
-          <span className={`value${cashBalance < 0 ? " negative" : ""}`}>{money(cashBalance)}</span>
+          <span className={`value${cashBalance < 0 ? " negative" : ""}`}>{lottoMoney(cashBalance)}</span>
         </div>
         <div className="card-body" style={{ paddingTop: 0 }}>
           <p style={{ fontSize: 11, color: "var(--ink-soft)", margin: "2px 0 0" }}>
@@ -167,7 +174,7 @@ export function ReportPanel({ active }: { active: boolean }) {
       <div className="card">
         <div className="card-head">
           <h3>Online Sales</h3>
-          <span className="row-value">{money(onlineSales)}</span>
+          <span className="row-value">{lottoMoney(onlineSales)}</span>
         </div>
         <div className="card-body">
           <FieldRow label="Gross Sales" value={grossSales} onChange={(v) => set("grossSales", v)} />
@@ -187,15 +194,15 @@ export function ReportPanel({ active }: { active: boolean }) {
       <div className="card">
         <div className="card-head">
           <h3>Instant Sales</h3>
-          <span className="row-value">{money(instantAuto)}</span>
+          <span className="row-value">{lottoMoney(instantAuto)}</span>
         </div>
         <div className="card-body">
-          <ReadonlyRow label="Ticket sales today" hint="Auto-summed from every Counter and Vending reading today" value={money(instantAuto)} />
+          <ReadonlyRow label="Ticket sales today" hint="Auto-summed from every Counter and Vending reading today" value={lottoMoney(instantAuto)} />
           {freeAuto > 0 && (
             <ReadonlyRow
               label="Free book tickets"
               hint="Sold from free books — not settled, not in the total above"
-              value={money(freeAuto)}
+              value={lottoMoney(freeAuto)}
             />
           )}
           <FieldRow label="Pays / Cashes" value={field("paysInstant")} onChange={(v) => set("paysInstant", v)} />
@@ -237,21 +244,22 @@ export function ReportPanel({ active }: { active: boolean }) {
             </label>
             <input
               type="number"
-              step="0.01"
+              step="1"
+              inputMode="numeric"
               className="no-spin"
-              value={overrideActive ? (overrideRaw as number) : Number(beginVal.toFixed(2))}
-              placeholder={beginVal.toFixed(2)}
-              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Number(e.target.value))}
+              value={overrideActive ? Math.round(overrideRaw as number) : Math.round(beginVal)}
+              placeholder={String(Math.round(beginVal))}
+              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(e.target.value)))}
             />
           </div>
-          <ReadonlyRow label="Received" value={money(receivedTodayValue(data, selectedDate))} />
-          <ReadonlyRow label="Return Part" hint="Auto, from partial returns" value={money(partialReturnTodayValue(data, selectedDate))} />
-          <ReadonlyRow label="Return Full" hint="Auto, from returned books" value={money(fullReturnTodayValue(data, selectedDate))} />
-          <ReadonlyRow label="Sold" value={money(instantAuto + freeAuto)} />
+          <ReadonlyRow label="Received" value={lottoMoney(receivedTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Return Part" hint="Auto, from partial returns" value={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Return Full" hint="Auto, from returned books" value={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Sold" value={lottoMoney(instantAuto + freeAuto)} />
           <div className="ticket-divider" />
           <div className="subtotal-row">
             <span>End</span>
-            <span className="val">{money(endVal)}</span>
+            <span className="val">{lottoMoney(endVal)}</span>
           </div>
         </div>
       </div>
@@ -488,7 +496,12 @@ function TicketTableRows({
                 // Sold out: the count and the money still show, but there is
                 // nothing left to read, so the field would only invite a
                 // number that can't be true.
-                <span className="badge-soldout" title="Sold out">SO</span>
+                // "TO" is what the store calls it — ticket out. Kept in the
+                // tooltip alongside "sold out" so the paper report's wording
+                // and the screen's agree for anyone reading both.
+                <span className="badge-soldout" title="Ticket Out — this book is sold out">
+                  TO
+                </span>
               ) : (
               <input
                 type="number"
@@ -538,7 +551,7 @@ function TicketTableRows({
                 next to "Sold" it reads as sold dollars, and the totals row
                 underneath already sums exactly this — so a face-value figure
                 here made the column disagree with its own total. */}
-            <td>{money(dollarsFor(b, selectedDate))}</td>
+            <td>{lottoMoney(dollarsFor(b, selectedDate))}</td>
             <td>
               <button className="chevron" onClick={() => onOpenActions(b.bookNumber)} title={`${b.gameName || "Untitled Game"} · Game ${b.gameNumber || "—"}`}>
                 &#8942;
@@ -855,7 +868,7 @@ export function CounterPanel({
         <div className="totals-row">
           <span>{searching ? "Sold today, matches shown" : "Total Sold Today"}</span>
           <span className="val">
-            {money(
+            {lottoMoney(
               searching
                 ? totalDollarsForBooks(books, selectedDate)
                 : totalDollarsForBooks(
@@ -895,7 +908,7 @@ export function ReceivePanel({ active, onReceive, onActivate }: { active: boolea
           <span className="value">{receivedTodayCount(data, selectedDate)}</span>
         </div>
         <div className="card-body" style={{ paddingTop: 0 }}>
-          <ReadonlyRow label="Value received today" value={money(receivedTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Value received today" value={lottoMoney(receivedTodayValue(data, selectedDate))} />
         </div>
         <div className="action-bar">
           <button className="btn btn-gold btn-block" onClick={onReceive}>
@@ -933,7 +946,7 @@ export function ReceivePanel({ active, onReceive, onActivate }: { active: boolea
                       {b.dateReceived === selectedDate && <span className="badge-day badge-rcv" title="Received today">R</span>}
                     </td>
                     <td>{fmtDate(b.dateReceived)}</td>
-                    <td>{money(b.totalValue)}</td>
+                    <td>{lottoMoney(b.totalValue)}</td>
                     <td>
                       <button className="chevron" onClick={() => openBookActions(b.bookNumber)}>
                         &#8942;
@@ -956,7 +969,7 @@ export function ReceivePanel({ active, onReceive, onActivate }: { active: boolea
             checked against. */}
         <div className="totals-row">
           <span>Total in Safe</span>
-          <span className="val">{money(safe.reduce((t, b) => t + Number(b.totalValue || 0), 0))}</span>
+          <span className="val">{lottoMoney(safe.reduce((t, b) => t + Number(b.totalValue || 0), 0))}</span>
         </div>
       </div>
     </section>
@@ -978,7 +991,7 @@ export function ReturnPanel({ active, onReturn }: { active: boolean; onReturn: (
         </div>
         <div className="card-body">
           <ReadonlyRow label="Count" value={String(partialReturnTodayCount(data, selectedDate))} />
-          <ReadonlyRow label="Value" value={money(partialReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Value" value={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
         </div>
       </div>
       <div className="card">
@@ -987,7 +1000,7 @@ export function ReturnPanel({ active, onReturn }: { active: boolean; onReturn: (
         </div>
         <div className="card-body">
           <ReadonlyRow label="Count" value={String(fullReturnTodayCount(data, selectedDate))} />
-          <ReadonlyRow label="Value" value={money(fullReturnTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Value" value={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
         </div>
         <div className="action-bar">
           <button className="btn btn-gold btn-block" onClick={onReturn}>
