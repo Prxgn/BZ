@@ -873,6 +873,20 @@ section("Lottery display board");
   eq("tiers are de-duplicated", displayPriceTiers(normal).length, 4);
 }
 
+{
+  // The board panel reads its config through the shared CRUD factory, which
+  // wraps payloads as { rows } and { row }. Reading them as bare arrays
+  // compiles, type-checks and silently shows an empty board forever — this
+  // pins the two together.
+  const crud = readFileSync(join(findRoot(), "lib/modules/crud.ts"), "utf8");
+  eq("the CRUD factory returns a rows envelope", /NextResponse\.json\(\{\s*rows\s*\}\)/.test(crud), true);
+  eq("and a row envelope for writes", /NextResponse\.json\(\{\s*row\s*\}\)/.test(crud), true);
+
+  const panel = readFileSync(join(findRoot(), "components/lottery/DisplayPanel.tsx"), "utf8");
+  eq("the display panel unwraps rows", /\{\s*rows\s*\}\s*=|body\.rows/.test(panel), true);
+  eq("the display panel unwraps row", /\{\s*row\s*\}\s*=/.test(panel), true);
+}
+
 /* ---------------------------------------------------------
    1a20d. Stock that was already on the shelf
 --------------------------------------------------------- */

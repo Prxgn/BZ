@@ -54,12 +54,14 @@ export function DisplayPanel() {
   const [priceFilter, setPriceFilter] = useState<number | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
 
+  // The shared CRUD factory wraps its payloads as { rows } and { row } — the
+  // same envelope every other module's list endpoint uses.
   const load = useCallback(async () => {
     const res = await fetch("/api/lottery/displays");
     if (!res.ok) return;
-    const rows = (await res.json()) as DisplayConfig[];
-    setBoards(rows);
-    setActiveId((cur) => cur ?? rows[0]?.id ?? null);
+    const { rows } = (await res.json()) as { rows: DisplayConfig[] };
+    setBoards(rows ?? []);
+    setActiveId((cur) => cur ?? rows?.[0]?.id ?? null);
   }, []);
 
   // Fetched in the effect and applied in the promise's callback rather than
@@ -69,9 +71,10 @@ export function DisplayPanel() {
   useEffect(() => {
     const ac = new AbortController();
     fetch("/api/lottery/displays", { signal: ac.signal })
-      .then((res) => (res.ok ? (res.json() as Promise<DisplayConfig[]>) : null))
-      .then((rows) => {
-        if (!rows) return;
+      .then((res) => (res.ok ? (res.json() as Promise<{ rows: DisplayConfig[] }>) : null))
+      .then((body) => {
+        if (!body) return;
+        const rows = body.rows ?? [];
         setBoards(rows);
         setActiveId((cur) => cur ?? rows[0]?.id ?? null);
       })
@@ -95,8 +98,8 @@ export function DisplayPanel() {
         showToast("Couldn't create the board");
         return;
       }
-      const created = (await res.json()) as DisplayConfig;
-      setActiveId(created.id);
+      const { row } = (await res.json()) as { row: DisplayConfig };
+      setActiveId(row.id);
       await load();
       showToast("Board created");
     } finally {
