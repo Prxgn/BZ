@@ -77,10 +77,10 @@ model Store {
 
   // Sales tax. taxState picks the published state rate; localRate is the
   // owner's own county/city figure, which nothing can guess for them.
-  taxState          String  @default("")
-  stateRateOverride Float?
-  localRate         Float   @default(0)
-  localFoodRate     Float?
+  taxState           String  @default("")
+  stateRateOverride  Float?
+  localRate          Float   @default(0)
+  localFoodRate      Float?
   // Some registers report department totals with tax already in them.
   taxIncludedInSales Boolean @default(false)
 
@@ -90,67 +90,68 @@ model Store {
   // built-in profile for the state.
   // How many vending machines this store runs. Books in vending carry the
   // machine they sit in, so two machines never pool into one count.
-  vendingMachines  Int     @default(1)
+  vendingMachines Int @default(1)
 
   // Learned barcode layouts, keyed by digit count:
   //   {"14":[4,7,3],"12":[3,6,3]}
   // A store carries tickets from more than one vendor, and those don't share
   // a length — so one global layout can only ever be right for some of them.
-  scanLayouts      String?
+  scanLayouts String?
 
   scanTotalDigits  Int?
   scanGameDigits   Int?
   scanPackDigits   Int?
   scanTicketDigits Int?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  users         User[]
-  books         Book[]
-  games         Game[]
-  dailyReports  DailyReport[]
-  adjustments   SettlementAdjustment[]
-  weeklyStatus  SettlementWeek[]
-  posDays       PosDay[]
-  posConnections PosConnection[]
-  vendors       Vendor[]
-  departments   Department[]
+  users           User[]
+  books           Book[]
+  games           Game[]
+  lotteryDisplays LotteryDisplay[]
+  dailyReports    DailyReport[]
+  adjustments     SettlementAdjustment[]
+  weeklyStatus    SettlementWeek[]
+  posDays         PosDay[]
+  posConnections  PosConnection[]
+  vendors         Vendor[]
+  departments     Department[]
   expenseAccounts ExpenseAccount[]
-  bankAccounts  BankAccount[]
-  purchases     Purchase[]
-  expenses      Expense[]
-  fuelPurchases FuelPurchase[]
-  dailySales    DailySale[]
-  bankTxns      BankTxn[]
-  documents     StoreDocument[]
-  scanDataWeeks ScanDataWeek[]
-  cashiers      Cashier[]
-  shifts        Shift[]
-  fuelTanks     FuelTank[]
-  tankReadings  TankReading[]
-  items         Item[]
-  priceChanges  PriceChange[]
-  jobbers       Jobber[]
-  jobberEfts    JobberEft[]
-  vendorInvoices VendorInvoice[]
-  oauthGrants   PosOauthGrant[]
-  tasks         Task[]
-  threads       Thread[]
+  bankAccounts    BankAccount[]
+  purchases       Purchase[]
+  expenses        Expense[]
+  fuelPurchases   FuelPurchase[]
+  dailySales      DailySale[]
+  bankTxns        BankTxn[]
+  documents       StoreDocument[]
+  scanDataWeeks   ScanDataWeek[]
+  cashiers        Cashier[]
+  shifts          Shift[]
+  fuelTanks       FuelTank[]
+  tankReadings    TankReading[]
+  items           Item[]
+  priceChanges    PriceChange[]
+  jobbers         Jobber[]
+  jobberEfts      JobberEft[]
+  vendorInvoices  VendorInvoice[]
+  oauthGrants     PosOauthGrant[]
+  tasks           Task[]
+  threads         Thread[]
 }
 
 model User {
-  id                   String   @id @default(cuid())
-  email                String   @unique
-  passwordHash         String
-  role                 Role     @default(OWNER)
-  unblurLockedModules  Boolean  @default(false)
+  id                  String   @id @default(cuid())
+  email               String   @unique
+  passwordHash        String
+  role                Role     @default(OWNER)
+  unblurLockedModules Boolean  @default(false)
   // Access switched off without deleting the account. An employee who leaves
   // should stop being able to sign in immediately, and their row is worth
   // keeping so their name still resolves anywhere it is referenced later.
-  disabled             Boolean  @default(false)
-  storeId              String
-  store        Store    @relation(fields: [storeId], references: [id])
-  createdAt    DateTime @default(now())
+  disabled            Boolean  @default(false)
+  storeId             String
+  store               Store    @relation(fields: [storeId], references: [id])
+  createdAt           DateTime @default(now())
 
   tasksAssigned  Task[]        @relation("TaskAssignee")
   tasksCreated   Task[]        @relation("TaskAuthor")
@@ -172,14 +173,18 @@ model Game {
   gameName    String
   price       Float
   ticketCount Int
+  // Ticket artwork for the customer-facing board. Optional: without it a
+  // tile falls back to the price-tier colour the rest of the app already
+  // uses, so a board is useful before anyone has uploaded a single image.
+  imageUrl    String?
 
   @@unique([storeId, gameNumber])
 }
 
 model Book {
-  id       String @id @default(cuid())
-  storeId  String
-  store    Store  @relation(fields: [storeId], references: [id])
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
 
   bookNumber  String // human-entered label, e.g. "DR-4471001"
   gameNumber  String @default("")
@@ -192,7 +197,7 @@ model Book {
   ticketCount Int
   totalValue  Float
 
-  status BookStatus @default(SAFE)
+  status         BookStatus @default(SAFE)
   // Which vending machine holds this book. Null for anything not in vending.
   vendingMachine Int?
   // The physical bin this book sits in on the counter or in the machine.
@@ -200,20 +205,20 @@ model Book {
   // left-to-right along a real rack, and a list ordered by anything else
   // makes them hunt for each row — the whole reason box numbers are written
   // on the rack in the first place.
-  slot Int?
+  slot           Int?
 
   dateReceived  String // YYYY-MM-DD
   dateActivated String?
   dateSoldOut   String?
   dateReturned  String?
 
-  activationStart Int     @default(0)
+  activationStart Int         @default(0)
   returnValue     Float?
   returnType      ReturnType?
 
-  settled           Boolean  @default(false)
-  dateSettled       String?
-  flagged           Boolean  @default(false)
+  settled            Boolean @default(false)
+  dateSettled        String?
+  flagged            Boolean @default(false)
   lastReconciledDate String?
 
   readings Reading[]
@@ -226,10 +231,10 @@ model Book {
 // Per-day ticket-count reading for a book — replaces
 // state.readings[bookNumber][date] from the HTML file.
 model Reading {
-  id     String @id @default(cuid())
-  bookId String
-  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
-  date   String // YYYY-MM-DD
+  id       String @id @default(cuid())
+  bookId   String
+  book     Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  date     String // YYYY-MM-DD
   endCount Int
 
   @@unique([bookId, date])
@@ -256,10 +261,10 @@ model DailyReport {
 
   beginOverride Float?
 
-  receivedReported       Int?
-  activatedReported      Int?
-  fullReturnReported     Int?
-  partialReturnReported  Int?
+  receivedReported      Int?
+  activatedReported     Int?
+  fullReturnReported    Int?
+  partialReturnReported Int?
 
   dayStarted Boolean @default(false)
 
@@ -284,40 +289,42 @@ model SettlementAdjustment {
 // Settled/pending status for the auto-computed weekly settlement periods
 // (state.settlementStatus[weekStart]).
 model SettlementWeek {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   storeId     String
-  store       Store    @relation(fields: [storeId], references: [id])
+  store       Store   @relation(fields: [storeId], references: [id])
   weekStart   String
-  settled     Boolean  @default(false)
+  settled     Boolean @default(false)
   dateSettled String?
 
   @@unique([storeId, weekStart])
 }
 
-/* ---------------------------------------------------------
-   POS INTEGRATION
-   Register data lands here after being normalized by an
-   adapter (lib/pos). Raw payload is kept so a site can be
-   re-parsed after an adapter improves, without re-pulling.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * POS INTEGRATION
+ * Register data lands here after being normalized by an
+ * adapter (lib/pos). Raw payload is kept so a site can be
+ * re-parsed after an adapter improves, without re-pulling.
+ * ---------------------------------------------------------
+ */
 
 model PosDay {
-  id            String   @id @default(cuid())
-  storeId       String
-  store         Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  businessDate  String
-  grossSales    Float    @default(0)
-  netSales      Float    @default(0)
-  taxTotal      Float    @default(0)
-  customerCount Int?
-  lotteryOnline Float?
+  id             String   @id @default(cuid())
+  storeId        String
+  store          Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  businessDate   String
+  grossSales     Float    @default(0)
+  netSales       Float    @default(0)
+  taxTotal       Float    @default(0)
+  customerCount  Int?
+  lotteryOnline  Float?
   lotteryInstant Float?
   lotteryPaidOut Float?
-  sourceAdapter String   @default("manual")
-  confidence    Float    @default(1)
-  rawPayload    String?
-  importedAt    DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  sourceAdapter  String   @default("manual")
+  confidence     Float    @default(1)
+  rawPayload     String?
+  importedAt     DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   departments PosDepartment[]
   fuel        PosFuel[]
@@ -364,22 +371,24 @@ model PosTender {
 }
 
 model PosConnection {
-  id            String    @id @default(cuid())
-  storeId       String
-  store         Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  name          String
-  ingestToken   String    @unique
-  lastSeenAt    DateTime?
-  lastAdapter   String?
-  lastStatus    String?
-  createdAt     DateTime  @default(now())
+  id          String    @id @default(cuid())
+  storeId     String
+  store       Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name        String
+  ingestToken String    @unique
+  lastSeenAt  DateTime?
+  lastAdapter String?
+  lastStatus  String?
+  createdAt   DateTime  @default(now())
 
   @@index([storeId])
 }
 
-/* ---------------------------------------------------------
-   SETUP — the reference data everything else records against.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * SETUP — the reference data everything else records against.
+ * ---------------------------------------------------------
+ */
 
 model Vendor {
   id        String   @id @default(cuid())
@@ -394,23 +403,25 @@ model Vendor {
 
   purchases Purchase[]
   invoices  VendorInvoice[]
+
   @@index([storeId])
 }
 
 model Department {
-  id       String  @id @default(cuid())
-  storeId  String
-  store    Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  name     String
-  taxable  Boolean @default(true)
+  id        String  @id @default(cuid())
+  storeId   String
+  store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name      String
+  taxable   Boolean @default(true)
   // A boolean can't tell prepared food from grocery food, and that difference
   // is most of what a c-store sells. STANDARD | FOOD | FUEL | EXEMPT.
-  taxClass String  @default("STANDARD")
-  sortOrder Int    @default(0)
-  active   Boolean @default(true)
+  taxClass  String  @default("STANDARD")
+  sortOrder Int     @default(0)
+  active    Boolean @default(true)
 
   lines PurchaseLine[]
   items Item[]
+
   @@index([storeId])
 }
 
@@ -422,83 +433,88 @@ model ExpenseAccount {
   active  Boolean @default(true)
 
   expenses Expense[]
+
   @@index([storeId])
 }
 
 model BankAccount {
-  id        String  @id @default(cuid())
-  storeId   String
-  store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  name      String
-  lastFour  String  @default("")
-  active    Boolean @default(true)
-
-  transactions BankTxn[]
-  @@index([storeId])
-}
-
-/* ---------------------------------------------------------
-   DAILY — what actually happened in the store each day.
---------------------------------------------------------- */
-
-model Purchase {
   id       String  @id @default(cuid())
   storeId  String
   store    Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  date     String
-  vendorId String?
-  vendor   Vendor? @relation(fields: [vendorId], references: [id])
-  invoiceNo String @default("")
-  paidBy   String  @default("account") // account | cash | check | card
-  notes    String  @default("")
+  name     String
+  lastFour String  @default("")
+  active   Boolean @default(true)
+
+  transactions BankTxn[]
+
+  @@index([storeId])
+}
+
+/**
+ * ---------------------------------------------------------
+ * DAILY — what actually happened in the store each day.
+ * ---------------------------------------------------------
+ */
+
+model Purchase {
+  id        String   @id @default(cuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date      String
+  vendorId  String?
+  vendor    Vendor?  @relation(fields: [vendorId], references: [id])
+  invoiceNo String   @default("")
+  paidBy    String   @default("account") // account | cash | check | card
+  notes     String   @default("")
   createdAt DateTime @default(now())
 
   lines PurchaseLine[]
+
   @@index([storeId, date])
 }
 
 model PurchaseLine {
-  id           String     @id @default(cuid())
+  id           String      @id @default(cuid())
   purchaseId   String
-  purchase     Purchase   @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  purchase     Purchase    @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
   departmentId String?
   department   Department? @relation(fields: [departmentId], references: [id])
-  cost         Float      @default(0)
-  retail       Float      @default(0)
+  cost         Float       @default(0)
+  retail       Float       @default(0)
 
   @@index([purchaseId])
 }
 
 model Expense {
-  id        String   @id @default(cuid())
+  id        String          @id @default(cuid())
   storeId   String
-  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  store     Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
   date      String
   accountId String?
   account   ExpenseAccount? @relation(fields: [accountId], references: [id])
-  payee     String   @default("")
-  amount    Float    @default(0)
-  tender    String   @default("cash") // cash | check | card | eft
-  reference String   @default("")
-  notes     String   @default("")
-  createdAt DateTime @default(now())
+  payee     String          @default("")
+  amount    Float           @default(0)
+  tender    String          @default("cash") // cash | check | card | eft
+  reference String          @default("")
+  notes     String          @default("")
+  createdAt DateTime        @default(now())
 
   @@index([storeId, date])
 }
 
 model FuelPurchase {
-  id        String   @id @default(cuid())
-  storeId   String
-  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  date      String
-  invoiceNo String   @default("")
-  grossGallons Float @default(0)
-  netGallons   Float @default(0)
-  amount       Float @default(0)
-  taxes        Float @default(0)
-  freight      Float @default(0)
-  notes     String   @default("")
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date         String
+  invoiceNo    String   @default("")
+  grossGallons Float    @default(0)
+  netGallons   Float    @default(0)
+  amount       Float    @default(0)
+  taxes        Float    @default(0)
+  freight      Float    @default(0)
+  notes        String   @default("")
+  createdAt    DateTime @default(now())
 
   @@index([storeId, date])
 }
@@ -516,11 +532,11 @@ model DailySale {
   salesTax      Float @default(0)
   customerCount Int   @default(0)
 
-  cashCounted   Float @default(0)
-  bankDeposit   Float @default(0)
-  creditCards   Float @default(0)
-  cashPaidOuts  Float @default(0)
-  otherIncome   Float @default(0)
+  cashCounted  Float @default(0)
+  bankDeposit  Float @default(0)
+  creditCards  Float @default(0)
+  cashPaidOuts Float @default(0)
+  otherIncome  Float @default(0)
 
   notes String @default("")
 
@@ -528,32 +544,36 @@ model DailySale {
   @@index([storeId, date])
 }
 
-/* ---------------------------------------------------------
-   BANK — money moving in and out, reconciled against the app.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * BANK — money moving in and out, reconciled against the app.
+ * ---------------------------------------------------------
+ */
 
 model BankTxn {
-  id        String   @id @default(cuid())
+  id        String       @id @default(cuid())
   storeId   String
-  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  store     Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
   bankId    String?
   bank      BankAccount? @relation(fields: [bankId], references: [id])
   date      String
   name      String
-  amount    Float    @default(0) // positive = credit, negative = debit
-  kind      String   @default("debit") // credit | debit
-  reference String   @default("")
-  cleared   Boolean  @default(false)
+  amount    Float        @default(0) // positive = credit, negative = debit
+  kind      String       @default("debit") // credit | debit
+  reference String       @default("")
+  cleared   Boolean      @default(false)
   clearedAt String?
-  createdAt DateTime @default(now())
+  createdAt DateTime     @default(now())
 
   @@index([storeId, date])
   @@index([storeId, cleared])
 }
 
-/* ---------------------------------------------------------
-   DOCUMENTS + SCAN DATA — compliance tracking.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * DOCUMENTS + SCAN DATA — compliance tracking.
+ * ---------------------------------------------------------
+ */
 
 model StoreDocument {
   id        String   @id @default(cuid())
@@ -571,47 +591,50 @@ model StoreDocument {
 }
 
 model ScanDataWeek {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   storeId     String
-  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  store       Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   weekStart   String
-  program     String   @default("")
-  amount      Float    @default(0)
-  submitted   Boolean  @default(false)
+  program     String  @default("")
+  amount      Float   @default(0)
+  submitted   Boolean @default(false)
   submittedOn String?
-  notes       String   @default("")
+  notes       String  @default("")
 
   @@unique([storeId, weekStart, program])
   @@index([storeId])
 }
 
-/* ---------------------------------------------------------
-   SHIFT & CASH RECONCILIATION
-   Day-level over/short says money is missing; shift-level
-   says who was on the register when it went missing.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * SHIFT & CASH RECONCILIATION
+ * Day-level over/short says money is missing; shift-level
+ * says who was on the register when it went missing.
+ * ---------------------------------------------------------
+ */
 
 model Cashier {
-  id          String   @id @default(cuid())
-  storeId     String
-  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  name        String
-  posClerkId  String   @default("")
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name       String
+  posClerkId String   @default("")
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
 
   shifts Shift[]
+
   @@index([storeId])
 }
 
 model Shift {
-  id           String  @id @default(cuid())
-  storeId      String
-  store        Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  date         String
-  shiftNumber  Int     @default(1)
-  cashierId    String?
-  cashier      Cashier? @relation(fields: [cashierId], references: [id])
+  id          String   @id @default(cuid())
+  storeId     String
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date        String
+  shiftNumber Int      @default(1)
+  cashierId   String?
+  cashier     Cashier? @relation(fields: [cashierId], references: [id])
 
   openingFloat Float @default(0)
   posCashSales Float @default(0)
@@ -632,12 +655,14 @@ model Shift {
   @@index([storeId, date])
 }
 
-/* ---------------------------------------------------------
-   FUEL RECONCILIATION
-   Fuel loss is measured, not noticed: book gallons against
-   a physical reading. A steady gap is a leak, theft, or a
-   miscalibrated meter — all costly, none visible otherwise.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * FUEL RECONCILIATION
+ * Fuel loss is measured, not noticed: book gallons against
+ * a physical reading. A steady gap is a leak, theft, or a
+ * miscalibrated meter — all costly, none visible otherwise.
+ * ---------------------------------------------------------
+ */
 
 model FuelTank {
   id         String  @id @default(cuid())
@@ -649,22 +674,23 @@ model FuelTank {
   active     Boolean @default(true)
 
   readings TankReading[]
+
   @@unique([storeId, tankNumber])
   @@index([storeId])
 }
 
 model TankReading {
-  id        String @id @default(cuid())
-  storeId   String
-  store     Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  tankId    String
-  tank      FuelTank @relation(fields: [tankId], references: [id], onDelete: Cascade)
-  date      String
+  id      String   @id @default(cuid())
+  storeId String
+  store   Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  tankId  String
+  tank    FuelTank @relation(fields: [tankId], references: [id], onDelete: Cascade)
+  date    String
 
   openGallons      Float @default(0)
   deliveredGallons Float @default(0)
   soldGallons      Float @default(0)
-  actualGallons    Float @default(0)   // stick or ATG
+  actualGallons    Float @default(0) // stick or ATG
   // book = open + delivered - sold; variance = actual - book
   variance         Float @default(0)
 
@@ -674,27 +700,30 @@ model TankReading {
   @@index([storeId, date])
 }
 
-/* ---------------------------------------------------------
-   PRICE BOOK
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * PRICE BOOK
+ * ---------------------------------------------------------
+ */
 
 model Item {
-  id           String  @id @default(cuid())
+  id           String      @id @default(cuid())
   storeId      String
-  store        Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  store        Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
   upc          String
-  description  String  @default("")
+  description  String      @default("")
   departmentId String?
   department   Department? @relation(fields: [departmentId], references: [id])
-  unitCost     Float   @default(0)
-  retailPrice  Float   @default(0)
-  packSize     Int     @default(1)
-  taxable      Boolean @default(true)
-  active       Boolean @default(true)
-  updatedAt    DateTime @updatedAt
+  unitCost     Float       @default(0)
+  retailPrice  Float       @default(0)
+  packSize     Int         @default(1)
+  taxable      Boolean     @default(true)
+  active       Boolean     @default(true)
+  updatedAt    DateTime    @updatedAt
 
   priceChanges PriceChange[]
   invoiceLines VendorInvoiceLine[]
+
   @@unique([storeId, upc])
   @@index([storeId, departmentId])
 }
@@ -720,12 +749,14 @@ model PriceChange {
   @@index([itemId])
 }
 
-/* ---------------------------------------------------------
-   JOBBER EFT
-   The fuel jobber drafts one payment covering many loads net
-   of card settlement. Reconciling means proving the draft
-   equals the loads it claims to cover.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * JOBBER EFT
+ * The fuel jobber drafts one payment covering many loads net
+ * of card settlement. Reconciling means proving the draft
+ * equals the loads it claims to cover.
+ * ---------------------------------------------------------
+ */
 
 model Jobber {
   id        String   @id @default(cuid())
@@ -737,6 +768,7 @@ model Jobber {
   createdAt DateTime @default(now())
 
   efts JobberEft[]
+
   @@index([storeId])
 }
 
@@ -748,31 +780,34 @@ model JobberEft {
   jobber         Jobber?  @relation(fields: [jobberId], references: [id])
   draftDate      String
   refNumber      String   @default("")
-  amount         Float    @default(0)   // what the jobber actually drafted
+  amount         Float    @default(0) // what the jobber actually drafted
   creditsApplied Float    @default(0)
   reconciled     Boolean  @default(false)
   notes          String   @default("")
   createdAt      DateTime @default(now())
 
   lines JobberEftLine[]
+
   @@index([storeId, draftDate])
 }
 
 model JobberEftLine {
-  id          String @id @default(cuid())
+  id          String    @id @default(cuid())
   eftId       String
   eft         JobberEft @relation(fields: [eftId], references: [id], onDelete: Cascade)
-  description String @default("")
-  amount      Float  @default(0)
+  description String    @default("")
+  amount      Float     @default(0)
 
   @@index([eftId])
 }
 
-/* ---------------------------------------------------------
-   VENDOR INVOICES
-   Parsed by the same adapter pattern as register reports, so
-   a new invoice format is a parser rather than a new pipeline.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * VENDOR INVOICES
+ * Parsed by the same adapter pattern as register reports, so
+ * a new invoice format is a parser rather than a new pipeline.
+ * ---------------------------------------------------------
+ */
 
 model VendorInvoice {
   id           String   @id @default(cuid())
@@ -783,46 +818,51 @@ model VendorInvoice {
   invoiceNo    String   @default("")
   invoiceDate  String
   total        Float    @default(0)
-  status       String   @default("pending")  // pending | posted
+  status       String   @default("pending") // pending | posted
   sourceFormat String   @default("manual")
   createdAt    DateTime @default(now())
 
   lines VendorInvoiceLine[]
+
   @@index([storeId, invoiceDate])
 }
 
 model VendorInvoiceLine {
-  id          String @id @default(cuid())
+  id          String        @id @default(cuid())
   invoiceId   String
   invoice     VendorInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   itemId      String?
-  item        Item?  @relation(fields: [itemId], references: [id])
-  upc         String @default("")
-  description String @default("")
-  quantity    Float  @default(0)
-  unitCost    Float  @default(0)
-  extended    Float  @default(0)
+  item        Item?         @relation(fields: [itemId], references: [id])
+  upc         String        @default("")
+  description String        @default("")
+  quantity    Float         @default(0)
+  unitCost    Float         @default(0)
+  extended    Float         @default(0)
   // Set when the line's cost differs from the item's current cost — the
   // signal that a price update is due.
-  costChanged Boolean @default(false)
+  costChanged Boolean       @default(false)
 
   @@index([invoiceId])
 }
 
-/* ---------------------------------------------------------
-   CLOUD POS OAUTH
-   Tokens are encrypted by the app before they reach these
-   columns; the column names carry that contract so it stays
-   visible in the schema.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * CLOUD POS OAUTH
+ * Tokens are encrypted by the app before they reach these
+ * columns; the column names carry that contract so it stays
+ * visible in the schema.
+ * ---------------------------------------------------------
+ */
 
-/* ---------------------------------------------------------
-   TASKS + MESSAGES — the employee's side of the app.
-   A clerk could see the lottery and nothing else: no way to
-   be told what to do, and no way to raise something. Both
-   directions used to happen by phone, which leaves no record
-   of who was asked what, or what the drawer actually said.
---------------------------------------------------------- */
+/**
+ * ---------------------------------------------------------
+ * TASKS + MESSAGES — the employee's side of the app.
+ * A clerk could see the lottery and nothing else: no way to
+ * be told what to do, and no way to raise something. Both
+ * directions used to happen by phone, which leaves no record
+ * of who was asked what, or what the drawer actually said.
+ * ---------------------------------------------------------
+ */
 
 model Task {
   id      String @id @default(cuid())
@@ -843,9 +883,9 @@ model Task {
   dueDate String? // YYYY-MM-DD
   status  TaskStatus @default(OPEN)
 
-  doneAt     DateTime?
-  doneById   String?
-  doneBy     User?     @relation("TaskCompleter", fields: [doneById], references: [id], onDelete: SetNull)
+  doneAt   DateTime?
+  doneById String?
+  doneBy   User?     @relation("TaskCompleter", fields: [doneById], references: [id], onDelete: SetNull)
 
   threads   Thread[]
   createdAt DateTime @default(now())
@@ -959,5 +999,53 @@ model PosOauthGrant {
   createdAt       DateTime  @default(now())
 
   @@unique([storeId, provider, merchantRef])
+  @@index([storeId])
+}
+
+// A customer-facing digital lottery board.
+//
+// The screen above the counter that replaces the plastic ticket dispensers:
+// a grid of tiles, one per book on the counter, each showing its bin number,
+// the game, the ticket number it is currently up to, and the price.
+//
+// Deliberately holds only presentation. Every figure on the board is derived
+// from the books already in the store's inventory — the bin is Book.slot, the
+// End number is that book's latest reading, the price is the game's price. A
+// board that stored its own copies of those would be a second set of numbers
+// to keep in step with the first, and the whole point of the screen is that
+// it cannot disagree with the counter.
+model LotteryDisplay {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  // What the staff call this board. A store can run more than one — a wall
+  // screen and a register-facing one show different things.
+  name       String @default("Lottery Board")
+  // The banner across the top, e.g. "Lucky Lottery!". Blank hides the banner.
+  headerText String @default("")
+
+  background    String @default("#10203a")
+  headerColor   String @default("#ffffff")
+  tileTextColor String @default("#ffffff")
+
+  columns     Int    @default(7)
+  orientation String @default("landscape")
+
+  // Which books appear. Counter books always do; vending is optional because
+  // a customer cannot take those off the rack themselves.
+  includeVending Boolean @default(false)
+  // A sold-out book still occupies its bin until it is replaced, and leaving
+  // it up tells customers to ask for something that isn't there.
+  hideSoldOut    Boolean @default(true)
+
+  showPriceFilter Boolean @default(true)
+  showEndNumbers  Boolean @default(true)
+  showBinNumbers  Boolean @default(true)
+
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   @@index([storeId])
 }

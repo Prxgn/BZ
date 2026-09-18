@@ -76,6 +76,78 @@ export function lottoMoney(n: number | null | undefined): string {
 }
 
 /* ---------------------------------------------------------
+   THE CUSTOMER-FACING BOARD
+--------------------------------------------------------- */
+
+export interface DisplayOptions {
+  includeVending: boolean;
+  hideSoldOut: boolean;
+}
+
+export interface DisplayTile {
+  bookNumber: string;
+  bin: number | null;
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  /** The ticket number this book is up to — the "End #" on the tile. */
+  endNumber: number;
+  /** Tickets left in the book. Zero means the bin needs refilling. */
+  remaining: number;
+  soldOut: boolean;
+  where: "counter" | "vending" | "free";
+}
+
+/**
+ * What a digital board shows, derived entirely from the books on hand.
+ *
+ * Nothing here is stored twice. The bin is the book's own slot, the End
+ * number is its latest reading, the price is the game's price — so the screen
+ * above the counter cannot say something the counter does not. A board that
+ * kept its own copies would be a second set of numbers to keep in step, and
+ * the first time they disagreed the screen would be telling customers to ask
+ * for a ticket that isn't there.
+ *
+ * Ordered by bin, because that is how someone standing at the counter reads
+ * it: they are looking for the number the clerk asks them for. Books with no
+ * bin assigned sort to the end rather than being dropped — an unassigned book
+ * is still stock a customer can buy.
+ */
+export function displayTiles(data: LotteryData, opts: DisplayOptions, date: string): DisplayTile[] {
+  const wanted = new Set<string>(["counter", "free", ...(opts.includeVending ? ["vending"] : [])]);
+
+  return data.books
+    .filter((b) => wanted.has(b.status) || (!opts.hideSoldOut && b.status === "sold" && b.dateSoldOut === date))
+    .map((b): DisplayTile => {
+      const endNumber = currentPosition(b);
+      const remaining = Math.max(0, (b.ticketCount || 0) - endNumber);
+      return {
+        bookNumber: b.bookNumber,
+        bin: b.slot ?? null,
+        gameNumber: b.gameNumber || "",
+        gameName: b.gameName || `Game ${b.gameNumber || "?"}`,
+        price: Number(b.price) || 0,
+        endNumber,
+        remaining,
+        soldOut: b.status === "sold" || remaining === 0,
+        where: b.status === "vending" ? "vending" : b.status === "free" ? "free" : "counter",
+      };
+    })
+    .filter((t) => !(opts.hideSoldOut && t.soldOut))
+    .sort((a, b) => {
+      if (a.bin === null && b.bin === null) return a.bookNumber.localeCompare(b.bookNumber);
+      if (a.bin === null) return 1;
+      if (b.bin === null) return -1;
+      return a.bin - b.bin;
+    });
+}
+
+/** The price buttons along the top of a board, smallest first. */
+export function displayPriceTiers(tiles: DisplayTile[]): number[] {
+  return [...new Set(tiles.map((t) => t.price))].filter((p) => p > 0).sort((a, b) => a - b);
+}
+
+/* ---------------------------------------------------------
    REPORT FIGURE BOUNDS
 --------------------------------------------------------- */
 /**

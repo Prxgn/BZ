@@ -23,6 +23,7 @@ import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
+import { displayTiles, displayPriceTiers } from "../lib/lottery/logic";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -810,6 +811,66 @@ section("Barcode suffix");
   const scan = resolveTicketScan("1801009999901253", "PA", [], null, map);
   eq("a later scan of that shape reads its own ticket number", scan?.ticketNumber, 12);
   eq("and its own pack", scan?.packNumber, "0099999");
+}
+
+/* ---------------------------------------------------------
+   1a20c. The customer-facing board
+--------------------------------------------------------- */
+section("Lottery display board");
+
+{
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "B1", gameNumber: "1001", gameName: "Game One", price: 5, ticketCount: 50,
+      totalValue: 250, status: "counter", vendingMachine: null, slot: null,
+      dateReceived: "2026-05-01", dateActivated: "2026-05-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const data = {
+    commissionRate: 0.05,
+    books: [
+      bk({ bookNumber: "B1", slot: 3, price: 5, readings: { "2026-05-02": 12 } }),
+      bk({ bookNumber: "B2", slot: 1, price: 10, gameName: "Game Two", readings: { "2026-05-02": 4 } }),
+      bk({ bookNumber: "B3", slot: null, price: 1, gameName: "No Bin" }),
+      bk({ bookNumber: "B4", slot: 2, price: 20, gameName: "In Vending", status: "vending", vendingMachine: 1 }),
+      bk({ bookNumber: "B5", slot: 9, price: 5, gameName: "All Gone", status: "sold", dateSoldOut: "2026-05-02", readings: { "2026-05-02": 50 } }),
+      bk({ bookNumber: "B6", slot: 4, price: 2, gameName: "Free One", status: "free" }),
+    ],
+    reportsByDate: {}, settlements: [], settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  const normal = displayTiles(data, { includeVending: false, hideSoldOut: true }, "2026-05-02");
+
+  // Bin order is the point: a customer is looking for the number the clerk
+  // asked them for, not the order the books were entered.
+  eq("tiles come back in bin order", normal.map((t) => t.bin).join(","), "1,3,4,");
+  eq("a book with no bin still appears, at the end", normal[normal.length - 1]?.bookNumber, "B3");
+
+  // Vending is off by default — a customer cannot take those off the rack.
+  eq("vending books are left off by default", normal.some((t) => t.bookNumber === "B4"), false);
+  const withVending = displayTiles(data, { includeVending: true, hideSoldOut: true }, "2026-05-02");
+  eq("and included when asked for", withVending.some((t) => t.bookNumber === "B4"), true);
+
+  // A sold-out game left on screen tells customers to ask for what isn't there.
+  eq("sold-out games are hidden by default", normal.some((t) => t.bookNumber === "B5"), false);
+  const withSold = displayTiles(data, { includeVending: false, hideSoldOut: false }, "2026-05-02");
+  eq("and can be shown deliberately", withSold.some((t) => t.bookNumber === "B5"), true);
+
+  // Free books are real stock a customer can walk out with, so they belong on
+  // the board even though no cash is settled for them.
+  eq("free books are on the board", normal.some((t) => t.bookNumber === "B6"), true);
+
+  // The figures are read from the book, never stored a second time.
+  const b1 = normal.find((t) => t.bookNumber === "B1")!;
+  eq("End # is the book's own latest reading", b1.endNumber, 12);
+  eq("remaining is what's left in the book", b1.remaining, 38);
+  eq("price comes off the book", b1.price, 5);
+  eq("a book with no reading yet starts at zero", normal.find((t) => t.bookNumber === "B3")?.endNumber, 0);
+
+  // The price buttons along the top are whatever prices are actually up.
+  eq("price tiers are the prices on the board", displayPriceTiers(normal).join(","), "1,2,5,10");
+  eq("tiers are de-duplicated", displayPriceTiers(normal).length, 4);
 }
 
 /* ---------------------------------------------------------

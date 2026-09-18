@@ -170,6 +170,7 @@ export function OfficeTabs({ activeTab, onChange }: { activeTab: string; onChang
         ["settlement", "Settlement"],
         ["manage", "Manage Books"],
         ["reports", "Reports"],
+        ["display", "Display"],
       ].map(([key, label]) => (
         <button key={key} className={activeTab === key ? "active" : ""} onClick={() => onChange(key)}>
           {label}

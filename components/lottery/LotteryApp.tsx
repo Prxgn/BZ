@@ -10,6 +10,7 @@ import { LotteryCtx, type LotteryCtxValue } from "./context";
 import { DailyTabs, DateStrip, DayLanding, Header, ModeSwitch, OfficeTabs } from "./Shell";
 import { CounterPanel, ReceivePanel, ReportPanel, ReturnPanel } from "./DailyPanels";
 import { ManageBooksPanel, ReportsPanel, SettlementPanel } from "./OfficePanels";
+import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
 import { ConfirmModal, Overlay, Toast } from "./primitives";
 import { booksMissingReading, bookLabel, counterBooks, freeBooks, tierClass, vendingBooks } from "@/lib/lottery/logic";
@@ -219,6 +220,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           {officeTab === "settlement" && <SettlementPanel onAddAdjustment={() => setAddSettlementOpen(true)} />}
           {officeTab === "manage" && <ManageBooksPanel />}
           {officeTab === "reports" && <ReportsPanel />}
+          {officeTab === "display" && <DisplayPanel />}
         </main>
       )}
 

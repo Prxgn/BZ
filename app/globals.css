@@ -1627,3 +1627,44 @@ tr.row-soldout .book-cell{opacity:.75;}
 .att-table tr:last-child th, .att-table tr:last-child td{border-bottom:none;}
 .att-file{display:flex;align-items:center;justify-content:space-between;}
 .att-file .att-title{background:none;}
+
+/* ---------------------------------------------------------
+   The customer-facing lottery board.
+
+   Sized in cqw/vw rather than px so the same markup reads from a phone in
+   the office and from a television across the shop. A tile that is legible
+   on a laptop preview and unreadable at eight feet is not a board, it is a
+   screenshot.
+--------------------------------------------------------- */
+.board-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;}
+.board-head-actions{display:flex;align-items:center;gap:8px;}
+.board-head-actions select{padding:5px 8px;font-size:12px;}
+
+.lotto-board{border-radius:12px;padding:14px;container-type:inline-size;overflow:hidden;}
+.lotto-board.full{position:fixed;inset:0;z-index:70;border-radius:0;padding:2vw;overflow:auto;}
+.lotto-board-bar{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
+.lotto-board-title{font-size:clamp(18px,3.4cqw,44px);font-weight:800;letter-spacing:.3px;line-height:1.1;}
+.lotto-board-tiers{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
+.lotto-tier{border:0;border-radius:6px;padding:4px 10px;font-size:clamp(11px,1.3cqw,18px);font-weight:700;color:#fff;cursor:pointer;opacity:.55;}
+.lotto-tier.on{opacity:1;outline:2px solid #fff;}
+.lotto-board-exit{margin-left:8px;background:rgba(0,0,0,.35);color:#fff;border:0;border-radius:6px;width:30px;height:30px;font-size:15px;cursor:pointer;}
+.lotto-board-empty{font-size:13px;opacity:.8;padding:18px 4px;margin:0;}
+
+.lotto-grid{display:grid;gap:clamp(4px,.7cqw,12px);}
+.lotto-tile{
+  border-radius:8px;padding:clamp(5px,.8cqw,12px);
+  display:flex;flex-direction:column;justify-content:space-between;
+  min-height:clamp(58px,9cqw,150px);
+  box-shadow:0 1px 3px rgba(0,0,0,.35);
+}
+.lotto-tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:4px;}
+.lotto-bin{font-size:clamp(9px,1.1cqw,16px);font-weight:800;opacity:.95;}
+.lotto-low{font-size:clamp(8px,.95cqw,13px);font-weight:700;background:rgba(0,0,0,.4);border-radius:4px;padding:1px 5px;}
+.lotto-tile-name{
+  font-size:clamp(10px,1.35cqw,21px);font-weight:800;line-height:1.15;
+  text-align:center;padding:4px 2px;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+}
+.lotto-tile-foot{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:clamp(8px,1cqw,15px);font-weight:700;}
+.lotto-end{opacity:.9;}
+.lotto-price{background:rgba(0,0,0,.35);border-radius:4px;padding:1px 6px;}
