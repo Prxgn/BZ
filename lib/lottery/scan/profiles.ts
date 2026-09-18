@@ -64,7 +64,15 @@ export interface ScanProfile {
 export const SCAN_PROFILES: Record<LotteryStateCode, ScanProfile> = {
   FL: { label: "Florida", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: true, suffixDigits: 4 },
   GA: { label: "Georgia", totalDigits: 14, gameDigits: 4, packDigits: 7, ticketDigits: 3, confirmed: true, suffixDigits: 4 },
+  // IL: no ticket read clearly enough to calibrate from yet.
   IL: { label: "Illinois", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: false, suffixDigits: 4 },
+  // KY: a void sample ticket reads "851-VOID04-0-099" with GAME / PACK /
+  // TICKET labelled beneath it — three labels over FOUR groups, and the pack
+  // field carries the letters VOID04 rather than digits. So the game is 851
+  // (the ticket face says KY-851) but the pack width is genuinely unknown:
+  // the lone "0" is either the last digit of a 7-digit pack or a separate
+  // check digit, and a void sample cannot settle which. Left unconfirmed
+  // rather than guessed, which means it prompts once and learns the truth.
   KY: { label: "Kentucky", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: false, suffixDigits: 4 },
   NJ: { label: "New Jersey", totalDigits: 14, gameDigits: 5, packDigits: 6, ticketDigits: 3, confirmed: true, suffixDigits: 10 },
   PA: { label: "Pennsylvania", totalDigits: 14, gameDigits: 4, packDigits: 7, ticketDigits: 3, confirmed: true, suffixDigits: 4 },
@@ -302,7 +310,16 @@ export function profileForDigits(
   const fromLegacy = legacy ? effectiveProfile(state, legacy) : null;
   if (fromLegacy && fits(fromLegacy)) return fromLegacy;
 
-  if (fits(base)) return base;
+  // An UNCONFIRMED layout is never used to parse. This is the lesson Georgia
+  // taught: its unverified 12-digit 3/6/3 guess still fitted a real 14-digit
+  // Georgia barcode with two digits to spare, so every scan parsed, none was
+  // flagged, and every book was filed under a pack that does not exist. A
+  // guess that refuses costs one prompt and then gets taught the truth; a
+  // guess that parses corrupts the books silently.
+  //
+  // Confirmed layouts still apply, as do anything learned or calibrated —
+  // those came from a ticket someone was holding.
+  if (base.confirmed && fits(base)) return base;
 
   // No layout for this length. The caller asks rather than guessing — a wrong
   // split files sales against the wrong pack, which is worse than a prompt.

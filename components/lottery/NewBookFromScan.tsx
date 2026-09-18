@@ -396,9 +396,30 @@ export function NewBookFromScan({
 
 // Best guess at how to split a barcode the saved layout didn't fit, using the
 // state's own printed format. Returns null when even that doesn't fit.
+/**
+ * A starting guess at the split, but ONLY from a layout confirmed against a
+ * real ticket.
+ *
+ * This screen appears when the app doesn't recognise the barcode's shape, and
+ * whatever is in these two boxes when the person taps a destination is
+ * learned permanently for every future barcode of that length. Pre-filling
+ * them from a layout nobody has verified turns "we don't know this format"
+ * into a confident-looking suggestion, and accepting it teaches the app a
+ * wrong split for good.
+ *
+ * That is not hypothetical. New Jersey's unconfirmed default filled these
+ * boxes with game 019, pack 900923 from a ticket that plainly reads
+ * 01990-092344-001, under a line offering to remember it. Illinois and
+ * Kentucky ship guesses today and would do exactly the same.
+ *
+ * So an unconfirmed state gets empty boxes and reads its own ticket. A
+ * confirmed one still pre-fills, which is the case this was written for: on a
+ * real Pennsylvania ticket both fields come out right and the person just
+ * confirms.
+ */
 function guessSplit(digits: string, state: string): { game: string; pack: string } | null {
   const p = SCAN_PROFILES[state as keyof typeof SCAN_PROFILES];
-  if (!p || digits.length < p.totalDigits) return null;
+  if (!p || !p.confirmed || digits.length < p.totalDigits) return null;
   return {
     game: digits.slice(0, p.gameDigits),
     pack: digits.slice(p.gameDigits, p.gameDigits + p.packDigits),
