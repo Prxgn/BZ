@@ -26,10 +26,13 @@ import {
   instantSalesTodayTotal,
   totalDollarsForBooks,
   lottoMoney,
+  reportAmountProblem,
   partialReturnTodayCount,
   partialReturnTodayValue,
   receivedTodayCount,
   receivedTodayValue,
+  openingStockTodayValue,
+  receivedIntoStockTodayValue,
   safeBooks,
   dollarsFor,
   soldFor,
@@ -112,7 +115,21 @@ export function ReportPanel({ active }: { active: boolean }) {
 
   const field = (key: keyof typeof rep): number =>
     draft[key] !== undefined ? Number(draft[key] ?? 0) : Number((rep[key] as number) ?? 0);
-  const set = (key: string, v: number | null) => setDraft((d) => ({ ...d, [key]: v }));
+  // Every typed figure passes through here, so this is the one place a stray
+  // barcode can be stopped. A scanner types into whatever field has focus:
+  // scanning a ticket with the cursor in one of these boxes wrote a Begin of
+  // 458,594,073,046,016 into a real store's report, and because Begin carries
+  // forward it put that number on every following day until someone noticed.
+  const set = (key: string, v: number | null) => {
+    if (v !== null) {
+      const bad = reportAmountProblem(v, "That figure");
+      if (bad) {
+        showToast(bad);
+        return;
+      }
+    }
+    setDraft((d) => ({ ...d, [key]: v }));
+  };
   const dirty = Object.keys(draft).length > 0;
 
   const [saving, setSaving] = useState(false);
@@ -252,7 +269,14 @@ export function ReportPanel({ active }: { active: boolean }) {
               onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(e.target.value)))}
             />
           </div>
-          <ReadonlyRow label="Received" value={lottoMoney(receivedTodayValue(data, selectedDate))} />
+          <ReadonlyRow label="Received" value={lottoMoney(receivedIntoStockTodayValue(data, selectedDate))} />
+          {openingStockTodayValue(data, selectedDate) > 0 && (
+            <ReadonlyRow
+              label="Already on shelf"
+              hint="Books that were in the store before the app knew about them"
+              value={lottoMoney(openingStockTodayValue(data, selectedDate))}
+            />
+          )}
           <ReadonlyRow label="Return Part" hint="Auto, from partial returns" value={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
           <ReadonlyRow label="Return Full" hint="Auto, from returned books" value={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
           <ReadonlyRow label="Sold" value={lottoMoney(instantAuto + freeAuto)} />

@@ -30,9 +30,17 @@ export interface ScanProfile {
 // FL: tickets print a 12-digit number "GGG-PPPPPP-TTT" (3-digit game +
 // 6-digit pack + 3-digit ticket-in-pack) above the barcode — documented on
 // the back of Florida Scratch-Off tickets.
-// GA: same vendor family (Scientific Games / Pollard) as FL; no
-// GA-specific digit count is publicly documented, so this starts from the
-// same 12-digit layout pending a real scan to confirm.
+// GA: confirmed against a real ticket. A Georgia crossword scratch-off
+// printed "1898-0042582-058 (041)" — 4-digit game + 7-digit pack + 3-digit
+// ticket, the same shape as Pennsylvania rather than Florida.
+//
+// The old 12-digit 3/6/3 guess came from GA sharing a vendor family with FL,
+// and it failed in the quiet way: twelve digits still FIT a fourteen-digit
+// scan with two left over, so nothing was refused and nothing was flagged.
+// The ticket above silently became game 189, pack 800425, ticket 820, and
+// the book was filed under 189-800425 — a pack that does not exist, with a
+// ticket number past the end of any book. A guess that parses is worse than
+// one that refuses.
 // NJ: confirmed against a real ticket. A New Jersey scratch-off printed
 // "01990-092344-001 (029)" and its barcode scanned as the twenty-four digits
 // 019900923440011396954702 — so the printed identifier is the first fourteen
@@ -55,7 +63,7 @@ export interface ScanProfile {
 // files against a pack that doesn't exist.
 export const SCAN_PROFILES: Record<LotteryStateCode, ScanProfile> = {
   FL: { label: "Florida", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: true, suffixDigits: 4 },
-  GA: { label: "Georgia", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: false, suffixDigits: 4 },
+  GA: { label: "Georgia", totalDigits: 14, gameDigits: 4, packDigits: 7, ticketDigits: 3, confirmed: true, suffixDigits: 4 },
   IL: { label: "Illinois", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: false, suffixDigits: 4 },
   KY: { label: "Kentucky", totalDigits: 12, gameDigits: 3, packDigits: 6, ticketDigits: 3, confirmed: false, suffixDigits: 4 },
   NJ: { label: "New Jersey", totalDigits: 14, gameDigits: 5, packDigits: 6, ticketDigits: 3, confirmed: true, suffixDigits: 10 },

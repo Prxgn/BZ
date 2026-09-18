@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { serializeReport } from "@/lib/lottery/serialize";
+import { reportAmountProblem } from "@/lib/lottery/logic";
 
 const NUMERIC_FIELDS = ["grossSales", "cancels", "debits", "paysOnline", "couponCash", "discounts", "paysInstant"] as const;
 const NULLABLE_NUMERIC_FIELDS = ["beginOverride", "receivedReported", "activatedReported", "fullReturnReported", "partialReturnReported"] as const;
@@ -25,12 +26,30 @@ export async function POST(request: Request) {
   const patch = body?.patch && typeof body.patch === "object" ? body.patch : {};
   const data: Record<string, number | boolean> = {};
 
+  // Bounded here as well as in the panel. The panel is where a person sees
+  // the message, but the panel is also what a barcode scanner types into, and
+  // a figure the screen refuses must not be storable by any other route —
+  // a stray scan into the Begin box once wrote a Begin of 458 trillion, and
+  // Begin carries forward, so it poisoned every day after it too.
   for (const key of NUMERIC_FIELDS) {
-    if (key in patch) data[key] = Number(patch[key]) || 0;
+    if (key in patch) {
+      const n = Number(patch[key]) || 0;
+      const bad = reportAmountProblem(n, key);
+      if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+      data[key] = n;
+    }
   }
   for (const key of NULLABLE_NUMERIC_FIELDS) {
     if (key in patch) {
-      data[key] = patch[key] === null || patch[key] === "" ? (null as unknown as number) : Number(patch[key]);
+      const blank = patch[key] === null || patch[key] === "";
+      if (blank) {
+        data[key] = null as unknown as number;
+        continue;
+      }
+      const n = Number(patch[key]);
+      const bad = reportAmountProblem(n, key);
+      if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+      data[key] = n;
     }
   }
   if (body?.dayStarted === true) data.dayStarted = true;

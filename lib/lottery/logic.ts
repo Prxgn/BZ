@@ -76,6 +76,40 @@ export function lottoMoney(n: number | null | undefined): string {
 }
 
 /* ---------------------------------------------------------
+   REPORT FIGURE BOUNDS
+--------------------------------------------------------- */
+/**
+ * The largest plausible figure on a day's lottery report.
+ *
+ * A handheld scanner is a keyboard: it types the scanned digits into whichever
+ * field happens to have focus. Scan a ticket while the cursor is resting in
+ * the Begin box and the barcode goes straight into it — and a real store did
+ * exactly that, storing a Begin of 458,594,073,046,016. That one value then
+ * became the Begin of every following day, because Begin carries forward, so
+ * a single stray scan put $458 trillion on the Lottery screen permanently.
+ *
+ * A million dollars is far above anything a convenience store books against a
+ * single day's lottery, and comfortably below any barcode: the shortest run
+ * the scanner will even accept is eight digits, which is ten million.
+ */
+export const MAX_REPORT_AMOUNT = 1_000_000;
+
+/**
+ * Why this figure can't be stored, or null when it's fine.
+ *
+ * Shared by the panel and the API so a value the screen refuses can't be put
+ * there by any other route either.
+ */
+export function reportAmountProblem(value: unknown, label = "That figure"): string | null {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return `${label} has to be a number.`;
+  if (Math.abs(n) > MAX_REPORT_AMOUNT) {
+    return `${label} of ${lottoMoney(n)} is too large to be real — if you scanned a ticket while the cursor was in this box, clear it and scan again with the box unfocused.`;
+  }
+  return null;
+}
+
+/* ---------------------------------------------------------
    DERIVED DATA HELPERS
 --------------------------------------------------------- */
 export function getReport(data: LotteryData, date: string): DailyReportRow {
@@ -460,8 +494,71 @@ export function booksMissingReading(data: LotteryData, date: string): LotteryBoo
 
 // Earliest date we have any real data for — the wall the backward walk
 // stops at, so it can never recurse past the start of actual inventory.
+/**
+ * The day a book joins the inventory count.
+ *
+ * Normally that's the day it was received. But a store adopting the app
+ * already has books on the shelf, and those get entered on whatever day
+ * someone sat down to type them in — with their real reading history, which
+ * starts earlier. Onestop has 44 books like that out of 94: entered on
+ * 2026-09-09, selling since 2026-08-31.
+ *
+ * Counting those from their entry date means the inventory walk subtracts
+ * sales of stock it never added. It did, and the result was an End of
+ * -$382 on the first day of the chain and a flat $0 for the week before it.
+ * A negative value of tickets on hand is not a number that can be true.
+ */
+export function inventoryStartDate(book: LotteryBook): string | null {
+  const readingDates = Object.keys(book.readings || {});
+  const firstReading = readingDates.length ? readingDates.sort()[0] : null;
+  if (!book.dateReceived) return firstReading;
+  if (!firstReading) return book.dateReceived;
+  return firstReading < book.dateReceived ? firstReading : book.dateReceived;
+}
+
+/**
+ * Face value of books that were already on the shelf on this date.
+ *
+ * These are the books whose history starts before the app knew about them.
+ * Their value has to enter the count on the day their history starts, or
+ * every sale before they were typed in comes out of nothing. Shown as its own
+ * row rather than folded into Received, so the rows on screen still add up to
+ * End and the Received line still matches the paper report it's checked
+ * against.
+ */
+export function openingStockTodayValue(data: LotteryData, date: string): number {
+  return data.books
+    .filter((b) => b.dateReceived !== date && inventoryStartDate(b) === date)
+    .reduce((s, b) => s + Number(b.totalValue || 0), 0);
+}
+
+export function openingStockTodayCount(data: LotteryData, date: string): number {
+  return data.books.filter((b) => b.dateReceived !== date && inventoryStartDate(b) === date).length;
+}
+
+/**
+ * Face value received into stock on this date.
+ *
+ * Differs from receivedTodayValue by excluding books that were already
+ * counted as opening stock. A book entered on the 10th that had been selling
+ * since the 5th joins the inventory on the 5th; counting it again on the 10th
+ * because that is its dateReceived would add its value to the store twice,
+ * and the End total would climb by a whole book out of nowhere.
+ *
+ * receivedTodayValue keeps its plain meaning — what was entered that day —
+ * because the Receive panel and the paper-report comparison are about the act
+ * of receiving, not about the running inventory value.
+ */
+export function receivedIntoStockTodayValue(data: LotteryData, date: string): number {
+  return data.books
+    .filter((b) => b.dateReceived === date && inventoryStartDate(b) === date)
+    .reduce((s, b) => s + Number(b.totalValue || 0), 0);
+}
+
 function earliestAnchorDate(data: LotteryData): string {
-  const dates = data.books.map((b) => b.dateReceived).filter(Boolean);
+  // Anchored on the first day any book joins the count — which for a store
+  // that brought existing stock with it is earlier than the first receipt.
+  const dates = data.books.map(inventoryStartDate).filter(Boolean) as string[];
   if (dates.length === 0) return todayStr();
   dates.sort();
   return dates[0];
@@ -501,13 +598,16 @@ export function endForDate(data: LotteryData, date: string, cache: Map<string, n
       const rep = data.reportsByDate[cursor];
       const override = rep && rep.beginOverride !== null && rep.beginOverride !== undefined ? Number(rep.beginOverride) : null;
       const begin = override !== null ? override : runningBegin;
-      const received = receivedTodayValue(data, cursor);
+      // Each book's value enters the count exactly once, on the day it joins
+      // it — these two are disjoint by construction.
+      const received = receivedIntoStockTodayValue(data, cursor);
+      const opening = openingStockTodayValue(data, cursor);
       // Inventory, not cash: a ticket sold from a free book has still left
       // the store, so it has to come off the value on hand.
       const sold = instantSalesTodayTotal(data, cursor) + freeSalesTodayTotal(data, cursor);
       const returnFull = fullReturnTodayValue(data, cursor);
       const returnPart = partialReturnTodayValue(data, cursor);
-      currentEnd = begin + received - returnPart - returnFull - sold;
+      currentEnd = begin + received + opening - returnPart - returnFull - sold;
       cache.set(cursor, currentEnd);
     }
     if (cursor === date) break;

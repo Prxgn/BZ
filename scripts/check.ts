@@ -23,6 +23,9 @@ import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
+import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
+  receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
+  reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
 import type { LotteryBook, LotteryData } from "../lib/lottery/types";
 
 let failures = 0;
@@ -413,7 +416,10 @@ function judgeScan(buffer: string, avgGap: number) {
   eq("NJ is confirmed against a real ticket", SCAN_PROFILES.NJ.confirmed, true);
   eq("NJ is 14 printed digits", SCAN_PROFILES.NJ.totalDigits, 14);
   // Every state that still ships a guess must say so, or the UI can't warn.
-  for (const code of ["GA", "IL", "KY", "OTHER"] as const) {
+  eq("GA is confirmed against a real ticket", SCAN_PROFILES.GA.confirmed, true);
+  eq("GA is 14 printed digits", SCAN_PROFILES.GA.totalDigits, 14);
+  // Every state that still ships a guess must say so, or the UI can't warn.
+  for (const code of ["IL", "KY", "OTHER"] as const) {
     eq(`${code} ships unconfirmed pending calibration`, SCAN_PROFILES[code].confirmed, false);
   }
   const totals = Object.values(SCAN_PROFILES).every(
@@ -804,6 +810,162 @@ section("Barcode suffix");
   const scan = resolveTicketScan("1801009999901253", "PA", [], null, map);
   eq("a later scan of that shape reads its own ticket number", scan?.ticketNumber, 12);
   eq("and its own pack", scan?.packNumber, "0099999");
+}
+
+/* ---------------------------------------------------------
+   1a20d. Stock that was already on the shelf
+--------------------------------------------------------- */
+section("Opening stock and the End total");
+
+{
+  // A store adopting the app already has books on the counter. They get typed
+  // in on whatever day someone sat down to do it, and they arrive with a real
+  // reading history that starts earlier. Onestop had 44 such books out of 94:
+  // entered 2026-09-09, selling since 2026-08-31.
+  //
+  // Counting them only from their entry date made the inventory walk subtract
+  // sales of stock it had never added. The chain read $0 for the whole week
+  // those books were selling and then -$382 on the day it started, which is
+  // not a number that can be true of tickets on hand.
+  const book = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "0000001", gameNumber: "1234", gameName: "Test", price: 10, ticketCount: 100,
+      totalValue: 1000, status: "counter", vendingMachine: null, slot: null,
+      dateReceived: "2026-03-10", dateActivated: "2026-03-10", dateReturned: null,
+      dateSoldOut: null, returnValue: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const alreadyOnShelf = book({
+    dateReceived: "2026-03-10",              // typed in later
+    readings: { "2026-03-05": 10, "2026-03-06": 25 }, // but selling since the 5th
+  });
+  const normal = book({ bookNumber: "0000002", dateReceived: "2026-03-10", readings: { "2026-03-11": 5 } });
+
+  eq("a book already on the shelf joins the count when it first sold", inventoryStartDate(alreadyOnShelf), "2026-03-05");
+  eq("a normal book joins the count when it was received", inventoryStartDate(normal), "2026-03-10");
+  eq("a book with no readings yet uses its receipt date", inventoryStartDate(book({ readings: {} })), "2026-03-10");
+
+  const data = {
+    commissionRate: 0.05,
+    books: [alreadyOnShelf, normal],
+    reportsByDate: {},
+    settlements: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  eq("its value enters on the day its history starts", openingStockTodayValue(data, "2026-03-05"), 1000);
+  eq("and is counted once, not again on its receipt date", openingStockTodayValue(data, "2026-03-10"), 0);
+  eq("a normally received book is not opening stock", openingStockTodayCount(data, "2026-03-10"), 0);
+
+  // The invariant that was violated: End can never go below zero from selling
+  // stock the count never added.
+  for (const d of ["2026-03-05", "2026-03-06", "2026-03-10", "2026-03-11", "2026-03-12"]) {
+    const end = endForDate(data, d);
+    eq(`End on ${d} is not negative`, end >= 0, true);
+  }
+
+  // And the rows on screen must still sum to the End underneath them.
+  for (const d of ["2026-03-05", "2026-03-06", "2026-03-11"]) {
+    const cache = new Map<string, number>();
+    const expected =
+      beginForDate(data, d, cache) +
+      receivedIntoStockTodayValue(data, d) +
+      openingStockTodayValue(data, d) -
+      partialReturnTodayValue(data, d) -
+      fullReturnTodayValue(data, d) -
+      (instantSalesTodayTotal(data, d) + freeSalesTodayTotal(data, d));
+    eq(`the rows add up to End on ${d}`, endForDate(data, d, cache), expected);
+  }
+
+  // 2026-03-05: opening 1000, sold 10 tickets x $10 = 100 -> End 900.
+  eq("End on the first selling day", endForDate(data, "2026-03-05"), 900);
+  // 2026-03-06: reading goes 10 -> 25, so 15 more tickets = $150.
+  eq("End the next day", endForDate(data, "2026-03-06"), 750);
+  // 2026-03-10: only the second book's $1000 arrives. The first book was
+  // entered the same day but had already joined the count on the 5th, so
+  // counting it again here would add a whole book out of nowhere.
+  eq("received-into-stock excludes what was already counted", receivedIntoStockTodayValue(data, "2026-03-10"), 1000);
+  eq("but the plain received figure still reports both", receivedTodayValue(data, "2026-03-10"), 2000);
+  eq("End when the second book is received", endForDate(data, "2026-03-10"), 1750);
+  // And nothing is counted twice over the whole life of the chain: $2,000 of
+  // books in, less every ticket sold out of them — 25 from the first book and
+  // 5 from the second, all at $10, so $300.
+  eq("End after the second book starts selling", endForDate(data, "2026-03-11"), 1700);
+  eq("no book's value is counted twice", endForDate(data, "2026-03-12"), 2000 - 300);
+}
+
+/* ---------------------------------------------------------
+   1a20e. A barcode must not land in a money box
+--------------------------------------------------------- */
+section("Report figure bounds");
+
+{
+  // A handheld scanner is a keyboard. It types the scanned digits into
+  // whichever field has focus, so scanning a ticket with the cursor resting
+  // in the Begin box types the barcode straight into it. A real store did
+  // exactly that and stored a Begin of 458,594,073,046,016 — and because
+  // Begin carries forward to the next day's opening figure, that one stray
+  // scan put $458 trillion on the Lottery screen for every day after it.
+  eq("the barcode that caused it is refused", reportAmountProblem(458594073046016) !== null, true);
+
+  // Every real barcode length is refused: the shortest run the scanner will
+  // even accept is eight digits.
+  for (const digits of ["18980042582058", "019900923440011396954702", "17470017880059", "012345678901"]) {
+    eq(`a ${digits.length}-digit scan is refused as a figure`, reportAmountProblem(Number(digits)) !== null, true);
+  }
+
+  // Ordinary figures a store actually types must pass untouched.
+  for (const ok of [0, 26, 171, 860, 13099, 48650, 58002, -36, MAX_REPORT_AMOUNT]) {
+    eq(`${ok} is accepted`, reportAmountProblem(ok), null);
+  }
+  eq("one dollar over the cap is refused", reportAmountProblem(MAX_REPORT_AMOUNT + 1) !== null, true);
+  eq("the negative side is bounded too", reportAmountProblem(-(MAX_REPORT_AMOUNT + 1)) !== null, true);
+  eq("a non-number is refused", reportAmountProblem("abc") !== null, true);
+  eq("the message names the field", reportAmountProblem(9e15, "Begin")?.startsWith("Begin"), true);
+}
+
+{
+  // The API must refuse what the panel refuses. A guard only on the screen is
+  // not a guard — the screen is exactly what the scanner types into.
+  const route = readFileSync(join(findRoot(), "app/api/lottery/report/route.ts"), "utf8");
+  eq("the report route bounds its figures", /reportAmountProblem/.test(route), true);
+  eq("and rejects rather than clamping", /status:\s*400/.test(route), true);
+}
+
+/* ---------------------------------------------------------
+   1a21a. Georgia is Pennsylvania-shaped, not Florida-shaped
+--------------------------------------------------------- */
+section("Georgia barcodes");
+
+{
+  // From the store, on a real Georgia crossword scratch-off:
+  //   printed  1898-0042582-058  (041)
+  // Four-digit game, seven-digit pack, three-digit ticket.
+  const printed = "18980042582058";
+
+  const g = parseTicketBarcode(printed, "GA");
+  eq("a real GA ticket parses", g !== null, true);
+  eq("game is the printed 1898", g?.gameNumber, "1898");
+  eq("pack is the printed 0042582", g?.packNumber, "0042582");
+  eq("ticket is the printed 058", g?.ticketNumber, 58);
+  eq("GA is no longer a guess", g?.confirmed, true);
+
+  // The old 3/6/3 guess did not refuse this ticket — twelve digits fit a
+  // fourteen-digit scan with two to spare — it silently mis-sliced it into
+  // game 189, pack 800425, ticket 820 and filed the book under a pack that
+  // does not exist. Pin all three so that cannot come back.
+  eq("the old wrong game is gone", g?.gameNumber === "189", false);
+  eq("the old wrong pack is gone", g?.packNumber === "800425", false);
+  eq("the old wrong ticket number is gone", g?.ticketNumber === 820, false);
+
+  // A second ticket from the same pack.
+  const later = parseTicketBarcode("18980042582141", "GA");
+  eq("a later ticket in that pack reads 141", later?.ticketNumber, 141);
+  eq("and stays in pack 0042582", later?.packNumber, "0042582");
+
+  // GA and PA share a shape; neither may claim a Florida-length scan.
+  eq("GA refuses a 12-digit scan", parseTicketBarcode("189800425820", "GA"), null);
+  eq("FL still reads its own 12-digit tickets", parseTicketBarcode("012345678901", "FL")?.gameNumber, "012");
 }
 
 /* ---------------------------------------------------------
