@@ -73,7 +73,7 @@ export interface GameCatalogEntry {
   ticketCount: number;
 }
 
-export type LotteryStateCode = "FL" | "GA" | "NJ" | "PA" | "OTHER";
+export type LotteryStateCode = "FL" | "GA" | "IL" | "KY" | "NJ" | "PA" | "OTHER";
 
 // Everything the Lottery UI needs for a store, fetched once and mutated via
 // API calls — mirrors the `state` blob ticketledger_1.html used to keep in

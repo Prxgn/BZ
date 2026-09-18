@@ -16,6 +16,8 @@ enum Role {
 enum LotteryState {
   FL
   GA
+  IL
+  KY
   NJ
   PA
   OTHER

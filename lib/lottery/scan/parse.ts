@@ -1,5 +1,5 @@
 import type { LotteryStateCode } from "../types";
-import { MAX_SUFFIX_DIGITS, SCAN_PROFILES, effectiveProfile, profileForDigits, type CalibratedProfile, type LayoutMap } from "./profiles";
+import { SCAN_PROFILES, effectiveProfile, profileForDigits, type CalibratedProfile, type LayoutMap } from "./profiles";
 
 export interface ParsedTicketScan {
   raw: string;
@@ -29,8 +29,10 @@ export function parseTicketBarcode(
   // validation suffix the lottery encodes but doesn't print. Demanding an
   // exact length refused every genuine scan.
   if (digits.length < profile.totalDigits) return null;
-  // Too much left over isn't a suffix — it's a different barcode.
-  if (digits.length - profile.totalDigits > MAX_SUFFIX_DIGITS) return null;
+  // Too much left over isn't a suffix — it's a different barcode. The
+  // allowance is the state's own: New Jersey encodes ten unprinted digits,
+  // Pennsylvania two, and a single shared number cannot be right for both.
+  if (digits.length - profile.totalDigits > profile.suffixDigits) return null;
 
   const gameNumber = digits.slice(0, profile.gameDigits);
   const packNumber = digits.slice(profile.gameDigits, profile.gameDigits + profile.packDigits);

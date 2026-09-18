@@ -10,6 +10,8 @@ import type { LotteryStateCode } from "@/lib/lottery/types";
 const LOTTERY_STATE_LABELS: Record<LotteryStateCode, string> = {
   FL: "Florida",
   GA: "Georgia",
+  IL: "Illinois",
+  KY: "Kentucky",
   NJ: "New Jersey",
   PA: "Pennsylvania",
   OTHER: "Other / not listed",

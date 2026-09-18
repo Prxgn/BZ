@@ -11,6 +11,8 @@ import { STATE_TAX } from "@/lib/tax/rates";
 const LOTTERY_STATES: [string, string][] = [
   ["FL", "Florida"],
   ["GA", "Georgia"],
+  ["IL", "Illinois"],
+  ["KY", "Kentucky"],
   ["NJ", "New Jersey"],
   ["PA", "Pennsylvania"],
   ["OTHER", "Other / not selling lottery"],

@@ -27,7 +27,7 @@ import { emailProblem, normalizeEmail, passwordProblem } from "../lib/auth/users
 
 const prisma = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL }) });
 
-const STATES = ["FL", "GA", "NJ", "PA", "OTHER"] as const;
+const STATES = ["FL", "GA", "IL", "KY", "NJ", "PA", "OTHER"] as const;
 type State = (typeof STATES)[number];
 
 function need(name: string): string {

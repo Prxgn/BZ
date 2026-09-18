@@ -408,8 +408,14 @@ function judgeScan(buffer: string, avgGap: number) {
   eq("PA is 14 digits", SCAN_PROFILES.PA.totalDigits, 14);
 
   eq("New Jersey is a selectable lottery state", SCAN_PROFILES.NJ?.label, "New Jersey");
-  // Every state that ships unconfirmed must say so, or the UI can't warn.
-  eq("NJ ships unconfirmed pending calibration", SCAN_PROFILES.NJ.confirmed, false);
+  // NJ is now confirmed too — see the "New Jersey barcodes" section for the
+  // real ticket it was built from.
+  eq("NJ is confirmed against a real ticket", SCAN_PROFILES.NJ.confirmed, true);
+  eq("NJ is 14 printed digits", SCAN_PROFILES.NJ.totalDigits, 14);
+  // Every state that still ships a guess must say so, or the UI can't warn.
+  for (const code of ["GA", "IL", "KY", "OTHER"] as const) {
+    eq(`${code} ships unconfirmed pending calibration`, SCAN_PROFILES[code].confirmed, false);
+  }
   const totals = Object.values(SCAN_PROFILES).every(
     (p) => p.gameDigits + p.packDigits + p.ticketDigits === p.totalDigits
   );
@@ -439,15 +445,29 @@ function judgeScan(buffer: string, avgGap: number) {
   // Numbers that don't reconstruct the barcode must be refused, not stored —
   // a bad calibration would silently mis-slice every future scan.
   eq("mistyped calibration refused", deriveProfile("12345678901234", "1234", "5678901", "999"), null);
+  // Refused for implausibly narrow fields now, not for the leftover length —
+  // New Jersey's real tickets leave ten digits over, so length alone can no
+  // longer tell a partial entry from a long validation suffix.
   eq("short calibration refused", deriveProfile("12345678901234", "12", "345", "678"), null);
+  eq("a 2-digit game is refused", deriveProfile("019900923440011396954702", "01", "990092", "344"), null);
+  eq("a 1-digit ticket is refused", deriveProfile("01990092344001139695470", "01990", "092344", "0"), null);
   eq("empty fields refused", deriveProfile("12345678901234", "1234", "", "234"), null);
 }
 
 {
   // A stored calibration whose parts stop adding up must not be trusted.
+  // Parts that read past the end of the scan: 4+7+9 is twenty digits out of
+  // fourteen. NJ's own default (14 printed digits) is what it must fall back
+  // to.
   const bad = { scanTotalDigits: 14, scanGameDigits: 4, scanPackDigits: 7, scanTicketDigits: 9 };
-  eq("an inconsistent stored layout falls back to the default", effectiveProfile("NJ", bad).totalDigits, 12);
-  eq("no calibration falls back to the default", effectiveProfile("NJ", null).totalDigits, 12);
+  eq("an inconsistent stored layout falls back to the default", effectiveProfile("NJ", bad).totalDigits, 14);
+  eq("no calibration falls back to the default", effectiveProfile("NJ", null).totalDigits, 14);
+  // Parts that fall SHORT of the scan are a suffix, not a fault, and must be
+  // honoured — this is what a calibration taken from a real NJ ticket looks
+  // like, and rejecting it was the bug.
+  const nj = { scanTotalDigits: 24, scanGameDigits: 5, scanPackDigits: 6, scanTicketDigits: 3 };
+  eq("a calibration with a long suffix is kept", effectiveProfile("NJ", nj).gameDigits, 5);
+  eq("and records the suffix width", effectiveProfile("NJ", nj).suffixDigits, 10);
 }
 
 {
@@ -784,6 +804,85 @@ section("Barcode suffix");
   const scan = resolveTicketScan("1801009999901253", "PA", [], null, map);
   eq("a later scan of that shape reads its own ticket number", scan?.ticketNumber, 12);
   eq("and its own pack", scan?.packNumber, "0099999");
+}
+
+/* ---------------------------------------------------------
+   1a21b. New Jersey's ten-digit validation suffix
+--------------------------------------------------------- */
+section("New Jersey barcodes");
+
+{
+  // From the store, on a real New Jersey ticket:
+  //   printed  01990-092344-001  (029)
+  //   scanned  019900923440011396954702      (24 digits)
+  // The printed identifier is the first fourteen digits and the remaining ten
+  // are a validation number the lottery encodes but never prints.
+  const scanned = "019900923440011396954702";
+
+  const p = parseTicketBarcode(scanned, "NJ");
+  eq("a real NJ ticket parses", p !== null, true);
+  eq("game is the printed 01990", p?.gameNumber, "01990");
+  eq("pack is the printed 092344", p?.packNumber, "092344");
+  eq("ticket is the printed 001", p?.ticketNumber, 1);
+  eq("NJ is no longer a guess", p?.confirmed, true);
+
+  // What it used to do, and must never do again. The old 12-digit 3/6/3
+  // default sliced this same scan into game 019, pack 900923, ticket 440 —
+  // three wrong fields, none of which appear anywhere on the ticket, and the
+  // book label read 019-900923 instead of 01990-092344.
+  eq("the old wrong split is gone", p?.gameNumber === "019", false);
+  eq("and its wrong pack with it", p?.packNumber === "900923", false);
+  eq("and its wrong ticket number", p?.ticketNumber === 440, false);
+
+  // The printed form alone, with no suffix at all, must read the same.
+  const bare = parseTicketBarcode("01990092344001", "NJ");
+  eq("the bare printed form agrees on pack", bare?.packNumber, "092344");
+  eq("the bare printed form agrees on ticket", bare?.ticketNumber, 1);
+
+  // This is the check that matters most for the reported bug. MAX_SUFFIX_DIGITS
+  // was 4, so deriveProfile refused any NJ calibration and learnLayout
+  // returned null — which meant the "a manager can teach it under
+  // Setup > Scanner" prompt could never be satisfied and reappeared on every
+  // single scan, forever.
+  const derived = deriveProfile(scanned, "01990", "092344", "001");
+  eq("an NJ layout can now be derived at all", derived !== null, true);
+  eq("with a 5-digit game", derived?.scanGameDigits, 5);
+  eq("a 6-digit pack", derived?.scanPackDigits, 6);
+  eq("a 3-digit ticket", derived?.scanTicketDigits, 3);
+
+  const map = learnLayout({}, scanned, "01990", "092344", "001");
+  eq("and it can be learned", map !== null, true);
+  const prof = profileForDigits("NJ", 24, map ?? {});
+  eq("the learned NJ layout applies to 24-digit scans", `${prof?.gameDigits}/${prof?.packDigits}/${prof?.ticketDigits}`, "5/6/3");
+
+  // A second ticket from the same pack reads its own ticket number, not the
+  // suffix swept in from the end.
+  const later = resolveTicketScan("019900923440291396954702", "NJ", [], null, map ?? {});
+  eq("a later ticket in that pack reads ticket 029", later?.ticketNumber, 29);
+  eq("and stays in pack 092344", later?.packNumber, "092344");
+}
+
+{
+  // The suffix allowance is per state now, not one global tolerance. Twelve
+  // digits is a whole Florida ticket, and Florida's layout must not claim a
+  // twenty-two digit barcode just because New Jersey's tickets are long.
+  eq("FL still refuses a far longer barcode", parseTicketBarcode("0123456789012345678901", "FL"), null);
+  eq("PA still refuses a far longer barcode", parseTicketBarcode("012345678901234567890123", "PA"), null);
+  // But NJ accepts exactly its own shape.
+  eq("NJ accepts its own 24-digit shape", parseTicketBarcode("019900923440011396954702", "NJ") !== null, true);
+  // And a scan longer even than NJ's suffix is still a different barcode.
+  eq("NJ refuses more than its own suffix", parseTicketBarcode("0199009234400113969547021234", "NJ"), null);
+}
+
+{
+  // Every state in the enum needs a barcode layout, or a store in that state
+  // silently falls through to the generic guess.
+  for (const code of ["FL", "GA", "IL", "KY", "NJ", "PA", "OTHER"] as const) {
+    const prof = SCAN_PROFILES[code];
+    eq(`${code} has a scan profile`, prof !== undefined, true);
+    eq(`${code}'s parts add up to its printed length`, prof.gameDigits + prof.packDigits + prof.ticketDigits, prof.totalDigits);
+    eq(`${code} declares a suffix allowance`, prof.suffixDigits >= 0, true);
+  }
 }
 
 /* ---------------------------------------------------------
