@@ -8,6 +8,24 @@ import { reportAmountProblem } from "@/lib/lottery/logic";
 const NUMERIC_FIELDS = ["grossSales", "cancels", "debits", "paysOnline", "couponCash", "discounts", "paysInstant"] as const;
 const NULLABLE_NUMERIC_FIELDS = ["beginOverride", "receivedReported", "activatedReported", "fullReturnReported", "partialReturnReported"] as const;
 
+// What each field is called on screen. A refusal that says "paysOnline can't
+// be negative" reads like a bug report; the person holding the paper report
+// is looking at a row labelled "Pays / Cashes".
+const FIELD_LABELS: Record<string, string> = {
+  grossSales: "Gross Sales",
+  cancels: "Cancels",
+  debits: "Debits",
+  paysOnline: "Pays / Cashes",
+  paysInstant: "Pays / Cashes (instant)",
+  couponCash: "Coupon Cash",
+  discounts: "Discounts",
+  beginOverride: "Begin",
+  receivedReported: "Received",
+  activatedReported: "Activated",
+  fullReturnReported: "Full Return",
+  partialReturnReported: "Partial Return",
+};
+
 // Upserts a single day's DailyReport row. `patch` may set any subset of the
 // report fields, and/or `dayStarted: true` to gate the day open — mirrors
 // getReport()/startDay() from ticketledger_1.html, now persisted server-side
@@ -34,7 +52,7 @@ export async function POST(request: Request) {
   for (const key of NUMERIC_FIELDS) {
     if (key in patch) {
       const n = Number(patch[key]) || 0;
-      const bad = reportAmountProblem(n, key);
+      const bad = reportAmountProblem(n, FIELD_LABELS[key] ?? key);
       if (bad) return NextResponse.json({ error: bad }, { status: 400 });
       data[key] = n;
     }
@@ -47,7 +65,7 @@ export async function POST(request: Request) {
         continue;
       }
       const n = Number(patch[key]);
-      const bad = reportAmountProblem(n, key);
+      const bad = reportAmountProblem(n, FIELD_LABELS[key] ?? key);
       if (bad) return NextResponse.json({ error: bad }, { status: 400 });
       data[key] = n;
     }
