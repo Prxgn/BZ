@@ -888,6 +888,60 @@ section("Lottery display board");
 }
 
 /* ---------------------------------------------------------
+   1a20b. The board has to be readable across a shop
+--------------------------------------------------------- */
+section("Board legibility");
+
+{
+  // The first cut of this board put white text over saturated colour and
+  // clamped the type down to nothing, and the reply was that the letters
+  // weren't readable. So the rules that fixed it are pinned rather than left
+  // to whoever restyles it next.
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  const rel = (hex: string) => {
+    const h = hex.replace("#", "");
+    const ch = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    const f = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    const [r, g, b] = ch.map(f);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [rel(a), rel(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  // Sanity-check the helper against known answers before trusting it.
+  eq("contrast of black on white", Math.round(contrast("#000000", "#ffffff")), 21);
+  eq("contrast of a colour with itself", Math.round(contrast("#4488cc", "#4488cc")), 1);
+
+  // The tile is where the game name lives. Dark ink on near-white is the
+  // highest-contrast pairing there is, and the reason it reads at a distance.
+  const tile = /\.lotto-tile\{[^}]*background:(#[0-9a-fA-F]{6});color:(#[0-9a-fA-F]{6})/.exec(css);
+  eq("the tile declares its own background and text colour", tile !== null, true);
+  if (tile) {
+    const r = contrast(tile[2], tile[1]);
+    eq(`game names clear 7:1 on the tile (got ${r.toFixed(1)}:1)`, r >= 7, true);
+  }
+
+  // Every price rail carries white text, so each band colour has to hold up
+  // against white on its own.
+  const bands = [...css.matchAll(/\.band-(\d+) \.lotto-lane-rail[^{]*\{background:(#[0-9a-fA-F]{6})/g)];
+  eq("every price band has a rail colour", bands.length >= 7, true);
+  for (const [, band, colour] of bands) {
+    const r = contrast("#ffffff", colour);
+    eq(`the $${band} rail clears 3:1 against white (got ${r.toFixed(1)}:1)`, r >= 3, true);
+  }
+
+  // Type that scales all the way down is a board that is technically laid out
+  // and practically unreadable. Every clamp on the board must have a floor.
+  const boardRules = css.slice(css.indexOf(".lotto-board{"));
+  const clamps = [...boardRules.matchAll(/font-size:clamp\(\s*(\d+)px/g)].map((m) => Number(m[1]));
+  eq("the board sets font sizes with clamps", clamps.length >= 6, true);
+  eq(`no board text may fall below 9px (smallest is ${Math.min(...clamps)}px)`, Math.min(...clamps) >= 9, true);
+}
+
+/* ---------------------------------------------------------
    1a20d. Stock that was already on the shelf
 --------------------------------------------------------- */
 section("Opening stock and the End total");

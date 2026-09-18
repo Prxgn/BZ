@@ -1639,40 +1639,82 @@ tr.row-soldout .book-cell{opacity:.75;}
 /* ---------------------------------------------------------
    The customer-facing lottery board.
 
-   Sized in cqw/vw rather than px so the same markup reads from a phone in
-   the office and from a television across the shop. A tile that is legible
-   on a laptop preview and unreadable at eight feet is not a board, it is a
-   screenshot.
+   Laid out in price lanes, not a uniform grid of artwork. Nobody reads a
+   lottery counter left to right; they ask for a price. A lane per price
+   answers that, and gives the clerk somewhere definite to point.
+
+   Legibility is the whole job here, so the rules are deliberate:
+     - Tiles are near-white with near-black text. That is the highest
+       contrast pairing available, and it is why the game names read from
+       across a shop. Colour lives on the price rail, where it separates the
+       lanes without ever sitting behind a word.
+     - Type is clamped with a floor, never a bare cqw. A font size that
+       scales all the way down produces a board that is technically laid out
+       and practically unreadable on a small screen.
+     - Tiles have a minimum width, and the grid falls to fewer columns rather
+       than squeezing, because a name that wraps to six lines is worse than
+       one lane that scrolls.
 --------------------------------------------------------- */
 .board-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;}
 .board-head-actions{display:flex;align-items:center;gap:8px;}
 .board-head-actions select{padding:5px 8px;font-size:12px;}
 
-.lotto-board{border-radius:12px;padding:14px;container-type:inline-size;overflow:hidden;}
-.lotto-board.full{position:fixed;inset:0;z-index:70;border-radius:0;padding:2vw;overflow:auto;}
-.lotto-board-bar{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
-.lotto-board-title{font-size:clamp(18px,3.4cqw,44px);font-weight:800;letter-spacing:.3px;line-height:1.1;}
-.lotto-board-tiers{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
-.lotto-tier{border:0;border-radius:6px;padding:4px 10px;font-size:clamp(11px,1.3cqw,18px);font-weight:700;color:#fff;cursor:pointer;opacity:.55;}
-.lotto-tier.on{opacity:1;outline:2px solid #fff;}
-.lotto-board-exit{margin-left:8px;background:rgba(0,0,0,.35);color:#fff;border:0;border-radius:6px;width:30px;height:30px;font-size:15px;cursor:pointer;}
-.lotto-board-empty{font-size:13px;opacity:.8;padding:18px 4px;margin:0;}
+.lotto-board{border-radius:14px;padding:16px;container-type:inline-size;overflow:hidden;}
+.lotto-board.full{position:fixed;inset:0;z-index:70;border-radius:0;padding:2.2vw;overflow:auto;}
 
-.lotto-grid{display:grid;gap:clamp(4px,.7cqw,12px);}
+.lotto-board-bar{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap;}
+.lotto-board-title{font-size:clamp(20px,3.2cqw,52px);font-weight:900;letter-spacing:-.5px;line-height:1.05;}
+.lotto-board-tiers{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap;}
+.lotto-tier{
+  border:2px solid transparent;border-radius:999px;padding:5px 14px;
+  font-size:clamp(13px,1.4cqw,22px);font-weight:800;color:#fff;cursor:pointer;opacity:.5;
+}
+.lotto-tier.on{opacity:1;border-color:#fff;}
+.lotto-board-exit{background:rgba(0,0,0,.4);color:#fff;border:0;border-radius:8px;width:34px;height:34px;font-size:16px;cursor:pointer;}
+.lotto-board-empty{font-size:14px;opacity:.85;padding:20px 4px;margin:0;}
+
+.lotto-lanes{display:flex;flex-direction:column;gap:clamp(8px,1cqw,16px);}
+.lotto-lane{
+  display:grid;grid-template-columns:clamp(62px,7cqw,120px) 1fr;
+  border-radius:12px;overflow:hidden;background:rgba(255,255,255,.07);
+}
+.lotto-lane-rail{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  padding:clamp(8px,1cqw,16px) 6px;color:#fff;
+}
+.lotto-lane-price{font-size:clamp(20px,2.9cqw,46px);font-weight:900;line-height:1;letter-spacing:-1px;}
+.lotto-lane-count{font-size:clamp(9px,.95cqw,14px);font-weight:700;opacity:.85;text-transform:uppercase;letter-spacing:.4px;}
+
+.lotto-lane-tiles{display:grid;gap:clamp(5px,.7cqw,11px);padding:clamp(5px,.7cqw,11px);}
 .lotto-tile{
-  border-radius:8px;padding:clamp(5px,.8cqw,12px);
-  display:flex;flex-direction:column;justify-content:space-between;
-  min-height:clamp(58px,9cqw,150px);
-  box-shadow:0 1px 3px rgba(0,0,0,.35);
+  background:#f7f6f2;color:#16211a;
+  border-radius:9px;padding:clamp(6px,.85cqw,13px);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  min-height:clamp(64px,7.5cqw,128px);text-align:center;
 }
-.lotto-tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:4px;}
-.lotto-bin{font-size:clamp(9px,1.1cqw,16px);font-weight:800;opacity:.95;}
-.lotto-low{font-size:clamp(8px,.95cqw,13px);font-weight:700;background:rgba(0,0,0,.4);border-radius:4px;padding:1px 5px;}
+.lotto-bin{
+  font-size:clamp(15px,2cqw,32px);font-weight:900;line-height:1;
+  color:#0e1a12;
+}
 .lotto-tile-name{
-  font-size:clamp(10px,1.35cqw,21px);font-weight:800;line-height:1.15;
-  text-align:center;padding:4px 2px;
-  overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+  font-size:clamp(11px,1.25cqw,20px);font-weight:800;line-height:1.15;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
 }
-.lotto-tile-foot{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:clamp(8px,1cqw,15px);font-weight:700;}
-.lotto-end{opacity:.9;}
-.lotto-price{background:rgba(0,0,0,.35);border-radius:4px;padding:1px 6px;}
+.lotto-tile-foot{display:flex;align-items:center;gap:6px;font-size:clamp(9px,1cqw,15px);font-weight:700;}
+.lotto-end{color:#5a6b5e;}
+.lotto-low{background:#b3261e;color:#fff;border-radius:999px;padding:1px 7px;}
+
+/* Price bands. Saturated rail colours, each paired with white and checked for
+   contrast. Never used behind a game name — that stays dark on near-white. */
+.band-1 .lotto-lane-rail,.lotto-tier.band-1{background:#3f6f4e;}
+.band-2 .lotto-lane-rail,.lotto-tier.band-2{background:#2f6b7a;}
+.band-5 .lotto-lane-rail,.lotto-tier.band-5{background:#2a5ea8;}
+.band-10 .lotto-lane-rail,.lotto-tier.band-10{background:#6a3fa0;}
+.band-20 .lotto-lane-rail,.lotto-tier.band-20{background:#a8452a;}
+.band-30 .lotto-lane-rail,.lotto-tier.band-30{background:#8a2f5e;}
+.band-50 .lotto-lane-rail,.lotto-tier.band-50{background:#1f3350;}
+
+@container (max-width: 560px){
+  .lotto-lane{grid-template-columns:52px 1fr;}
+  .lotto-lane-tiles{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}
+}

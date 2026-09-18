@@ -1025,7 +1025,7 @@ model LotteryDisplay {
   // The banner across the top, e.g. "Lucky Lottery!". Blank hides the banner.
   headerText String @default("")
 
-  background    String @default("#10203a")
+  background    String @default("#16243A")
   headerColor   String @default("#ffffff")
   tileTextColor String @default("#ffffff")
 

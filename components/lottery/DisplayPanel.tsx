@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLottery } from "./context";
-import { displayPriceTiers, displayTiles, tierClass, type DisplayTile } from "@/lib/lottery/logic";
+import { displayPriceTiers, displayTiles, type DisplayTile } from "@/lib/lottery/logic";
 
 // The customer-facing board — the screen above the counter that replaces the
 // plastic ticket dispensers.
@@ -33,7 +33,7 @@ export interface DisplayConfig {
 const DEFAULTS: Omit<DisplayConfig, "id"> = {
   name: "Lottery Board",
   headerText: "Lucky Lottery!",
-  background: "#10203a",
+  background: "#16243A",
   headerColor: "#ffffff",
   tileTextColor: "#ffffff",
   columns: 7,
@@ -286,6 +286,17 @@ function Board({
   fullScreen: boolean;
   onExit: () => void;
 }) {
+  // Grouped into price lanes rather than one uniform grid.
+  //
+  // Nobody walks up to a lottery counter and reads every ticket in order.
+  // They ask for a price — "what fives have you got?" — and a board laid out
+  // as one undifferentiated wall of artwork makes them do the sorting
+  // themselves. A lane per price answers the question they actually asked,
+  // and it gives the clerk somewhere definite to point.
+  const lanes = [...new Set(tiles.map((t) => t.price))]
+    .sort((a, b) => b - a)
+    .map((price) => ({ price, tiles: tiles.filter((t) => t.price === price) }));
+
   return (
     <div className={`lotto-board${fullScreen ? " full" : ""}`} style={{ background: board.background }}>
       <div className="lotto-board-bar">
@@ -299,7 +310,7 @@ function Board({
             {tiers.map((p) => (
               <button
                 key={p}
-                className={`lotto-tier ${tierClass(p)}${priceFilter === p ? " on" : ""}`}
+                className={`lotto-tier band-${bandFor(p)}${priceFilter === p ? " on" : ""}`}
                 onClick={() => onPriceFilter(priceFilter === p ? null : p)}
               >
                 ${p}
@@ -319,17 +330,26 @@ function Board({
           No books on the counter for this day yet — activate a book and it appears here.
         </p>
       ) : (
-        <div className="lotto-grid" style={{ gridTemplateColumns: `repeat(${board.columns}, minmax(0, 1fr))` }}>
-          {tiles.map((t) => (
-            <div key={t.bookNumber} className={`lotto-tile ${tierClass(t.price)}`} style={{ color: board.tileTextColor }}>
-              <div className="lotto-tile-top">
-                {board.showBinNumbers && <span className="lotto-bin">#{t.bin ?? "—"}</span>}
-                {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+        <div className="lotto-lanes">
+          {lanes.map((lane) => (
+            <div className={`lotto-lane band-${bandFor(lane.price)}`} key={lane.price}>
+              <div className="lotto-lane-rail">
+                <span className="lotto-lane-price">${lane.price}</span>
+                <span className="lotto-lane-count">
+                  {lane.tiles.length} game{lane.tiles.length === 1 ? "" : "s"}
+                </span>
               </div>
-              <div className="lotto-tile-name">{t.gameName}</div>
-              <div className="lotto-tile-foot">
-                {board.showEndNumbers && <span className="lotto-end">End #{t.endNumber}</span>}
-                <span className="lotto-price">${t.price}</span>
+              <div className="lotto-lane-tiles" style={{ gridTemplateColumns: `repeat(${board.columns}, minmax(0, 1fr))` }}>
+                {lane.tiles.map((t) => (
+                  <div key={t.bookNumber} className="lotto-tile">
+                    {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
+                    <span className="lotto-tile-name">{t.gameName}</span>
+                    <span className="lotto-tile-foot">
+                      {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
+                      {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           ))}
@@ -337,4 +357,24 @@ function Board({
       )}
     </div>
   );
+}
+
+/**
+ * Which colour band a price belongs to.
+ *
+ * Its own scale rather than the app's tierClass: those are tiny inline badges
+ * tuned to be quiet next to body text, and a wall screen needs the opposite —
+ * separation you can read across a shop. Each band below is a saturated rail
+ * colour paired with white, checked for contrast; the tiles themselves stay
+ * near-white with dark text, which is the highest-contrast pairing there is
+ * and the reason the game names are legible at a distance.
+ */
+function bandFor(price: number): string {
+  if (price >= 50) return "50";
+  if (price >= 30) return "30";
+  if (price >= 20) return "20";
+  if (price >= 10) return "10";
+  if (price >= 5) return "5";
+  if (price >= 2) return "2";
+  return "1";
 }
