@@ -32,8 +32,20 @@ export async function POST(request: Request) {
 
   // Lottery tickets are whole dollars. A price like 5.5 is a typo, and it
   // would round oddly through every total that touches it.
-  if (!Number.isInteger(price) || price < 0) {
-    return NextResponse.json({ error: "Ticket price has to be a whole dollar amount." }, { status: 400 });
+  //
+  // Zero and negative are refused outright rather than stored. A book priced
+  // at nothing contributes nothing to inventory however many tickets come out
+  // of it, and a negative price makes its value, its sales and the store's
+  // whole End figure run backwards. Neither can be a real ticket, so neither
+  // is worth accepting and reconciling later.
+  if (!Number.isInteger(price) || price < 1) {
+    return NextResponse.json({ error: "Ticket price has to be a whole dollar amount of at least $1." }, { status: 400 });
+  }
+  if (!Number.isInteger(ticketCount) || ticketCount < 1) {
+    return NextResponse.json({ error: "A book has to have at least one ticket in it." }, { status: 400 });
+  }
+  if (!Number.isFinite(totalValue) || totalValue < 0) {
+    return NextResponse.json({ error: "A book's value can't be negative." }, { status: 400 });
   }
 
   // The price a book is filed at must match the price already on record for

@@ -175,10 +175,30 @@ export const MAX_REPORT_AMOUNT = 1_000_000;
 export function reportAmountProblem(value: unknown, label = "That figure"): string | null {
   const n = Number(value);
   if (!Number.isFinite(n)) return `${label} has to be a number.`;
-  if (Math.abs(n) > MAX_REPORT_AMOUNT) {
+  // Nothing typed onto a lottery report is a negative quantity. Gross sales,
+  // cancels, debits, pays, coupons, discounts and the opening inventory are
+  // all amounts of something. Cash Balance can certainly come out negative,
+  // but that is computed from these, never typed — so a minus sign in one of
+  // these boxes is a typo or a stray keystroke, and letting it through flows
+  // straight into the day's balance and the week's settlement.
+  if (n < 0) return `${label} can't be negative.`;
+  if (n > MAX_REPORT_AMOUNT) {
     return `${label} of ${lottoMoney(n)} is too large to be real — if you scanned a ticket while the cursor was in this box, clear it and scan again with the box unfocused.`;
   }
   return null;
+}
+
+/**
+ * Strip a typed value down to digits.
+ *
+ * For the boxes that take a count or a price. `<input type="number">` accepts
+ * "-", "e" and "." from the keyboard however the min attribute is set — min
+ * only blocks the spinner and form validation, not typing — so a book could
+ * be entered at -1 a ticket, and its value, its sales and the store's whole
+ * inventory figure would go negative with it.
+ */
+export function digitsOnly(raw: string): string {
+  return raw.replace(/\D/g, "");
 }
 
 /* ---------------------------------------------------------

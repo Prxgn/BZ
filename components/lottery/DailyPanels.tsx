@@ -25,6 +25,7 @@ import {
   getReport,
   instantSalesTodayTotal,
   totalDollarsForBooks,
+  digitsOnly,
   lottoMoney,
   reportAmountProblem,
   partialReturnTodayCount,
@@ -70,10 +71,11 @@ function FieldRow({
       <input
         type="number"
         step="1"
+        min="0"
         inputMode="numeric"
         className="no-spin"
         value={value}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(e.target.value)))}
+        onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
       />
     </div>
   );
@@ -262,11 +264,12 @@ export function ReportPanel({ active }: { active: boolean }) {
             <input
               type="number"
               step="1"
+              min="0"
               inputMode="numeric"
               className="no-spin"
               value={overrideActive ? Math.round(overrideRaw as number) : Math.round(beginVal)}
               placeholder={String(Math.round(beginVal))}
-              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(e.target.value)))}
+              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(digitsOnly(e.target.value))))}
             />
           </div>
           <ReadonlyRow label="Received" value={lottoMoney(receivedIntoStockTodayValue(data, selectedDate))} />
@@ -529,6 +532,8 @@ function TicketTableRows({
               ) : (
               <input
                 type="number"
+                min="0"
+                step="1"
                 className="end-input no-spin"
                 defaultValue={endVal === null ? "" : endVal}
                 placeholder={String(start)}

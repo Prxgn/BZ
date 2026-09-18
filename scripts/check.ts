@@ -23,7 +23,7 @@ import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
-import { displayTiles, displayPriceTiers } from "../lib/lottery/logic";
+import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -990,13 +990,60 @@ section("Report figure bounds");
   }
 
   // Ordinary figures a store actually types must pass untouched.
-  for (const ok of [0, 26, 171, 860, 13099, 48650, 58002, -36, MAX_REPORT_AMOUNT]) {
+  for (const ok of [0, 26, 171, 860, 13099, 48650, 58002, MAX_REPORT_AMOUNT]) {
     eq(`${ok} is accepted`, reportAmountProblem(ok), null);
   }
   eq("one dollar over the cap is refused", reportAmountProblem(MAX_REPORT_AMOUNT + 1) !== null, true);
-  eq("the negative side is bounded too", reportAmountProblem(-(MAX_REPORT_AMOUNT + 1)) !== null, true);
+
+  // Nothing typed onto the report is a negative quantity — gross sales,
+  // cancels, debits, pays, coupons, discounts and opening inventory are all
+  // amounts of something. Cash Balance genuinely can be negative (the store's
+  // own -$36.00 example), but it is COMPUTED from these figures and never
+  // passes through this guard, so rejecting a typed minus costs nothing and
+  // stops a stray keystroke reaching the day's balance.
+  eq("a typed negative is refused", reportAmountProblem(-1) !== null, true);
+  eq("and says so plainly", reportAmountProblem(-1, "Gross Sales"), "Gross Sales can't be negative.");
+  eq("a large negative is refused too", reportAmountProblem(-(MAX_REPORT_AMOUNT + 1)) !== null, true);
+  eq("zero is still fine", reportAmountProblem(0), null);
   eq("a non-number is refused", reportAmountProblem("abc") !== null, true);
   eq("the message names the field", reportAmountProblem(9e15, "Begin")?.startsWith("Begin"), true);
+}
+
+{
+  // digitsOnly is what actually stops a negative being typed. min="0" governs
+  // the spinner and form validation only — a person can still type "-1" into
+  // a number box however it is set, and a book priced at -$1 drives its
+  // value, its sales and the store's End figure negative with it.
+  eq("a minus sign is stripped", digitsOnly("-1"), "1");
+  eq("so is a decimal point", digitsOnly("5.50"), "550");
+  eq("and scientific notation", digitsOnly("1e5"), "15");
+  eq("digits survive intact", digitsOnly("030"), "030");
+  eq("an empty box stays empty", digitsOnly(""), "");
+  eq("a lone minus becomes nothing", digitsOnly("-"), "");
+}
+
+{
+  // Every money or count box in the lottery module must carry both guards:
+  // no spinner arrows, and no route to a negative.
+  const files = ["components/lottery/DailyPanels.tsx", "components/lottery/Modals.tsx", "components/lottery/NewBookFromScan.tsx"];
+  for (const f of files) {
+    const src = readFileSync(join(findRoot(), f), "utf8");
+    const inputs = src.split(/<input/).slice(1);
+    let numberInputs = 0;
+    for (const raw of inputs) {
+      const tag = raw.slice(0, raw.indexOf("/>") + 2 || 400);
+      if (!/type=\{?"number"/.test(tag)) continue;
+      numberInputs++;
+      const name = `${f.slice(f.indexOf("components"))} input ${numberInputs}`;
+      eq(`${name} hides the spinner`, /no-spin/.test(tag), true);
+      // The settlement adjustment is the one deliberate exception: its label
+      // reads "Amount Owed (+) / Owed to Store (-)" and a credit back to the
+      // store is a real thing to record.
+      const signedOnPurpose = /Owed to Store|\[\^\\d-\]/.test(tag);
+      eq(`${name} is bounded at or above zero`, signedOnPurpose || /min="[01]"/.test(tag) || /min="2"/.test(tag), true);
+    }
+    eq(`${f.slice(f.indexOf("components"))} has number inputs to check`, numberInputs > 0, true);
+  }
 }
 
 {

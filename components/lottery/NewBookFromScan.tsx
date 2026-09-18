@@ -5,7 +5,7 @@ import { Overlay } from "./primitives";
 import { useLottery } from "./context";
 import { SCAN_PROFILES } from "@/lib/lottery/scan/profiles";
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
-import { lottoMoney } from "@/lib/lottery/logic";
+import { digitsOnly, lottoMoney } from "@/lib/lottery/logic";
 
 // Scanning a ticket from a book the app has never seen used to be a dead end:
 // a toast telling you to go find the Receive form. That's the opposite of the
@@ -348,8 +348,9 @@ export function NewBookFromScan({
                 inputMode="numeric"
                 step="1"
                 min="1"
+                className="no-spin"
                 value={price}
-                onChange={(e) => setPrice(e.target.value.replace(/\D/g, ""))}
+                onChange={(e) => setPrice(digitsOnly(e.target.value))}
                 placeholder="10"
               />
             </div>
@@ -358,8 +359,11 @@ export function NewBookFromScan({
               <input
                 type="number"
                 inputMode="numeric"
+                step="1"
+                min="1"
+                className="no-spin"
                 value={ticketCount}
-                onChange={(e) => setTicketCount(e.target.value)}
+                onChange={(e) => setTicketCount(digitsOnly(e.target.value))}
                 placeholder="050"
               />
             </div>

@@ -1436,8 +1436,16 @@ table.data-table td .flag{margin-right:5px;}
    Applied to every number field rather than a class on each one — there are
    two dozen across the modules and one missed would look like a bug. */
 input[type=number]::-webkit-outer-spin-button,
-input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;appearance:none;margin:0;display:none;}
 input[type=number]{-moz-appearance:textfield;appearance:textfield;}
+/* .no-spin is applied on individual fields as well. It was never defined,
+   which looked like the arrows were being hidden per-field when in fact only
+   the blanket rule above was doing it — so if that rule ever changes, every
+   field carrying the class would silently grow arrows back. Defined here so
+   the class means what it says. */
+.no-spin::-webkit-outer-spin-button,
+.no-spin::-webkit-inner-spin-button{-webkit-appearance:none;appearance:none;margin:0;display:none;}
+.no-spin{-moz-appearance:textfield;appearance:textfield;}
 
 /* A free book is out and selling but never settled for. It has to be obvious
    on the row, because its dollars deliberately don't reach the cash totals. */

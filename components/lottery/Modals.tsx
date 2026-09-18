@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
-import { bookLabel, fmtDate, lottoMoney, safeBooks, tierClass } from "@/lib/lottery/logic";
+import { bookLabel, digitsOnly, fmtDate, lottoMoney, safeBooks, tierClass } from "@/lib/lottery/logic";
 import { localToday } from "@/lib/lottery/dates";
 import type { LotteryStateCode } from "@/lib/lottery/types";
 
@@ -94,11 +94,33 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
         <div className="form-row2">
           <div className="form-field">
             <label>Price / Ticket</label>
-            <input type="number" step="1" placeholder="20" value={price} onChange={(e) => setPrice(e.target.value)} />
+            {/* Digits only. min="0" governs the spinner and form validation,
+                not the keyboard — "-1" can still be typed into a number box,
+                and a book priced at -$1 makes its value, its sales and the
+                store's inventory figure all negative. */}
+            <input
+              type="number"
+              step="1"
+              min="1"
+              inputMode="numeric"
+              className="no-spin"
+              placeholder="20"
+              value={price}
+              onChange={(e) => setPrice(digitsOnly(e.target.value))}
+            />
           </div>
           <div className="form-field">
             <label>Tickets / Book</label>
-            <input type="number" step="1" placeholder="30" value={ticketCount} onChange={(e) => setTicketCount(e.target.value)} />
+            <input
+              type="number"
+              step="1"
+              min="1"
+              inputMode="numeric"
+              className="no-spin"
+              placeholder="30"
+              value={ticketCount}
+              onChange={(e) => setTicketCount(digitsOnly(e.target.value))}
+            />
           </div>
         </div>
         <div className="form-field">
@@ -108,13 +130,15 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
           <input
             type="number"
             step="1"
+            min="0"
             inputMode="numeric"
+            className="no-spin"
             placeholder="auto: price × tickets"
             value={touchedTotal ? totalValue : autoTotal || ""}
             onChange={(e) => {
               setTouchedTotal(true);
               // Digits only: a book's value is price x tickets, both whole.
-              setTotalValue(e.target.value.replace(/[^\d]/g, ""));
+              setTotalValue(digitsOnly(e.target.value));
             }}
           />
         </div>
@@ -584,6 +608,7 @@ export function AddSettlementModal({ open, onClose }: { open: boolean; onClose: 
             type="number"
             step="1"
             inputMode="numeric"
+            className="no-spin"
             placeholder="0"
             value={amount}
             onChange={(e) => setAmount(e.target.value.replace(/[^\d-]/g, "").replace(/(?!^)-/g, ""))}
