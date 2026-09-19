@@ -12,10 +12,15 @@
   --green-soft:#2C3E58;
   --gold:#D9A441;
   --gold-soft:#FBF2DF;
+  /* The pale-badge background role, split out of --gold-soft so a dark
+     theme can darken it without darkening the cream text that sits on
+     the navy chrome. Identical value here, so light is unchanged. */
+  --gold-bg:#FBF2DF;
   --red:#C0453B;
   --red-soft:#FBEBE9;
   --line:#DDE3EB;
   --card:#FFFFFF;
+  color-scheme:light dark;
   --radius:10px;
   --mono: var(--font-mono), ui-monospace, "SF Mono", Consolas, monospace;
   --sans: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -29,7 +34,7 @@ body{
   -webkit-font-smoothing:antialiased;
   padding-bottom:80px;
 }
-::selection{background:var(--gold-soft);}
+::selection{background:var(--gold-bg);}
 
 /* ---------- Header ---------- */
 header.app-head{
@@ -291,7 +296,7 @@ main{
   background:var(--paper);
   color:var(--ink);
 }
-.field-row input:focus{outline:none;border-color:var(--gold);background:#fff;}
+.field-row input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .field-row.readonly input{background:var(--paper-dim);color:var(--ink-soft);}
 .input-with-calc{display:flex;align-items:center;gap:6px;}
 .calc-btn{
@@ -304,7 +309,7 @@ main{
   cursor:pointer;
   color:var(--ink-soft);
 }
-.calc-btn:active{background:var(--gold-soft);}
+.calc-btn:active{background:var(--gold-bg);}
 
 .subtotal-row{
   display:flex;justify-content:space-between;
@@ -414,7 +419,7 @@ main{
   font-size:11px;
   font-weight:800;
   color:var(--green);
-  background:var(--gold-soft);
+  background:var(--gold-bg);
   border-radius:5px;
   padding:1px 6px;
   line-height:1.5;
@@ -459,7 +464,7 @@ main{
   padding:4px 3px;
   background:var(--paper);
 }
-.row-meta-inputs input:focus{outline:none;border-color:var(--gold);background:#fff;}
+.row-meta-inputs input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .chevron{
   background:var(--paper-dim);border:1px solid var(--line);color:var(--ink-soft);
   font-size:15px;cursor:pointer;padding:3px 8px;border-radius:6px;flex:none;
@@ -532,7 +537,7 @@ main{
   font-size:12px;
   font-weight:700;
   color:var(--green);
-  background:var(--gold-soft);
+  background:var(--gold-bg);
   border-radius:6px;
   padding:5px 8px;
 }
@@ -653,7 +658,7 @@ main{
 .flag.tier-5{background:#B8977F;color:#FFFFFF;}
 .flag.tier-3{background:#D3BBA4;color:#2E1D12;}
 .flag.tier-2{background:#E6D6C3;color:#2E1D12;}
-.flag.tier-1{background:var(--gold-soft);color:var(--green);}
+.flag.tier-1{background:var(--gold-bg);color:var(--green);}
 
 /* ---------- Mode switch (Daily / Office) ---------- */
 .mode-switch{
@@ -804,7 +809,7 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
   font-size:9px;
   font-weight:800;
   color:var(--green);
-  background:var(--gold-soft);
+  background:var(--gold-bg);
   border-radius:4px;
   padding:1px 5px;
   margin-left:5px;
@@ -845,7 +850,7 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
 .settlement-row .sr-sub{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-soft);font-family:var(--mono);}
 .settlement-row .sr-status{font-size:10px;text-transform:uppercase;font-weight:800;letter-spacing:0.3px;padding:2px 7px;border-radius:10px;}
 .settlement-row .sr-status.pending{background:var(--red-soft);color:var(--red);}
-.settlement-row .sr-status.settled{background:var(--gold-soft);color:var(--green);}
+.settlement-row .sr-status.settled{background:var(--gold-bg);color:var(--green);}
 
 @media print{
   header.app-head, nav.tabs, nav.office-tabs, .mode-switch, .action-bar, .list-toolbar, .filter-bar, .footer-note{display:none !important;}
@@ -872,7 +877,7 @@ table.data-table td input[type=number]{
   width:58px;font-family:var(--mono);font-size:12.5px;text-align:right;
   border:1px solid var(--line);border-radius:5px;padding:4px 5px;background:var(--paper);color:var(--ink);
 }
-table.data-table td input[type=number]:focus{outline:none;border-color:var(--gold);background:#fff;}
+table.data-table td input[type=number]:focus{outline:none;border-color:var(--gold);background:var(--card);}
 table.data-table td .chevron{padding:2px 7px;font-size:14px;}
 table.data-table td .flag{margin-right:5px;}
 
@@ -887,7 +892,7 @@ table.data-table td .flag{margin-right:5px;}
   border:1px solid var(--line);border-radius:5px;padding:4px 3px;
   background:var(--paper);color:var(--ink);
 }
-.slot-input:focus{outline:none;border-color:var(--gold);background:#fff;}
+.slot-input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .slot-input::placeholder{color:var(--ink-soft);opacity:.55;}
 
 .book-cell .book-line{display:block;}
@@ -932,7 +937,7 @@ table.data-table td .flag{margin-right:5px;}
 }
 .hist-table th.left, .hist-table td.left{text-align:left;}
 .hist-table thead th{background:var(--paper-dim);font-weight:700;color:var(--ink);}
-.hist-table tbody tr:last-child td{border-bottom:none;background:var(--gold-soft);}
+.hist-table tbody tr:last-child td{border-bottom:none;background:var(--gold-bg);}
 .hist-table td{font-family:var(--mono);}
 .hist-empty, .hist-more{
   padding:8px 12px;margin:0;font-size:11px;color:var(--ink-soft);
@@ -1157,10 +1162,10 @@ table.data-table td .flag{margin-right:5px;}
   border:1px solid var(--line);border-radius:8px;padding:10px;
   background:var(--paper);color:var(--ink);resize:vertical;
 }
-.pos-textarea:focus{outline:none;border-color:var(--gold);background:#fff;}
+.pos-textarea:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .source-line{font-size:11.5px;color:var(--ink-soft);margin:0 0 14px;}
 .helper-inline{font-size:12px;color:var(--ink-soft);line-height:1.6;margin:10px 0 0;}
-.preview-box{border:1px solid var(--gold);background:var(--gold-soft);border-radius:8px;padding:12px 14px;margin-top:14px;}
+.preview-box{border:1px solid var(--gold);background:var(--gold-bg);border-radius:8px;padding:12px 14px;margin-top:14px;}
 .preview-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px;color:var(--green);}
 .candidate-list{margin:6px 0 0;padding-left:18px;font-size:11.5px;font-weight:400;line-height:1.6;}
 .token-box{
@@ -1171,7 +1176,7 @@ table.data-table td .flag{margin-right:5px;}
 .how-list li{margin-bottom:9px;}
 .count-pill{
   font-family:var(--mono);font-size:11px;font-weight:700;color:var(--green);
-  background:var(--gold-soft);border-radius:20px;padding:1px 7px;margin-left:5px;
+  background:var(--gold-bg);border-radius:20px;padding:1px 7px;margin-left:5px;
 }
 .pill-tabs button.active .count-pill{background:rgba(255,255,255,0.25);color:#fff;}
 
@@ -1203,7 +1208,7 @@ table.data-table td .flag{margin-right:5px;}
   background:var(--paper);color:var(--ink);width:100%;
 }
 .form-field input[type=number]{font-family:var(--mono);}
-.form-field input:focus, .form-field select:focus{outline:none;border-color:var(--gold);background:#fff;}
+.form-field input:focus, .form-field select:focus{outline:none;border-color:var(--gold);background:var(--card);}
 
 .check-row{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);padding:6px 0;}
 .check-row input{width:16px;height:16px;accent-color:var(--gold);}
@@ -1222,7 +1227,7 @@ table.data-table td .flag{margin-right:5px;}
   background:var(--paper);color:var(--ink);width:100%;
 }
 .line-row input{font-family:var(--mono);text-align:right;}
-.line-row select:focus, .line-row input:focus{outline:none;border-color:var(--gold);background:#fff;}
+.line-row select:focus, .line-row input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 
 .module-body .empty-state{padding:34px 20px;text-align:center;color:var(--ink-soft);font-size:13px;line-height:1.6;}
 
@@ -1236,7 +1241,7 @@ table.data-table td .flag{margin-right:5px;}
 .finding-action{font-size:12.5px;font-weight:700;color:var(--green);margin-top:5px;}
 .finding-critical{border-left-color:var(--red);background:var(--red-soft);}
 .finding-critical .finding-title{color:var(--red);}
-.finding-warning{border-left-color:var(--gold);background:var(--gold-soft);}
+.finding-warning{border-left-color:var(--gold);background:var(--gold-bg);}
 .finding-info{border-left-color:var(--ink-soft);}
 
 .toolbar-actions{display:flex;gap:8px;align-items:flex-end;}
@@ -1349,7 +1354,7 @@ table.data-table td .flag{margin-right:5px;}
   font:inherit;text-align:center;min-height:104px;justify-content:center;
 }
 .dest-btn:hover{border-color:var(--gold);}
-.dest-btn.selected{border-color:var(--green);background:var(--gold-soft);}
+.dest-btn.selected{border-color:var(--green);background:var(--gold-bg);}
 .dest-icon{font-size:22px;line-height:1;}
 .dest-label{font-size:14px;font-weight:800;color:var(--ink);}
 .dest-detail{font-size:11px;color:var(--ink-soft);line-height:1.35;}
@@ -1402,7 +1407,7 @@ table.data-table td .flag{margin-right:5px;}
   display:inline-flex;align-items:center;gap:6px;
 }
 .machine-tabs button:hover{border-color:var(--gold);color:var(--ink);}
-.machine-tabs button.active{background:var(--gold-soft);border-color:var(--gold);color:var(--ink);}
+.machine-tabs button.active{background:var(--gold-bg);border-color:var(--gold);color:var(--ink);}
 .machine-tabs .count{
   font-size:10px;font-weight:800;background:var(--paper-dim);
   border-radius:999px;padding:1px 6px;color:var(--ink-soft);
@@ -1424,7 +1429,7 @@ table.data-table td .flag{margin-right:5px;}
 
 .one-tap-note{
   text-align:center;font-weight:700;color:var(--green);
-  background:var(--gold-soft);border-radius:10px;padding:10px 12px;margin-top:4px;
+  background:var(--gold-bg);border-radius:10px;padding:10px 12px;margin-top:4px;
 }
 .dest-btn:disabled{opacity:0.55;cursor:progress;}
 
@@ -1451,7 +1456,7 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
    on the row, because its dollars deliberately don't reach the cash totals. */
 .badge-free{
   margin-left:5px;padding:1px 5px;border-radius:4px;
-  background:var(--gold-soft);color:var(--green);
+  background:var(--gold-bg);color:var(--green);
   font-size:9px;font-weight:800;letter-spacing:.04em;vertical-align:middle;
 }
 
@@ -1481,7 +1486,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   font-size:9.5px;font-weight:700;
 }
 .loc-safe{background:var(--green);color:var(--gold-soft);}
-.loc-free{background:var(--gold-soft);color:var(--green);}
+.loc-free{background:var(--gold-bg);color:var(--green);}
 .loc-vending{background:#E3ECF7;color:var(--green-soft);}
 
 /* Report saves on a button, not on every keystroke. */
@@ -1491,7 +1496,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   border:1px solid var(--line);border-radius:var(--radius);background:var(--card);
   position:sticky;bottom:8px;
 }
-.save-bar.dirty{border-color:var(--gold);background:var(--gold-soft);}
+.save-bar.dirty{border-color:var(--gold);background:var(--gold-bg);}
 .save-note{font-size:12px;color:var(--ink-soft);}
 .save-bar.dirty .save-note{color:var(--green);font-weight:700;}
 
@@ -1502,7 +1507,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 }
 .manual-chip{
   padding:4px 10px;border-radius:999px;
-  background:var(--gold-soft);color:var(--green);
+  background:var(--gold-bg);color:var(--green);
   font-size:12px;font-weight:700;
 }
 .finish-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px;}
@@ -1518,7 +1523,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   border:1px solid var(--line);border-radius:var(--radius);
   cursor:pointer;font-size:13.5px;font-weight:600;
 }
-.check-row:has(input:checked){border-color:var(--gold);background:var(--gold-soft);}
+.check-row:has(input:checked){border-color:var(--gold);background:var(--gold-bg);}
 .check-row input{margin-top:2px;width:16px;height:16px;accent-color:var(--gold);}
 .check-row .hint{display:block;font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;}
 .activate-actions{display:flex;gap:8px;align-items:center;margin-top:14px;}
@@ -1530,7 +1535,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .scan-book{
   display:flex;align-items:baseline;gap:9px;
   padding:10px 12px;margin-bottom:8px;
-  border:1px solid var(--gold);border-radius:var(--radius);background:var(--gold-soft);
+  border:1px solid var(--gold);border-radius:var(--radius);background:var(--gold-bg);
 }
 .scan-book-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-soft);}
 .scan-book strong{font-family:var(--mono);font-size:17px;color:var(--green);}
@@ -1551,7 +1556,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   border:1px solid var(--line);border-radius:6px;padding:7px 8px;
   background:var(--paper);color:var(--ink);font-size:13px;
 }
-.staff-reset input:focus{outline:none;border-color:var(--gold);background:#fff;}
+.staff-reset input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .staff-form{display:flex;flex-direction:column;gap:10px;width:100%;}
 .staff-form-actions{display:flex;gap:8px;align-items:center;}
 
@@ -1576,7 +1581,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   font-size:10.5px;font-weight:700;
 }
 .chip button{background:none;border:none;cursor:pointer;color:inherit;font-size:10px;padding:0;line-height:1;}
-.chip-due{background:var(--gold-soft);color:var(--green);}
+.chip-due{background:var(--gold-bg);color:var(--green);}
 .chip-unread{background:var(--gold);color:var(--green);margin-left:0;margin-right:6px;}
 .chip-record{background:var(--green);color:var(--gold-soft);margin-left:0;}
 .chip-file{background:var(--paper-dim);color:var(--ink);margin-left:0;}
@@ -1585,7 +1590,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .composer{border:1px solid var(--line);border-radius:var(--radius);padding:10px;background:var(--paper);}
 .composer textarea{
   width:100%;border:1px solid var(--line);border-radius:6px;padding:8px;
-  font-family:var(--sans);font-size:13.5px;color:var(--ink);background:#fff;resize:vertical;
+  font-family:var(--sans);font-size:13.5px;color:var(--ink);background:var(--card);resize:vertical;
 }
 .composer textarea:focus{outline:none;border-color:var(--gold);}
 .composer-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
@@ -1611,7 +1616,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 }
 /* Your own messages sit to the right, the way every messaging app people
    already use puts them. */
-.msg-mine{background:var(--gold-soft);border-color:var(--gold);margin-left:auto;}
+.msg-mine{background:var(--gold-bg);border-color:var(--gold);margin-left:auto;}
 .msg{max-width:min(560px,100%);}
 .msg-head{display:flex;justify-content:space-between;gap:10px;font-size:10.5px;color:var(--ink-soft);margin-bottom:4px;}
 .msg-body{margin:0;font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -1761,4 +1766,175 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list .nav-group + .nav-group{margin-top:16px;}
 .module-menu-list .nav-group-label{color:var(--ink-soft);}
 .module-menu-list .nav-group-blurb{color:var(--ink-soft);opacity:.7;}
-.module-menu-list button.active{background:var(--gold-soft);color:var(--green);font-weight:700;}
+.module-menu-list button.active{background:var(--gold-bg);color:var(--green);font-weight:700;}
+
+
+/* ============================================================
+   DARK THEME
+   ------------------------------------------------------------
+   The light theme above is untouched — every rule in this
+   section is scoped to a dark root, so a store on a light
+   monitor sees exactly what it saw yesterday.
+
+   Two selectors carry identical bodies: the OS preference, and
+   an explicit data-theme="dark" for a toggle. The guard on the
+   first lets an explicit light choice beat a dark OS. A check
+   in scripts/check.ts asserts the two bodies stay identical.
+   ============================================================ */
+@media (prefers-color-scheme: dark){
+:root:not([data-theme="light"]){
+    /* Ground and cards. In a dark theme elevation reads as a LIGHTER
+       surface, not a heavier shadow, so the ground sits below the cards and
+       the navy chrome sits below both — that is what separates the rail from
+       the page without a border. */
+    --paper:#0B121C;
+    --paper-dim:#18253A;
+    --card:#131F2E;
+    --line:#27374F;
+  
+    --ink:#E9EFF6;
+    --ink-soft:#93A7BE;
+  
+    --green:#070C14;
+    --green-soft:#1D2E49;
+  
+    /* The ochre lifts on a dark ground; at #D9A441 it muddies. --gold-soft
+       stays light because it is the cream TEXT on the navy chrome, which is
+       dark in both themes. The badge grounds it used to double as now live
+       on --gold-bg. */
+    --gold:#E7B65C;
+    --gold-soft:#F7EFE0;
+    --gold-bg:#2E2615;
+  
+    --red:#E8938A;
+    --red-soft:#3A1B17;
+  
+    /* --- The restyle, dark only. Light is untouched. --- */
+  
+    /* One lift, spent once: the card holding the day's answer. Everything
+       else stays flush. Elevation on every card is elevation on nothing. */
+    .card:has(.stat-big){
+      background:#172437;
+      border-color:transparent;
+      box-shadow:0 1px 2px rgba(0,0,0,.5),0 18px 40px -22px rgba(0,0,0,.9);
+    }
+    .card:has(.stat-big) .stat-big{padding:20px 18px 6px;}
+  
+    /* A real scale. The gap between a 13px label and a 26px figure was
+       carrying the whole hierarchy; the figure now carries it instead. */
+    .stat-big .value{font-size:42px;font-weight:800;letter-spacing:-2.2px;line-height:1;}
+    .stat-big .label{font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;}
+  
+    /* Hairlines, not dashes. A dashed rule reads unfinished however good
+       everything around it is. */
+    .field-row{border-bottom:1px solid var(--line);padding:9px 0;}
+  
+    /* Inputs worth touching: a focus halo rather than a border colour swap. */
+    .field-row input[type=number],.field-row input[type=text],
+    table.data-table td input[type=number],.slot-input,
+    .form-field input,.form-field select,.composer textarea{
+      border-radius:8px;
+      transition:box-shadow .12s ease,border-color .12s ease,background .12s ease;
+    }
+    .field-row input:focus,table.data-table td input[type=number]:focus,
+    .slot-input:focus,.form-field input:focus,.form-field select:focus{
+      border-color:var(--gold);
+      box-shadow:0 0 0 3px rgba(231,182,92,.24);
+    }
+  
+    /* Table rhythm: a quiet header, banded rows, and a footer that closes the
+       column instead of repeating the header's fill. */
+    table.data-table thead th{background:transparent;border-bottom:1.5px solid var(--line);letter-spacing:1px;}
+    table.data-table tbody tr:nth-child(even){background:rgba(255,255,255,.022);}
+    table.data-table tbody tr:hover{background:rgba(231,182,92,.07);}
+    table.data-table tfoot td{background:transparent;border-top:2px solid var(--gold);color:var(--ink);}
+  
+    /* The totals line reads as a conclusion. */
+    .subtotal-row{border-top:2px solid var(--line);margin-top:6px;padding-top:11px;}
+    .subtotal-row .val{font-size:19px;font-weight:800;letter-spacing:-.7px;color:var(--ink);}
+  
+    /* Colour that only worked on white. */
+    .flag.tier-1{background:var(--gold-bg);color:var(--gold);}
+    .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
+    .overlay{background:rgba(3,7,13,.72);}
+    .card-head{background:transparent;}
+  }
+}
+
+:root[data-theme="dark"]{
+  /* Ground and cards. In a dark theme elevation reads as a LIGHTER
+     surface, not a heavier shadow, so the ground sits below the cards and
+     the navy chrome sits below both — that is what separates the rail from
+     the page without a border. */
+  --paper:#0B121C;
+  --paper-dim:#18253A;
+  --card:#131F2E;
+  --line:#27374F;
+
+  --ink:#E9EFF6;
+  --ink-soft:#93A7BE;
+
+  --green:#070C14;
+  --green-soft:#1D2E49;
+
+  /* The ochre lifts on a dark ground; at #D9A441 it muddies. --gold-soft
+     stays light because it is the cream TEXT on the navy chrome, which is
+     dark in both themes. The badge grounds it used to double as now live
+     on --gold-bg. */
+  --gold:#E7B65C;
+  --gold-soft:#F7EFE0;
+  --gold-bg:#2E2615;
+
+  --red:#E8938A;
+  --red-soft:#3A1B17;
+
+  /* --- The restyle, dark only. Light is untouched. --- */
+
+  /* One lift, spent once: the card holding the day's answer. Everything
+     else stays flush. Elevation on every card is elevation on nothing. */
+  .card:has(.stat-big){
+    background:#172437;
+    border-color:transparent;
+    box-shadow:0 1px 2px rgba(0,0,0,.5),0 18px 40px -22px rgba(0,0,0,.9);
+  }
+  .card:has(.stat-big) .stat-big{padding:20px 18px 6px;}
+
+  /* A real scale. The gap between a 13px label and a 26px figure was
+     carrying the whole hierarchy; the figure now carries it instead. */
+  .stat-big .value{font-size:42px;font-weight:800;letter-spacing:-2.2px;line-height:1;}
+  .stat-big .label{font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;}
+
+  /* Hairlines, not dashes. A dashed rule reads unfinished however good
+     everything around it is. */
+  .field-row{border-bottom:1px solid var(--line);padding:9px 0;}
+
+  /* Inputs worth touching: a focus halo rather than a border colour swap. */
+  .field-row input[type=number],.field-row input[type=text],
+  table.data-table td input[type=number],.slot-input,
+  .form-field input,.form-field select,.composer textarea{
+    border-radius:8px;
+    transition:box-shadow .12s ease,border-color .12s ease,background .12s ease;
+  }
+  .field-row input:focus,table.data-table td input[type=number]:focus,
+  .slot-input:focus,.form-field input:focus,.form-field select:focus{
+    border-color:var(--gold);
+    box-shadow:0 0 0 3px rgba(231,182,92,.24);
+  }
+
+  /* Table rhythm: a quiet header, banded rows, and a footer that closes the
+     column instead of repeating the header's fill. */
+  table.data-table thead th{background:transparent;border-bottom:1.5px solid var(--line);letter-spacing:1px;}
+  table.data-table tbody tr:nth-child(even){background:rgba(255,255,255,.022);}
+  table.data-table tbody tr:hover{background:rgba(231,182,92,.07);}
+  table.data-table tfoot td{background:transparent;border-top:2px solid var(--gold);color:var(--ink);}
+
+  /* The totals line reads as a conclusion. */
+  .subtotal-row{border-top:2px solid var(--line);margin-top:6px;padding-top:11px;}
+  .subtotal-row .val{font-size:19px;font-weight:800;letter-spacing:-.7px;color:var(--ink);}
+
+  /* Colour that only worked on white. */
+  .flag.tier-1{background:var(--gold-bg);color:var(--gold);}
+  .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
+  .overlay{background:rgba(3,7,13,.72);}
+  .card-head{background:transparent;}
+}

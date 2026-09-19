@@ -926,6 +926,95 @@ section("Module grouping");
 }
 
 /* ---------------------------------------------------------
+   1a20a2. The dark theme, and the light one it must not disturb
+--------------------------------------------------------- */
+section("Dark theme");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  const rel = (hex: string) => {
+    const h = hex.replace("#", "");
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [rel(a), rel(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  // The light theme is what a real store is looking at today. Adding a dark
+  // theme must not move a single light pixel, so its tokens are pinned by
+  // value here — a change to any of them has to be deliberate enough to come
+  // and edit this list.
+  const lightRoot = css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{")));
+  const lightTokens: [string, string][] = [
+    ["--paper", "#F4F6F9"], ["--paper-dim", "#E8EDF3"], ["--ink", "#16243A"],
+    ["--ink-soft", "#5A6B82"], ["--green", "#16243A"], ["--gold", "#D9A441"],
+    ["--gold-soft", "#FBF2DF"], ["--card", "#FFFFFF"], ["--line", "#DDE3EB"],
+  ];
+  for (const [t, v] of lightTokens) {
+    eq(`light ${t} is still ${v}`, new RegExp(`${t}\\s*:\\s*${v}\\s*;`, "i").test(lightRoot), true);
+  }
+  // --gold-bg was split out of --gold-soft so a dark theme could darken the
+  // badge grounds without darkening the cream text on the navy chrome. In
+  // light the two must stay identical, or the split changed what a store sees.
+  eq("--gold-bg matches --gold-soft in light", /--gold-bg\s*:\s*#FBF2DF\s*;/i.test(lightRoot), true);
+
+  // Two selectors carry the dark theme — the OS preference and an explicit
+  // data-theme for a toggle. Their bodies must not drift apart, or the
+  // toggle and the OS setting would render differently.
+  const darkStart = css.indexOf("   DARK THEME");
+  eq("the dark theme section exists", darkStart > 0, true);
+  const dark = css.slice(darkStart);
+  const bodyOf = (sel: string) => {
+    const at = dark.indexOf(sel + "{");
+    if (at < 0) return null;
+    let depth = 0, i = at + sel.length;
+    for (; i < dark.length; i++) {
+      if (dark[i] === "{") depth++;
+      else if (dark[i] === "}") { depth--; if (depth === 0) break; }
+    }
+    return dark.slice(at + sel.length + 1, i).replace(/\s+/g, " ").trim();
+  };
+  const viaMedia = bodyOf(':root:not([data-theme="light"])');
+  const viaAttr = bodyOf(':root[data-theme="dark"]');
+  eq("the OS-preference block exists", viaMedia !== null, true);
+  eq("the explicit data-theme block exists", viaAttr !== null, true);
+  eq("both dark blocks declare the same rules", viaMedia === viaAttr, true);
+  eq("an explicit light choice beats a dark OS", /prefers-color-scheme:\s*dark[\s\S]{0,80}data-theme="light"/.test(css), true);
+  eq("the browser is told the app has both grounds", /color-scheme:\s*light dark/.test(css), true);
+
+  // The dark palette has to read, and its surfaces have to stack in the
+  // right order: in a dark theme elevation is a lighter surface, not a
+  // heavier shadow, so the chrome sits under the ground and the ground under
+  // the cards. Getting that backwards makes the whole app look flat.
+  const darkTok = (name: string) => {
+    const m = new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(viaAttr ?? "");
+    return m ? m[1] : null;
+  };
+  const D = {
+    paper: darkTok("--paper"), card: darkTok("--card"), green: darkTok("--green"),
+    ink: darkTok("--ink"), inkSoft: darkTok("--ink-soft"), gold: darkTok("--gold"),
+    goldSoft: darkTok("--gold-soft"),
+  };
+  for (const [k, v] of Object.entries(D)) eq(`dark ${k} is defined`, v !== null, true);
+
+  if (D.ink && D.card && D.inkSoft && D.paper && D.gold && D.green && D.goldSoft) {
+    eq(`dark body text clears 7:1 (${contrast(D.ink, D.card).toFixed(1)}:1)`, contrast(D.ink, D.card) >= 7, true);
+    eq(`dark muted text clears 4.5:1 (${contrast(D.inkSoft, D.card).toFixed(1)}:1)`, contrast(D.inkSoft, D.card) >= 4.5, true);
+    eq(`dark accent clears 3:1 on a card (${contrast(D.gold, D.card).toFixed(1)}:1)`, contrast(D.gold, D.card) >= 3, true);
+    // --gold-soft is the cream TEXT on the navy chrome, which is dark in both
+    // themes. Darkening it along with the other golds would put dark text on
+    // a dark rail — the exact bug the --gold-bg split exists to prevent.
+    eq(`chrome text still reads on the rail (${contrast(D.goldSoft, D.green).toFixed(1)}:1)`, contrast(D.goldSoft, D.green) >= 7, true);
+    eq("cards sit above the ground", rel(D.card) > rel(D.paper), true);
+    eq("the chrome sits below the ground", rel(D.green) < rel(D.paper), true);
+  }
+}
+
+/* ---------------------------------------------------------
    1a20b. The board has to be readable across a shop
 --------------------------------------------------------- */
 section("Board legibility");
