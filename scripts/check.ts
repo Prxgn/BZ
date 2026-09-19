@@ -1015,6 +1015,129 @@ section("Dark theme");
 }
 
 /* ---------------------------------------------------------
+   1a20a3. Nothing unreadable in either theme
+--------------------------------------------------------- */
+section("Theme contrast");
+
+// The --green bug in full: it was the navy chrome BACKGROUND in 19 rules and
+// strong TEXT in 42. Darkening it for the chrome left 28 of those rendering
+// navy text on a navy card at 1.18:1 — invisible, and nothing caught it,
+// because the token-by-token checks only looked at the pairs someone thought
+// to list. This walks the stylesheet instead.
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const darkAt = css.indexOf("   DARK THEME");
+  const lightCss = css.slice(0, darkAt);
+  const darkCss = css.slice(darkAt);
+
+  const rel = (hex: string) => {
+    let h = hex.replace("#", "");
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [rel(a), rel(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  const tokensIn = (src: string) => {
+    const out: Record<string, string> = {};
+    for (const m of src.matchAll(/(--[a-z-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\s*;/g)) out[m[1]] = m[2];
+    return out;
+  };
+  const light = tokensIn(lightCss.slice(0, lightCss.indexOf("}")));
+  const dark = { ...light, ...tokensIn(darkCss) };
+
+  const resolve = (raw: string, palette: Record<string, string>): string | null => {
+    const v = raw.trim();
+    const t = /var\((--[a-z-]+)\)/.exec(v);
+    if (t) return palette[t[1]] ?? null;
+    const h = /^#[0-9a-fA-F]{3,6}$/.exec(v);
+    return h ? h[0] : null;
+  };
+
+  // A. Rules that set a background AND a colour together. No guessing at
+  //    what sits behind the text — the rule says so itself.
+  const rules = [...lightCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  let pairs = 0;
+  const failures: string[] = [];
+  for (const [, selRaw, body] of rules) {
+    const bg = /background(?:-color)?:\s*([^;]+)/.exec(body);
+    const fg = /(?<!-)\bcolor:\s*([^;]+)/.exec(body);
+    if (!bg || !fg) continue;
+    const sel = selRaw.split("\n").join(" ").trim().slice(0, 44);
+    for (const [name, palette] of [["light", light], ["dark", dark]] as const) {
+      const b = resolve(bg[1], palette), f = resolve(fg[1], palette);
+      if (!b || !f) continue;
+      pairs++;
+      const r = contrast(f, b);
+      // 3:1 — these are overwhelmingly chips, badges and buttons, which are
+      // large or bold text. Anything below that is unreadable, not merely tight.
+      if (r < 3) failures.push(`${name}: ${sel} -> ${r.toFixed(2)}:1 (${f} on ${b})`);
+    }
+  }
+  eq("found background/colour pairs to check", pairs > 40, true);
+  eq(`no rule is unreadable in either theme${failures.length ? " :: " + failures.slice(0, 4).join(" | ") : ""}`, failures.length, 0);
+
+  // B. Text whose rule declares NO background of its own. Check A cannot see
+  //    these, because nothing in the rule says what is behind them — but
+  //    they are the majority of the stylesheet, and they are where the
+  //    --green bug lived.
+  //
+  //    Almost all of it sits on a card. The exception is the chrome: the
+  //    navy rail and header are dark in BOTH themes, so their text is cream
+  //    or ochre and would read as a failure against a card it never touches.
+  //    Those tokens are listed, and each is then checked against the chrome
+  //    it actually sits on — an exemption that still has to prove itself.
+  //
+  //    --green is deliberately NOT here. After the split every one of its
+  //    remaining uses declares its own ochre background, so Check A sees all
+  //    of them precisely — and an exemption it no longer needs would be a
+  //    hole that nothing reports. The assertion at the end of this block is
+  //    what caught that.
+  const onChrome: Record<string, string> = {
+    "--gold-soft": "cream text on the navy rail",
+    "--gold": "ochre badges and the log-out link, all on the navy rail",
+  };
+
+  const bare = new Map<string, string>(); // token -> first selector using it bare
+  for (const [, selRaw, body] of rules) {
+    if (/background(?:-color)?:/.test(body)) continue;      // Check A's territory
+    const m = /(?<!-)\bcolor:\s*var\((--[a-z-]+)\)/.exec(body);
+    if (!m) continue;
+    if (!bare.has(m[1])) bare.set(m[1], selRaw.split("\n").join(" ").trim().slice(0, 40));
+  }
+  eq("found text rules with no background of their own", bare.size >= 4, true);
+
+  for (const [t, sel] of [...bare.entries()].sort()) {
+    if (t in onChrome) continue;
+    const l = light[t], d = dark[t];
+    if (!l || !d) continue;
+    const rl = contrast(l, light["--card"]), rd = contrast(d, dark["--card"]);
+    eq(`${t} reads on a card in light, e.g. ${sel} (${rl.toFixed(1)}:1)`, rl >= 4.5, true);
+    eq(`${t} reads on a card in dark, e.g. ${sel} (${rd.toFixed(1)}:1)`, rd >= 4.5, true);
+  }
+
+  // The exemptions, checked where they DO sit. --green goes on ochre; the
+  // other two go on the navy chrome.
+  eq(`--green reads on ochre in dark (${contrast(dark["--green"], dark["--gold"]).toFixed(1)}:1)`,
+     contrast(dark["--green"], dark["--gold"]) >= 4.5, true);
+  for (const t of ["--gold-soft", "--gold"]) {
+    for (const [name, pal] of [["light", light], ["dark", dark]] as const) {
+      const r = contrast(pal[t], pal["--green"]);
+      eq(`${t} reads on the chrome in ${name} — ${onChrome[t]} (${r.toFixed(1)}:1)`, r >= 4.5, true);
+    }
+  }
+  // An exemption must still be earning its place. One left behind after its
+  // last usage was removed is a hole in the check that nothing would report.
+  for (const t of Object.keys(onChrome)) {
+    eq(`the ${t} exemption is still used by something`, bare.has(t), true);
+  }
+}
+
+/* ---------------------------------------------------------
    1a20b. The board has to be readable across a shop
 --------------------------------------------------------- */
 section("Board legibility");

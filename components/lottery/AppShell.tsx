@@ -5,6 +5,7 @@ import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
 import { Overlay, Toast } from "./primitives";
 import { MODULE_GROUPS, MODULES } from "@/lib/lottery/modules";
+import { ThemeToggle } from "./ThemeToggle";
 import { canSeeModule } from "@/lib/auth/policy";
 import { LockedModule } from "../modules/LockedModule";
 import { logout } from "@/lib/lottery/client";
@@ -244,6 +245,7 @@ export function AppShell({
           <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} grouped />
           <div className="side-nav-footer">
             {layoutToggle}
+            <ThemeToggle />
             {signedIn}
           </div>
         </nav>
@@ -256,6 +258,7 @@ export function AppShell({
             </div>
             <div className="top-nav-right">
               {layoutToggle}
+              <ThemeToggle />
               <a
                 href="#"
                 className="top-logout"
@@ -294,7 +297,10 @@ export function AppShell({
             }}
           />
         </div>
-        <div style={{ padding: "12px 4px 0" }}>{layoutToggle}</div>
+        <div style={{ padding: "12px 4px 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {layoutToggle}
+          <ThemeToggle />
+        </div>
         <p className="footer-note">
           Signed in as {userEmail} ·{" "}
           <a

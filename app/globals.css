@@ -9,14 +9,29 @@
   --ink:#16243A;
   --ink-soft:#5A6B82;
   --green:#16243A;
+  /* Strong text on a surface, split out of --green. Identical value
+     here, so light is unchanged — but --green is also the navy chrome
+     BACKGROUND, and a dark theme has to darken that while lightening
+     this. One token cannot do both: it left 42 rules rendering navy
+     text on a navy card at 1.18:1. Text that sits on ochre keeps
+     --green, because ochre stays light in both themes. */
+  --ink-strong:#16243A;
   --green-soft:#2C3E58;
   --gold:#D9A441;
+  /* Ochre dark enough to be read as text on a white card. #D9A441 is
+     2.2:1 there, which is below anything legible — it works as a fill
+     with navy on top, not as ink. */
+  --gold-ink:#8A6410;
   --gold-soft:#FBF2DF;
   /* The pale-badge background role, split out of --gold-soft so a dark
      theme can darken it without darkening the cream text that sits on
      the navy chrome. Identical value here, so light is unchanged. */
   --gold-bg:#FBF2DF;
   --red:#C0453B;
+  /* The background role of --red, split out for the same reason as
+     --ink-strong: white sits on it, so it must stay dark while the text
+     role lightens. Identical value here. */
+  --red-bg:#C0453B;
   --red-soft:#FBEBE9;
   --line:#DDE3EB;
   --card:#FFFFFF;
@@ -226,7 +241,7 @@ main{
   text-align:center;
 }
 .day-landing-card .glyph{font-size:32px;display:block;margin-bottom:10px;}
-.day-landing-card h2{margin:0 0 6px;font-size:18px;color:var(--green);}
+.day-landing-card h2{margin:0 0 6px;font-size:18px;color:var(--ink-strong);}
 .day-landing-card p{margin:0 0 20px;font-size:13px;color:var(--ink-soft);line-height:1.5;}
 .day-landing-actions{display:flex;flex-direction:column;gap:10px;}
 .mode-row{display:flex;gap:10px;}
@@ -270,7 +285,7 @@ main{
   font-family:var(--mono);
   font-size:26px;
   font-weight:700;
-  color:var(--green);
+  color:var(--ink-strong);
 }
 .stat-big .value.negative{color:var(--red);}
 
@@ -317,7 +332,7 @@ main{
   font-weight:700;
   font-size:13.5px;
 }
-.subtotal-row .val{font-family:var(--mono);color:var(--green);}
+.subtotal-row .val{font-family:var(--mono);color:var(--ink-strong);}
 
 .ticket-divider{
   position:relative;
@@ -353,7 +368,7 @@ main{
 }
 .btn-primary{background:var(--green);color:var(--gold-soft);}
 .btn-gold{background:var(--gold);color:var(--green);}
-.btn-ghost{background:transparent;color:var(--green);border:1px solid var(--line);}
+.btn-ghost{background:transparent;color:var(--ink-strong);border:1px solid var(--line);}
 .btn-danger{background:var(--red-soft);color:var(--red);}
 .btn-block{width:100%;}
 .btn-sm{padding:6px 10px;font-size:12px;border-radius:6px;}
@@ -418,7 +433,7 @@ main{
 .flag{
   font-size:11px;
   font-weight:800;
-  color:var(--green);
+  color:var(--ink-strong);
   background:var(--gold-bg);
   border-radius:5px;
   padding:1px 6px;
@@ -435,7 +450,7 @@ main{
   line-height:1.4;
   margin-right:4px;
 }
-.row-value{font-family:var(--mono);font-weight:700;color:var(--green);font-size:14px;flex:none;}
+.row-value{font-family:var(--mono);font-weight:700;color:var(--ink-strong);font-size:14px;flex:none;}
 .row-sub{
   display:flex;
   align-items:center;
@@ -536,7 +551,7 @@ main{
   margin-top:6px;
   font-size:12px;
   font-weight:700;
-  color:var(--green);
+  color:var(--ink-strong);
   background:var(--gold-bg);
   border-radius:6px;
   padding:5px 8px;
@@ -547,7 +562,7 @@ main{
 .ba-meta{margin-bottom:6px;}
 .ba-meta .ba-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
 .ba-meta .ba-name{font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;}
-.ba-meta .ba-value{font-family:var(--mono);font-weight:700;color:var(--green);}
+.ba-meta .ba-value{font-family:var(--mono);font-weight:700;color:var(--ink-strong);}
 .ba-meta .ba-book{font-family:var(--mono);font-size:12px;color:var(--ink-soft);margin-bottom:4px;}
 .ba-meta .ba-date{font-style:italic;font-size:12.5px;color:var(--ink-soft);margin:1px 0;}
 .ba-actions{margin-top:10px;border-top:1px solid var(--line);}
@@ -594,7 +609,7 @@ main{
   cursor:pointer;
   color:var(--ink);
 }
-.calc-grid button.op{background:var(--paper-dim);color:var(--green);}
+.calc-grid button.op{background:var(--paper-dim);color:var(--ink-strong);}
 .calc-grid button.eq{background:var(--gold);color:var(--green);grid-row:span 2;}
 .calc-grid button.clear{color:var(--red);}
 .calc-grid button:active{transform:scale(0.96);}
@@ -655,10 +670,10 @@ main{
 .flag.tier-30{background:#4A3324;color:#F5EAE0;}
 .flag.tier-20{background:#6B4A35;color:#FBF8F2;}
 .flag.tier-10{background:#93705A;color:#FFFFFF;}
-.flag.tier-5{background:#B8977F;color:#FFFFFF;}
+.flag.tier-5{background:#B8977F;color:#2E1D12;}
 .flag.tier-3{background:#D3BBA4;color:#2E1D12;}
 .flag.tier-2{background:#E6D6C3;color:#2E1D12;}
-.flag.tier-1{background:var(--gold-bg);color:var(--green);}
+.flag.tier-1{background:var(--gold-bg);color:var(--ink-strong);}
 
 /* ---------- Mode switch (Daily / Office) ---------- */
 .mode-switch{
@@ -791,14 +806,14 @@ table.data-table thead th.sorted::after{content:" \25BE";}
 table.data-table thead th.sorted-asc::after{content:" \25B4";}
 table.data-table tbody tr:active{background:var(--paper-dim);}
 table.data-table tbody tr.clickable{cursor:pointer;}
-table.data-table td.rank{font-family:var(--mono);font-weight:700;color:var(--gold);}
-table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(--green);}
+table.data-table td.rank{font-family:var(--mono);font-weight:700;color:var(--gold-ink);}
+table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(--ink-strong);}
 .badge-80{
   display:inline-block;
   font-size:9px;
   font-weight:800;
   color:#fff;
-  background:var(--red);
+  background:var(--red-bg);
   border-radius:4px;
   padding:1px 5px;
   margin-left:5px;
@@ -808,7 +823,7 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
   display:inline-block;
   font-size:9px;
   font-weight:800;
-  color:var(--green);
+  color:var(--ink-strong);
   background:var(--gold-bg);
   border-radius:4px;
   padding:1px 5px;
@@ -832,7 +847,7 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
 /* ---------- Progress bar (sold %) ---------- */
 .progress-track{width:70px;height:6px;border-radius:4px;background:var(--paper-dim);overflow:hidden;display:inline-block;vertical-align:middle;}
 .progress-fill{height:100%;background:var(--green);}
-.progress-fill.high{background:var(--red);}
+.progress-fill.high{background:var(--red-bg);}
 
 /* ---------- Wizard (Reconcile Scratchoff) ---------- */
 .wizard-progress{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;font-size:12px;color:var(--ink-soft);font-weight:700;}
@@ -846,11 +861,11 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
 .settlement-row:last-child{border-bottom:none;}
 .settlement-row .sr-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;}
 .settlement-row .sr-period{font-size:13px;font-weight:700;color:var(--ink);}
-.settlement-row .sr-amt{font-family:var(--mono);font-weight:700;font-size:15px;color:var(--green);}
+.settlement-row .sr-amt{font-family:var(--mono);font-weight:700;font-size:15px;color:var(--ink-strong);}
 .settlement-row .sr-sub{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-soft);font-family:var(--mono);}
 .settlement-row .sr-status{font-size:10px;text-transform:uppercase;font-weight:800;letter-spacing:0.3px;padding:2px 7px;border-radius:10px;}
 .settlement-row .sr-status.pending{background:var(--red-soft);color:var(--red);}
-.settlement-row .sr-status.settled{background:var(--gold-bg);color:var(--green);}
+.settlement-row .sr-status.settled{background:var(--gold-bg);color:var(--ink-strong);}
 
 @media print{
   header.app-head, nav.tabs, nav.office-tabs, .mode-switch, .action-bar, .list-toolbar, .filter-bar, .footer-note{display:none !important;}
@@ -959,7 +974,7 @@ table.data-table td .flag{margin-right:5px;}
   background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
   padding:28px 24px;max-width:360px;width:100%;
 }
-.login-card h1{font-size:18px;color:var(--green);margin:0 0 4px;}
+.login-card h1{font-size:18px;color:var(--ink-strong);margin:0 0 4px;}
 .login-card p{font-size:12.5px;color:var(--ink-soft);margin:0 0 18px;}
 .login-error{color:var(--red);font-size:12.5px;margin:0 0 10px;}
 
@@ -1007,7 +1022,7 @@ table.data-table td .flag{margin-right:5px;}
 
 .module-menu-list{display:flex;flex-direction:column;gap:2px;}
 .module-menu-list button{color:var(--ink);}
-.module-menu-list button.active{background:var(--paper-dim);color:var(--green);}
+.module-menu-list button.active{background:var(--paper-dim);color:var(--ink-strong);}
 
 
 
@@ -1130,7 +1145,7 @@ table.data-table td .flag{margin-right:5px;}
 
 /* ---------- Module body (non-lottery modules) ---------- */
 .module-body{max-width:1600px;margin:0 auto;padding:18px 16px 60px;}
-.module-title{font-size:20px;margin:0 0 14px;color:var(--green);letter-spacing:-0.3px;}
+.module-title{font-size:20px;margin:0 0 14px;color:var(--ink-strong);letter-spacing:-0.3px;}
 
 /* ---------- Stat tiles ---------- */
 .tiles{display:grid;gap:12px;margin-bottom:16px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));}
@@ -1166,7 +1181,7 @@ table.data-table td .flag{margin-right:5px;}
 .source-line{font-size:11.5px;color:var(--ink-soft);margin:0 0 14px;}
 .helper-inline{font-size:12px;color:var(--ink-soft);line-height:1.6;margin:10px 0 0;}
 .preview-box{border:1px solid var(--gold);background:var(--gold-bg);border-radius:8px;padding:12px 14px;margin-top:14px;}
-.preview-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px;color:var(--green);}
+.preview-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px;color:var(--ink-strong);}
 .candidate-list{margin:6px 0 0;padding-left:18px;font-size:11.5px;font-weight:400;line-height:1.6;}
 .token-box{
   display:block;font-family:var(--mono);font-size:11px;word-break:break-all;
@@ -1175,7 +1190,7 @@ table.data-table td .flag{margin-right:5px;}
 .how-list{margin:0;padding-left:20px;font-size:13px;line-height:1.7;color:var(--ink);}
 .how-list li{margin-bottom:9px;}
 .count-pill{
-  font-family:var(--mono);font-size:11px;font-weight:700;color:var(--green);
+  font-family:var(--mono);font-size:11px;font-weight:700;color:var(--ink-strong);
   background:var(--gold-bg);border-radius:20px;padding:1px 7px;margin-left:5px;
 }
 .pill-tabs button.active .count-pill{background:rgba(255,255,255,0.25);color:#fff;}
@@ -1238,7 +1253,7 @@ table.data-table td .flag{margin-right:5px;}
 .finding-title{font-size:13px;font-weight:700;color:var(--ink);}
 .finding-detail{font-size:12.5px;color:var(--ink-soft);line-height:1.55;margin-top:2px;}
 /* The action is the reason the finding exists — give it the accent. */
-.finding-action{font-size:12.5px;font-weight:700;color:var(--green);margin-top:5px;}
+.finding-action{font-size:12.5px;font-weight:700;color:var(--ink-strong);margin-top:5px;}
 .finding-critical{border-left-color:var(--red);background:var(--red-soft);}
 .finding-critical .finding-title{color:var(--red);}
 .finding-warning{border-left-color:var(--gold);background:var(--gold-bg);}
@@ -1428,7 +1443,7 @@ table.data-table td .flag{margin-right:5px;}
 }
 
 .one-tap-note{
-  text-align:center;font-weight:700;color:var(--green);
+  text-align:center;font-weight:700;color:var(--ink-strong);
   background:var(--gold-bg);border-radius:10px;padding:10px 12px;margin-top:4px;
 }
 .dest-btn:disabled{opacity:0.55;cursor:progress;}
@@ -1456,7 +1471,7 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
    on the row, because its dollars deliberately don't reach the cash totals. */
 .badge-free{
   margin-left:5px;padding:1px 5px;border-radius:4px;
-  background:var(--gold-bg);color:var(--green);
+  background:var(--gold-bg);color:var(--ink-strong);
   font-size:9px;font-weight:800;letter-spacing:.04em;vertical-align:middle;
 }
 
@@ -1486,7 +1501,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   font-size:9.5px;font-weight:700;
 }
 .loc-safe{background:var(--green);color:var(--gold-soft);}
-.loc-free{background:var(--gold-bg);color:var(--green);}
+.loc-free{background:var(--gold-bg);color:var(--ink-strong);}
 .loc-vending{background:#E3ECF7;color:var(--green-soft);}
 
 /* Report saves on a button, not on every keystroke. */
@@ -1498,7 +1513,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 }
 .save-bar.dirty{border-color:var(--gold);background:var(--gold-bg);}
 .save-note{font-size:12px;color:var(--ink-soft);}
-.save-bar.dirty .save-note{color:var(--green);font-weight:700;}
+.save-bar.dirty .save-note{color:var(--ink-strong);font-weight:700;}
 
 /* Close of day. */
 .finish-bar{
@@ -1507,7 +1522,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 }
 .manual-chip{
   padding:4px 10px;border-radius:999px;
-  background:var(--gold-bg);color:var(--green);
+  background:var(--gold-bg);color:var(--ink-strong);
   font-size:12px;font-weight:700;
 }
 .finish-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px;}
@@ -1538,7 +1553,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   border:1px solid var(--gold);border-radius:var(--radius);background:var(--gold-bg);
 }
 .scan-book-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-soft);}
-.scan-book strong{font-family:var(--mono);font-size:17px;color:var(--green);}
+.scan-book strong{font-family:var(--mono);font-size:17px;color:var(--ink-strong);}
 
 /* ---------- Staff (Setup > Staff) ---------- */
 .role-chip{
@@ -1581,7 +1596,7 @@ tr.row-soldout .book-cell{opacity:.75;}
   font-size:10.5px;font-weight:700;
 }
 .chip button{background:none;border:none;cursor:pointer;color:inherit;font-size:10px;padding:0;line-height:1;}
-.chip-due{background:var(--gold-bg);color:var(--green);}
+.chip-due{background:var(--gold-bg);color:var(--ink-strong);}
 .chip-unread{background:var(--gold);color:var(--green);margin-left:0;margin-right:6px;}
 .chip-record{background:var(--green);color:var(--gold-soft);margin-left:0;}
 .chip-file{background:var(--paper-dim);color:var(--ink);margin-left:0;}
@@ -1766,7 +1781,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list .nav-group + .nav-group{margin-top:16px;}
 .module-menu-list .nav-group-label{color:var(--ink-soft);}
 .module-menu-list .nav-group-blurb{color:var(--ink-soft);opacity:.7;}
-.module-menu-list button.active{background:var(--gold-bg);color:var(--green);font-weight:700;}
+.module-menu-list button.active{background:var(--gold-bg);color:var(--ink-strong);font-weight:700;}
 
 
 /* ============================================================
@@ -1806,7 +1821,13 @@ tr.row-soldout .book-cell{opacity:.75;}
     --gold-soft:#F7EFE0;
     --gold-bg:#2E2615;
   
-    --red:#E8938A;
+    /* Strong text on a surface. --green keeps the chrome-background role and
+     goes darker; this goes light, which is the whole point of the split. */
+  --ink-strong:#F2F7FD;
+  --red:#E8938A;
+  --red-bg:#8E2F27;
+  --gold-ink:#E7B65C;
+
     --red-soft:#3A1B17;
   
     /* --- The restyle, dark only. Light is untouched. --- */
@@ -1858,6 +1879,9 @@ tr.row-soldout .book-cell{opacity:.75;}
     .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
     .overlay{background:rgba(3,7,13,.72);}
     .card-head{background:transparent;}
+  /* A hardcoded pale-blue chip: the one light surface left on a dark card. */
+  .loc-vending{background:var(--paper-dim);color:var(--ink);}
+
   }
 }
 
@@ -1885,7 +1909,13 @@ tr.row-soldout .book-cell{opacity:.75;}
   --gold-soft:#F7EFE0;
   --gold-bg:#2E2615;
 
+  /* Strong text on a surface. --green keeps the chrome-background role and
+     goes darker; this goes light, which is the whole point of the split. */
+  --ink-strong:#F2F7FD;
   --red:#E8938A;
+  --red-bg:#8E2F27;
+  --gold-ink:#E7B65C;
+
   --red-soft:#3A1B17;
 
   /* --- The restyle, dark only. Light is untouched. --- */
@@ -1937,4 +1967,16 @@ tr.row-soldout .book-cell{opacity:.75;}
   .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
   .overlay{background:rgba(3,7,13,.72);}
   .card-head{background:transparent;}
+  /* A hardcoded pale-blue chip: the one light surface left on a dark card. */
+  .loc-vending{background:var(--paper-dim);color:var(--ink);}
+
 }
+
+/* The Day / Night / Auto switch. Three columns rather than the layout
+   switch's two, and it sits on the navy chrome in every placement — so it
+   keeps the chrome's cream-on-navy colouring in both themes. */
+.theme-toggle{grid-template-columns:repeat(3,1fr);}
+.side-nav-footer .theme-toggle{align-self:stretch;display:grid;grid-template-columns:repeat(3,1fr);}
+.module-menu-list ~ div .theme-toggle{background:rgba(22,36,58,0.08);}
+.module-menu-list ~ div .theme-toggle button{color:var(--ink-soft);}
+.module-menu-list ~ div .theme-toggle button.on{background:var(--gold);color:var(--green);}
