@@ -1718,3 +1718,47 @@ tr.row-soldout .book-cell{opacity:.75;}
   .lotto-lane{grid-template-columns:52px 1fr;}
   .lotto-lane-tiles{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}
 }
+
+/* ---------------------------------------------------------
+   Grouped navigation.
+
+   Nineteen modules in one flat column read as complexity whatever is in
+   them. The grouping is the substance; everything below is just making the
+   hierarchy visible — a quiet section label, real space between groups, and
+   an active state you can find without hunting.
+
+   Restraint is the point. One accent colour, used once, on the thing you
+   are currently looking at.
+--------------------------------------------------------- */
+.side-nav{width:238px;}
+.nav-group{display:flex;flex-direction:column;gap:1px;}
+.nav-group + .nav-group{margin-top:18px;}
+.nav-group-head{padding:0 10px 7px;}
+.nav-group-label{
+  display:block;font-size:10.5px;font-weight:800;letter-spacing:.9px;
+  text-transform:uppercase;color:rgba(247,244,236,0.52);
+}
+.nav-group-blurb{
+  display:block;font-size:10px;line-height:1.35;margin-top:2px;
+  color:rgba(247,244,236,0.3);
+}
+
+/* The active row: an accent rail rather than a filled block. A solid slab of
+   colour shouts; a rail tells you where you are and then gets out of the
+   way. */
+.side-nav button{
+  position:relative;transition:background .12s ease,color .12s ease;
+}
+.side-nav button:hover:not(.active){background:rgba(247,244,236,0.07);color:var(--gold-soft);}
+.side-nav button.active{background:rgba(247,244,236,0.10);color:#fff;font-weight:700;}
+.side-nav button.active::before{
+  content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;
+  border-radius:0 3px 3px 0;background:var(--gold);
+}
+
+/* The module sheet on small screens uses the same grouping, on paper rather
+   than on the dark rail. */
+.module-menu-list .nav-group + .nav-group{margin-top:16px;}
+.module-menu-list .nav-group-label{color:var(--ink-soft);}
+.module-menu-list .nav-group-blurb{color:var(--ink-soft);opacity:.7;}
+.module-menu-list button.active{background:var(--gold-soft);color:var(--green);font-weight:700;}

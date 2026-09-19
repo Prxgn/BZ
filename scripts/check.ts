@@ -11,6 +11,7 @@ import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib/tax/rates";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
+import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -885,6 +886,43 @@ section("Lottery display board");
   const panel = readFileSync(join(findRoot(), "components/lottery/DisplayPanel.tsx"), "utf8");
   eq("the display panel unwraps rows", /\{\s*rows\s*\}\s*=|body\.rows/.test(panel), true);
   eq("the display panel unwraps row", /\{\s*row\s*\}\s*=/.test(panel), true);
+}
+
+/* ---------------------------------------------------------
+   1a20a. The module list is grouped, not a wall
+--------------------------------------------------------- */
+section("Module grouping");
+
+{
+  const ids = new Set(MODULE_GROUPS.map((g) => g.id));
+  eq("there are a handful of groups, not one per module", MODULE_GROUPS.length >= 3 && MODULE_GROUPS.length <= 6, true);
+  eq("group ids are unique", ids.size, MODULE_GROUPS.length);
+
+  // A module with no group, or a typo'd one, would simply vanish from the
+  // sidebar — it renders by walking the groups, not the module list.
+  for (const m of MODULES) {
+    eq(`${m.label} belongs to a real group`, ids.has(m.group), true);
+  }
+  const placed = MODULE_GROUPS.flatMap((g) => MODULES.filter((m) => m.group === g.id));
+  eq("every module appears exactly once when rendered by group", placed.length, MODULES.length);
+
+  // An empty heading reads as something broken rather than something absent.
+  for (const g of MODULE_GROUPS) {
+    eq(`the "${g.label}" group has modules in it`, MODULES.some((m) => m.group === g.id), true);
+  }
+
+  // The horizontal bar renders MODULES flat, so the array itself has to be in
+  // group order or the two layouts disagree about where things live.
+  const seen: string[] = [];
+  for (const m of MODULES) if (seen[seen.length - 1] !== m.group) seen.push(m.group);
+  eq("MODULES is stored in group order", seen.length, MODULE_GROUPS.length);
+  eq("and in the same order as the groups", seen.join(","), MODULE_GROUPS.map((g) => g.id).join(","));
+
+  // A clerk sees a fraction of these. Whatever they see must still be
+  // reachable — at least one group with something in it.
+  const clerkGroups = MODULE_GROUPS.filter((g) => MODULES.some((m) => m.group === g.id && canSeeModule("CLERK", m.id)));
+  eq("a clerk still sees at least one group", clerkGroups.length > 0, true);
+  eq("and the modules a clerk can open are all grouped", MODULES.filter((m) => canSeeModule("CLERK", m.id)).every((m) => ids.has(m.group)), true);
 }
 
 /* ---------------------------------------------------------

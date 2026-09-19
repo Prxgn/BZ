@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
 import { Overlay, Toast } from "./primitives";
-import { MODULES } from "@/lib/lottery/modules";
+import { MODULE_GROUPS, MODULES } from "@/lib/lottery/modules";
 import { canSeeModule } from "@/lib/auth/policy";
 import { LockedModule } from "../modules/LockedModule";
 import { logout } from "@/lib/lottery/client";
@@ -26,30 +26,52 @@ function NavButtons({
   onSelect,
   role,
   badges,
+  grouped = false,
 }: {
   selected: string;
   onSelect: (id: string) => void;
   role: "OWNER" | "CLERK";
   badges?: Record<string, number>;
+  /** Sidebar and menu render section headings; the horizontal bar can't. */
+  grouped?: boolean;
 }) {
+  const button = (m: (typeof MODULES)[number]) => {
+    const locked = !canSeeModule(role, m.id);
+    const badge = badges?.[m.id] ?? 0;
+    return (
+      <button
+        key={m.id}
+        className={`${selected === m.id ? "active" : ""}${locked ? " nav-locked" : ""}`}
+        onClick={() => onSelect(m.id)}
+        title={locked ? `${m.label} is manager-only` : undefined}
+      >
+        {m.label}
+        {/* A task nobody knows about is the same as no task at all, so the
+            count has to be visible without opening anything. */}
+        {badge > 0 && <span className="nav-badge">{badge}</span>}
+        {locked && <span className="nav-lock" aria-label="locked">&#128274;</span>}
+      </button>
+    );
+  };
+
+  if (!grouped) return <>{MODULES.map(button)}</>;
+
+  // Headings only where there is something under them. A clerk sees a
+  // fraction of these modules, and an empty "Stock" heading would read as
+  // something broken rather than something withheld.
   return (
     <>
-      {MODULES.map((m) => {
-        const locked = !canSeeModule(role, m.id);
-        const badge = badges?.[m.id] ?? 0;
+      {MODULE_GROUPS.map((g) => {
+        const mine = MODULES.filter((m) => m.group === g.id && canSeeModule(role, m.id));
+        if (mine.length === 0) return null;
         return (
-          <button
-            key={m.id}
-            className={`${selected === m.id ? "active" : ""}${locked ? " nav-locked" : ""}`}
-            onClick={() => onSelect(m.id)}
-            title={locked ? `${m.label} is manager-only` : undefined}
-          >
-            {m.label}
-            {/* A task nobody knows about is the same as no task at all, so the
-                count has to be visible without opening anything. */}
-            {badge > 0 && <span className="nav-badge">{badge}</span>}
-            {locked && <span className="nav-lock" aria-label="locked">&#128274;</span>}
-          </button>
+          <div className="nav-group" key={g.id}>
+            <div className="nav-group-head">
+              <span className="nav-group-label">{g.label}</span>
+              <span className="nav-group-blurb">{g.blurb}</span>
+            </div>
+            {mine.map(button)}
+          </div>
         );
       })}
     </>
@@ -219,7 +241,7 @@ export function AppShell({
       {layout === "sidebar" ? (
         <nav className="side-nav">
           <div className="side-nav-title">Modules</div>
-          <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} />
+          <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} grouped />
           <div className="side-nav-footer">
             {layoutToggle}
             {signedIn}
@@ -262,6 +284,7 @@ export function AppShell({
       <Overlay open={menuOpen} onClose={() => setMenuOpen(false)} title="Modules">
         <div className="module-menu-list">
           <NavButtons
+            grouped
             role={role}
             badges={{ inbox: inboxCount }}
             selected={selected}
