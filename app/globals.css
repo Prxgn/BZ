@@ -5,6 +5,11 @@
    #D9A441 fails contrast and goes muddy on a cheap store monitor. */
 :root{
   --paper:#F4F6F9;
+  /* The recessed fill inside a card — inputs, sheets, wells. Same value
+     as --paper here, but they part company in the dark theme: the page
+     ground has to be the darkest surface, while a fill sitting ON a card
+     has to stay close to it or it reads as a hole punched through. */
+  --sunken:#F4F6F9;
   --paper-dim:#E8EDF3;
   --ink:#16243A;
   --ink-soft:#5A6B82;
@@ -35,7 +40,10 @@
   --red-soft:#FBEBE9;
   --line:#DDE3EB;
   --card:#FFFFFF;
-  color-scheme:light dark;
+  /* Native controls and scrollbars follow the APP's theme, not the OS —
+     the app no longer switches on its own, so 'light dark' here would
+     leave a light page wearing dark scrollbars. */
+  color-scheme:light;
   --radius:10px;
   --mono: var(--font-mono), ui-monospace, "SF Mono", Consolas, monospace;
   --sans: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -308,7 +316,7 @@ main{
   border:1px solid var(--line);
   border-radius:6px;
   padding:7px 8px;
-  background:var(--paper);
+  background:var(--sunken);
   color:var(--ink);
 }
 .field-row input:focus{outline:none;border-color:var(--gold);background:var(--card);}
@@ -347,7 +355,7 @@ main{
   top:-7px;
   width:14px;height:14px;
   border-radius:50%;
-  background:var(--paper);
+  background:var(--sunken);
   border:1px solid var(--line);
 }
 .ticket-divider::before{left:-19px;}
@@ -394,7 +402,7 @@ main{
   padding:7px 10px;
   border-radius:6px;
   border:1px solid var(--line);
-  background:var(--paper);
+  background:var(--sunken);
 }
 .list-toolbar select{
   font-family:var(--sans);
@@ -402,7 +410,7 @@ main{
   padding:6px 8px;
   border-radius:6px;
   border:1px solid var(--line);
-  background:var(--paper);
+  background:var(--sunken);
   color:var(--ink);
 }
 .row-list{list-style:none;margin:0;padding:0;}
@@ -477,7 +485,7 @@ main{
   border:1px solid var(--line);
   border-radius:5px;
   padding:4px 3px;
-  background:var(--paper);
+  background:var(--sunken);
 }
 .row-meta-inputs input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .chevron{
@@ -515,7 +523,7 @@ main{
 }
 .overlay.open{display:flex;}
 .sheet{
-  background:var(--paper);
+  background:var(--sunken);
   width:100%;
   max-width:640px;
   border-radius:16px 16px 0 0;
@@ -527,7 +535,7 @@ main{
 .sheet-head{
   display:flex;align-items:center;justify-content:space-between;
   padding:16px 16px 8px;
-  position:sticky;top:0;background:var(--paper);
+  position:sticky;top:0;background:var(--sunken);
 }
 .sheet-head h2{margin:0;font-size:16px;}
 .sheet-body{padding:4px 16px 24px;}
@@ -839,7 +847,7 @@ table.data-table tfoot td{font-weight:700;background:var(--paper-dim);color:var(
   padding:6px 8px;
   border-radius:6px;
   border:1px solid var(--line);
-  background:var(--paper);
+  background:var(--sunken);
   color:var(--ink);
 }
 .filter-bar label.chk{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-soft);}
@@ -890,7 +898,7 @@ table.data-table th.left, table.data-table td.left{text-align:left;}
 table#safeTable{min-width:0;}
 table.data-table td input[type=number]{
   width:58px;font-family:var(--mono);font-size:12.5px;text-align:right;
-  border:1px solid var(--line);border-radius:5px;padding:4px 5px;background:var(--paper);color:var(--ink);
+  border:1px solid var(--line);border-radius:5px;padding:4px 5px;background:var(--sunken);color:var(--ink);
 }
 table.data-table td input[type=number]:focus{outline:none;border-color:var(--gold);background:var(--card);}
 table.data-table td .chevron{padding:2px 7px;font-size:14px;}
@@ -905,7 +913,7 @@ table.data-table td .flag{margin-right:5px;}
 .slot-input{
   width:38px;font-family:var(--mono);font-size:12.5px;text-align:center;
   border:1px solid var(--line);border-radius:5px;padding:4px 3px;
-  background:var(--paper);color:var(--ink);
+  background:var(--sunken);color:var(--ink);
 }
 .slot-input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .slot-input::placeholder{color:var(--ink-soft);opacity:.55;}
@@ -968,7 +976,7 @@ table.data-table td .flag{margin-right:5px;}
 /* Auth / locked-module screens */
 .login-shell{
   min-height:100vh;display:flex;align-items:center;justify-content:center;
-  background:var(--paper);padding:24px;
+  background:var(--sunken);padding:24px;
 }
 .login-card{
   background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
@@ -1175,7 +1183,7 @@ table.data-table td .flag{margin-right:5px;}
 .pos-textarea{
   width:100%;font-family:var(--mono);font-size:12px;line-height:1.5;
   border:1px solid var(--line);border-radius:8px;padding:10px;
-  background:var(--paper);color:var(--ink);resize:vertical;
+  background:var(--sunken);color:var(--ink);resize:vertical;
 }
 .pos-textarea:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .source-line{font-size:11.5px;color:var(--ink-soft);margin:0 0 14px;}
@@ -1220,7 +1228,7 @@ table.data-table td .flag{margin-right:5px;}
 .form-field input, .form-field select{
   font-family:var(--sans);font-size:13px;
   border:1px solid var(--line);border-radius:8px;padding:8px 10px;
-  background:var(--paper);color:var(--ink);width:100%;
+  background:var(--sunken);color:var(--ink);width:100%;
 }
 .form-field input[type=number]{font-family:var(--mono);}
 .form-field input:focus, .form-field select:focus{outline:none;border-color:var(--gold);background:var(--card);}
@@ -1239,7 +1247,7 @@ table.data-table td .flag{margin-right:5px;}
 .line-row select, .line-row input{
   font-family:var(--sans);font-size:13px;
   border:1px solid var(--line);border-radius:7px;padding:7px 9px;
-  background:var(--paper);color:var(--ink);width:100%;
+  background:var(--sunken);color:var(--ink);width:100%;
 }
 .line-row input{font-family:var(--mono);text-align:right;}
 .line-row select:focus, .line-row input:focus{outline:none;border-color:var(--gold);background:var(--card);}
@@ -1569,7 +1577,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .staff-reset input{
   flex:1;min-width:180px;
   border:1px solid var(--line);border-radius:6px;padding:7px 8px;
-  background:var(--paper);color:var(--ink);font-size:13px;
+  background:var(--sunken);color:var(--ink);font-size:13px;
 }
 .staff-reset input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .staff-form{display:flex;flex-direction:column;gap:10px;width:100%;}
@@ -1602,7 +1610,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .chip-file{background:var(--paper-dim);color:var(--ink);margin-left:0;}
 
 /* ---- composer ---- */
-.composer{border:1px solid var(--line);border-radius:var(--radius);padding:10px;background:var(--paper);}
+.composer{border:1px solid var(--line);border-radius:var(--radius);padding:10px;background:var(--sunken);}
 .composer textarea{
   width:100%;border:1px solid var(--line);border-radius:6px;padding:8px;
   font-family:var(--sans);font-size:13.5px;color:var(--ink);background:var(--card);resize:vertical;
@@ -1783,162 +1791,70 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list .nav-group-blurb{color:var(--ink-soft);opacity:.7;}
 .module-menu-list button.active{background:var(--gold-bg);color:var(--ink-strong);font-weight:700;}
 
-
 /* ============================================================
-   DARK THEME
+   NIGHT THEME
    ------------------------------------------------------------
-   The light theme above is untouched — every rule in this
-   section is scoped to a dark root, so a store on a light
-   monitor sees exactly what it saw yesterday.
+   Applied only when someone turns it on — there is no
+   prefers-color-scheme rule here on purpose. A back office that
+   changed appearance on its own because the monitor rolled over
+   at sunset would be worse than one that never offered it.
+   Light is the default and is untouched.
 
-   Two selectors carry identical bodies: the OS preference, and
-   an explicit data-theme="dark" for a toggle. The guard on the
-   first lets an explicit light choice beat a dark OS. A check
-   in scripts/check.ts asserts the two bodies stay identical.
+   The ordering rule this palette exists to satisfy: the page
+   ground is the FLOOR, and nothing that sits on a card may be
+   darker than the card. The first attempt inverted that — the
+   ground and the chrome went near-black, so every input and the
+   totals band read as a hole punched through the card they sat
+   on. Luminance runs paper < card < chrome < sunken < dim.
    ============================================================ */
-@media (prefers-color-scheme: dark){
-:root:not([data-theme="light"]){
-    /* Ground and cards. In a dark theme elevation reads as a LIGHTER
-       surface, not a heavier shadow, so the ground sits below the cards and
-       the navy chrome sits below both — that is what separates the rail from
-       the page without a border. */
-    --paper:#0B121C;
-    --paper-dim:#18253A;
-    --card:#131F2E;
-    --line:#27374F;
-  
-    --ink:#E9EFF6;
-    --ink-soft:#93A7BE;
-  
-    --green:#070C14;
-    --green-soft:#1D2E49;
-  
-    /* The ochre lifts on a dark ground; at #D9A441 it muddies. --gold-soft
-       stays light because it is the cream TEXT on the navy chrome, which is
-       dark in both themes. The badge grounds it used to double as now live
-       on --gold-bg. */
-    --gold:#E7B65C;
-    --gold-soft:#F7EFE0;
-    --gold-bg:#2E2615;
-  
-    /* Strong text on a surface. --green keeps the chrome-background role and
-     goes darker; this goes light, which is the whole point of the split. */
-  --ink-strong:#F2F7FD;
-  --red:#E8938A;
-  --red-bg:#8E2F27;
-  --gold-ink:#E7B65C;
-
-    --red-soft:#3A1B17;
-  
-    /* --- The restyle, dark only. Light is untouched. --- */
-  
-    /* One lift, spent once: the card holding the day's answer. Everything
-       else stays flush. Elevation on every card is elevation on nothing. */
-    .card:has(.stat-big){
-      background:#172437;
-      border-color:transparent;
-      box-shadow:0 1px 2px rgba(0,0,0,.5),0 18px 40px -22px rgba(0,0,0,.9);
-    }
-    .card:has(.stat-big) .stat-big{padding:20px 18px 6px;}
-  
-    /* A real scale. The gap between a 13px label and a 26px figure was
-       carrying the whole hierarchy; the figure now carries it instead. */
-    .stat-big .value{font-size:42px;font-weight:800;letter-spacing:-2.2px;line-height:1;}
-    .stat-big .label{font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;}
-  
-    /* Hairlines, not dashes. A dashed rule reads unfinished however good
-       everything around it is. */
-    .field-row{border-bottom:1px solid var(--line);padding:9px 0;}
-  
-    /* Inputs worth touching: a focus halo rather than a border colour swap. */
-    .field-row input[type=number],.field-row input[type=text],
-    table.data-table td input[type=number],.slot-input,
-    .form-field input,.form-field select,.composer textarea{
-      border-radius:8px;
-      transition:box-shadow .12s ease,border-color .12s ease,background .12s ease;
-    }
-    .field-row input:focus,table.data-table td input[type=number]:focus,
-    .slot-input:focus,.form-field input:focus,.form-field select:focus{
-      border-color:var(--gold);
-      box-shadow:0 0 0 3px rgba(231,182,92,.24);
-    }
-  
-    /* Table rhythm: a quiet header, banded rows, and a footer that closes the
-       column instead of repeating the header's fill. */
-    table.data-table thead th{background:transparent;border-bottom:1.5px solid var(--line);letter-spacing:1px;}
-    table.data-table tbody tr:nth-child(even){background:rgba(255,255,255,.022);}
-    table.data-table tbody tr:hover{background:rgba(231,182,92,.07);}
-    table.data-table tfoot td{background:transparent;border-top:2px solid var(--gold);color:var(--ink);}
-  
-    /* The totals line reads as a conclusion. */
-    .subtotal-row{border-top:2px solid var(--line);margin-top:6px;padding-top:11px;}
-    .subtotal-row .val{font-size:19px;font-weight:800;letter-spacing:-.7px;color:var(--ink);}
-  
-    /* Colour that only worked on white. */
-    .flag.tier-1{background:var(--gold-bg);color:var(--gold);}
-    .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
-    .overlay{background:rgba(3,7,13,.72);}
-    .card-head{background:transparent;}
-  /* A hardcoded pale-blue chip: the one light surface left on a dark card. */
-  .loc-vending{background:var(--paper-dim);color:var(--ink);}
-
-  }
-}
-
 :root[data-theme="dark"]{
-  /* Ground and cards. In a dark theme elevation reads as a LIGHTER
-     surface, not a heavier shadow, so the ground sits below the cards and
-     the navy chrome sits below both — that is what separates the rail from
-     the page without a border. */
-  --paper:#0B121C;
-  --paper-dim:#18253A;
-  --card:#131F2E;
-  --line:#27374F;
+  color-scheme:dark;
+
+  /* Surfaces, darkest first. */
+  --paper:#0A101A;
+  --card:#151F30;
+  --green:#16243A;
+  --sunken:#1B2738;
+  --paper-dim:#1F2B3E;
+  --green-soft:#24395B;
+  --line:#2C3C56;
 
   --ink:#E9EFF6;
-  --ink-soft:#93A7BE;
-
-  --green:#070C14;
-  --green-soft:#1D2E49;
+  --ink-soft:#9AAEC5;
+  --ink-strong:#F2F7FD;
 
   /* The ochre lifts on a dark ground; at #D9A441 it muddies. --gold-soft
      stays light because it is the cream TEXT on the navy chrome, which is
-     dark in both themes. The badge grounds it used to double as now live
-     on --gold-bg. */
+     dark in both themes. */
   --gold:#E7B65C;
   --gold-soft:#F7EFE0;
-  --gold-bg:#2E2615;
-
-  /* Strong text on a surface. --green keeps the chrome-background role and
-     goes darker; this goes light, which is the whole point of the split. */
-  --ink-strong:#F2F7FD;
-  --red:#E8938A;
-  --red-bg:#8E2F27;
+  --gold-bg:#33290F;
   --gold-ink:#E7B65C;
 
+  --red:#E8938A;
+  --red-bg:#8E2F27;
   --red-soft:#3A1B17;
 
-  /* --- The restyle, dark only. Light is untouched. --- */
+  /* --- The restyle. --- */
 
-  /* One lift, spent once: the card holding the day's answer. Everything
-     else stays flush. Elevation on every card is elevation on nothing. */
+  /* One lift, spent once: the card holding the day's answer. */
   .card:has(.stat-big){
-    background:#172437;
+    background:#1C2A3E;
     border-color:transparent;
     box-shadow:0 1px 2px rgba(0,0,0,.5),0 18px 40px -22px rgba(0,0,0,.9);
   }
   .card:has(.stat-big) .stat-big{padding:20px 18px 6px;}
 
   /* A real scale. The gap between a 13px label and a 26px figure was
-     carrying the whole hierarchy; the figure now carries it instead. */
+     carrying the whole hierarchy; the figure now carries it. */
   .stat-big .value{font-size:42px;font-weight:800;letter-spacing:-2.2px;line-height:1;}
   .stat-big .label{font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;}
 
-  /* Hairlines, not dashes. A dashed rule reads unfinished however good
-     everything around it is. */
+  /* Hairlines, not dashes. */
   .field-row{border-bottom:1px solid var(--line);padding:9px 0;}
 
-  /* Inputs worth touching: a focus halo rather than a border colour swap. */
+  /* Inputs read as soft wells, not holes: a fill slightly lighter than the
+     card it sits on, and a focus halo rather than a border-colour swap. */
   .field-row input[type=number],.field-row input[type=text],
   table.data-table td input[type=number],.slot-input,
   .form-field input,.form-field select,.composer textarea{
@@ -1951,8 +1867,7 @@ tr.row-soldout .book-cell{opacity:.75;}
     box-shadow:0 0 0 3px rgba(231,182,92,.24);
   }
 
-  /* Table rhythm: a quiet header, banded rows, and a footer that closes the
-     column instead of repeating the header's fill. */
+  /* Table rhythm. */
   table.data-table thead th{background:transparent;border-bottom:1.5px solid var(--line);letter-spacing:1px;}
   table.data-table tbody tr:nth-child(even){background:rgba(255,255,255,.022);}
   table.data-table tbody tr:hover{background:rgba(231,182,92,.07);}
@@ -1967,16 +1882,37 @@ tr.row-soldout .book-cell{opacity:.75;}
   .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
   .overlay{background:rgba(3,7,13,.72);}
   .card-head{background:transparent;}
-  /* A hardcoded pale-blue chip: the one light surface left on a dark card. */
   .loc-vending{background:var(--paper-dim);color:var(--ink);}
-
 }
 
-/* The Day / Night / Auto switch. Three columns rather than the layout
-   switch's two, and it sits on the navy chrome in every placement — so it
+/* The Night switch. A switch, not a cycle — one setting that is on or off,
+   which is what it is. It sits on the navy chrome in every placement, so it
    keeps the chrome's cream-on-navy colouring in both themes. */
-.theme-toggle{grid-template-columns:repeat(3,1fr);}
-.side-nav-footer .theme-toggle{align-self:stretch;display:grid;grid-template-columns:repeat(3,1fr);}
-.module-menu-list ~ div .theme-toggle{background:rgba(22,36,58,0.08);}
-.module-menu-list ~ div .theme-toggle button{color:var(--ink-soft);}
-.module-menu-list ~ div .theme-toggle button.on{background:var(--gold);color:var(--green);}
+.night-switch{
+  display:inline-flex;align-items:center;gap:8px;
+  background:transparent;border:0;cursor:pointer;padding:4px 2px;
+  font-family:var(--sans);font-size:11px;font-weight:700;letter-spacing:0.3px;
+  color:rgba(247,244,236,0.72);
+}
+.night-switch:hover{color:var(--gold-soft);}
+.night-switch:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px;}
+.night-track{
+  position:relative;flex:none;width:30px;height:17px;border-radius:999px;
+  background:rgba(247,244,236,0.18);transition:background .15s ease;
+}
+.night-knob{
+  position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
+  background:var(--gold-soft);transition:transform .15s ease;
+}
+.night-switch.on .night-track{background:var(--gold);}
+.night-switch.on .night-knob{transform:translateX(13px);background:var(--green);}
+.night-switch.on{color:var(--gold-soft);}
+.side-nav-footer .night-switch{align-self:flex-start;margin-bottom:10px;}
+/* On the module sheet it sits on paper rather than on the rail. */
+.module-menu-list ~ div .night-switch{color:var(--ink-soft);}
+.module-menu-list ~ div .night-track{background:rgba(22,36,58,0.18);}
+.module-menu-list ~ div .night-knob{background:var(--card);}
+.module-menu-list ~ div .night-switch.on{color:var(--ink);}
+@media (prefers-reduced-motion: reduce){
+  .night-track,.night-knob{transition:none;}
+}

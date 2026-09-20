@@ -2,33 +2,29 @@
 
 import { useSyncExternalStore } from "react";
 
-// Day / Night / Auto.
+// One switch: Night, on or off.
 //
-// Auto is the default and follows the monitor, which is right for most
-// stores — but a back office is used at 2am on a screen somebody set to
-// light years ago and never touched, so the choice has to be available
-// without leaving the app.
+// Not a three-way Auto / Day / Night, and deliberately not tied to the
+// monitor's own light-dark schedule. A back office that changed appearance
+// by itself because the screen rolled over at sunset would be worse than
+// one that never offered a dark theme — so this stays exactly where it is
+// put, on this browser, until somebody moves it.
 //
-// The attribute this writes is the one the stylesheet's dark block keys on,
+// The attribute it writes is the one the stylesheet's night block keys on,
 // and it is read back before first paint by the inline script in
-// app/layout.tsx. Without that script a saved choice would flash the other
-// theme on every page load.
-
-export type ThemeChoice = "auto" | "light" | "dark";
+// app/layout.tsx.
 
 const KEY = "theme";
-// Dispatched on this tab when the choice changes. The browser's own
-// "storage" event only fires in OTHER tabs, so without this the buttons in
-// the tab you clicked would not update.
+// The browser's own "storage" event fires only in OTHER tabs, so without
+// this the switch in the tab you clicked would not update itself.
 const CHANGED = "ticketledger:themechange";
 
-function read(): ThemeChoice {
+function isNight(): boolean {
   try {
-    const v = localStorage.getItem(KEY);
-    return v === "dark" || v === "light" ? v : "auto";
+    return localStorage.getItem(KEY) === "dark";
   } catch {
-    // Private browsing, or site data blocked. Auto is a fine answer.
-    return "auto";
+    // Private browsing, or site data blocked. Light is a fine answer.
+    return false;
   }
 }
 
@@ -41,21 +37,20 @@ function subscribe(onChange: () => void) {
   };
 }
 
-// The server has no localStorage, so it renders "auto" and the client
-// corrects it. Read through useSyncExternalStore rather than an effect: it
-// is the API built for client-only state, it takes a server snapshot so
-// there is no hydration mismatch to suppress, and the "storage" listener
-// means a store running two terminals keeps them in step.
+// Read through useSyncExternalStore rather than an effect: it takes a server
+// snapshot, so there is no hydration mismatch to suppress, and the storage
+// listener keeps a store running two terminals in step.
 export function ThemeToggle() {
-  const choice = useSyncExternalStore(subscribe, read, () => "auto" as ThemeChoice);
+  const night = useSyncExternalStore(subscribe, isNight, () => false);
 
-  function choose(next: ThemeChoice) {
+  function toggle() {
+    const next = !night;
     const root = document.documentElement;
-    if (next === "auto") root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", next);
+    if (next) root.setAttribute("data-theme", "dark");
+    else root.removeAttribute("data-theme");
     try {
-      if (next === "auto") localStorage.removeItem(KEY);
-      else localStorage.setItem(KEY, next);
+      if (next) localStorage.setItem(KEY, "dark");
+      else localStorage.removeItem(KEY);
     } catch {
       // The theme still applies for this session.
     }
@@ -63,24 +58,18 @@ export function ThemeToggle() {
   }
 
   return (
-    <div className="layout-toggle theme-toggle" role="group" aria-label="Theme">
-      {(
-        [
-          ["auto", "Auto", "Follow this screen's setting"],
-          ["light", "Day", "Always the light theme"],
-          ["dark", "Night", "Always the dark theme"],
-        ] as const
-      ).map(([value, label, title]) => (
-        <button
-          key={value}
-          className={choice === value ? "on" : ""}
-          aria-pressed={choice === value}
-          title={title}
-          onClick={() => choose(value)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      className={`night-switch${night ? " on" : ""}`}
+      role="switch"
+      aria-checked={night}
+      onClick={toggle}
+      title={night ? "Switch back to the light theme" : "Switch to the dark theme"}
+    >
+      <span className="night-track" aria-hidden="true">
+        <span className="night-knob" />
+      </span>
+      <span className="night-label">Night</span>
+    </button>
   );
 }

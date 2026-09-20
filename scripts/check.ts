@@ -962,11 +962,17 @@ section("Dark theme");
   // light the two must stay identical, or the split changed what a store sees.
   eq("--gold-bg matches --gold-soft in light", /--gold-bg\s*:\s*#FBF2DF\s*;/i.test(lightRoot), true);
 
-  // Two selectors carry the dark theme — the OS preference and an explicit
-  // data-theme for a toggle. Their bodies must not drift apart, or the
-  // toggle and the OS setting would render differently.
-  const darkStart = css.indexOf("   DARK THEME");
-  eq("the dark theme section exists", darkStart > 0, true);
+  // One selector carries the night theme, and there is deliberately no
+  // prefers-color-scheme rule: a back office that changed appearance on its
+  // own because the monitor rolled over at sunset would be worse than one
+  // that never offered a dark theme at all.
+  const darkStart = css.indexOf("   NIGHT THEME");
+  eq("the night theme section exists", darkStart > 0, true);
+  eq("nothing switches theme automatically", /@media[^{]*prefers-color-scheme/.test(css), false);
+  // Native controls and scrollbars must follow the APP, not the OS, or a
+  // light page ends up wearing dark scrollbars.
+  eq("light declares its own colour scheme", /:root\{[\s\S]*?color-scheme:\s*light\s*;/.test(css), true);
+  eq("night declares its own colour scheme", /data-theme="dark"\]\{\s*color-scheme:\s*dark\s*;/.test(css), true);
   const dark = css.slice(darkStart);
   const bodyOf = (sel: string) => {
     const at = dark.indexOf(sel + "{");
@@ -978,13 +984,8 @@ section("Dark theme");
     }
     return dark.slice(at + sel.length + 1, i).replace(/\s+/g, " ").trim();
   };
-  const viaMedia = bodyOf(':root:not([data-theme="light"])');
   const viaAttr = bodyOf(':root[data-theme="dark"]');
-  eq("the OS-preference block exists", viaMedia !== null, true);
-  eq("the explicit data-theme block exists", viaAttr !== null, true);
-  eq("both dark blocks declare the same rules", viaMedia === viaAttr, true);
-  eq("an explicit light choice beats a dark OS", /prefers-color-scheme:\s*dark[\s\S]{0,80}data-theme="light"/.test(css), true);
-  eq("the browser is told the app has both grounds", /color-scheme:\s*light dark/.test(css), true);
+  eq("the night theme block exists", viaAttr !== null, true);
 
   // The dark palette has to read, and its surfaces have to stack in the
   // right order: in a dark theme elevation is a lighter surface, not a
@@ -1009,8 +1010,19 @@ section("Dark theme");
     // themes. Darkening it along with the other golds would put dark text on
     // a dark rail — the exact bug the --gold-bg split exists to prevent.
     eq(`chrome text still reads on the rail (${contrast(D.goldSoft, D.green).toFixed(1)}:1)`, contrast(D.goldSoft, D.green) >= 7, true);
+    // The ordering rule this palette exists to satisfy. The first attempt
+    // had it backwards: the ground and the chrome went near-black, so every
+    // input and the totals band read as a hole punched through the card
+    // they sat on. The page ground is the floor; nothing that sits ON a
+    // card may be darker than the card.
+    const sunken = darkTok("--sunken"), dim = darkTok("--paper-dim");
+    eq("dark --sunken is defined", sunken !== null, true);
     eq("cards sit above the ground", rel(D.card) > rel(D.paper), true);
-    eq("the chrome sits below the ground", rel(D.green) < rel(D.paper), true);
+    eq("the chrome sits above the ground too", rel(D.green) > rel(D.paper), true);
+    if (sunken) eq("an input is not darker than its card", rel(sunken) >= rel(D.card), true);
+    if (dim) eq("a chip is not darker than its card", rel(dim) >= rel(D.card), true);
+    if (sunken) eq(`text reads in an input (${contrast(D.ink, sunken).toFixed(1)}:1)`, contrast(D.ink, sunken) >= 7, true);
+    if (dim) eq(`muted text reads on a chip (${contrast(D.inkSoft, dim).toFixed(1)}:1)`, contrast(D.inkSoft, dim) >= 4.5, true);
   }
 }
 
@@ -1026,9 +1038,14 @@ section("Theme contrast");
 // to list. This walks the stylesheet instead.
 {
   const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
-  const darkAt = css.indexOf("   DARK THEME");
-  const lightCss = css.slice(0, darkAt);
-  const darkCss = css.slice(darkAt);
+  // Split the stylesheet at the night block. indexOf returning -1 would make
+  // slice(0, -1) mean "the whole file bar one character", which silently
+  // folds the night rules into the light half and measures them against the
+  // light palette — so it is checked rather than assumed.
+  const darkAt = css.indexOf("   NIGHT THEME");
+  eq("the stylesheet splits at the night theme", darkAt > 0, true);
+  const lightCss = css.slice(0, Math.max(darkAt, 0));
+  const darkCss = css.slice(Math.max(darkAt, 0));
 
   const rel = (hex: string) => {
     let h = hex.replace("#", "");
