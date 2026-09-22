@@ -1027,6 +1027,29 @@ section("Dark theme");
 }
 
 /* ---------------------------------------------------------
+   1a20a5. The two scripts that can weaken an account
+--------------------------------------------------------- */
+section("Account tooling");
+
+{
+  // Both of these do something the app itself refuses to do, which is the
+  // point of them — and the reason each has to be asked for explicitly
+  // rather than being the default behaviour of a script someone runs in a
+  // hurry.
+  const pw = readFileSync(join(findRoot(), "scripts/set-password.ts"), "utf8");
+  eq("set-password still applies the app's own rule first", /passwordProblem\(/.test(pw), true);
+  eq("and only skips it behind an explicit flag", /ALLOW_SHORT_PASSWORD/.test(pw), true);
+  eq("a short password is refused without that flag", /throw new Error\(/.test(pw), true);
+
+  const role = readFileSync(join(findRoot(), "scripts/set-role.ts"), "utf8");
+  eq("set-role counts the owners left before demoting", /role: "OWNER", disabled: false, id: \{ not:/.test(role), true);
+  eq("and only strands a store behind an explicit flag", /ALLOW_STORE_WITHOUT_OWNER/.test(role), true);
+  // Stranding a store is recoverable only by running the script again, so
+  // the refusal has to say how.
+  eq("the refusal prints the command that undoes it", /ROLE=OWNER npx tsx scripts\/set-role\.ts/.test(role), true);
+}
+
+/* ---------------------------------------------------------
    1a20a4. The front door
 --------------------------------------------------------- */
 section("Sign-in demo");
