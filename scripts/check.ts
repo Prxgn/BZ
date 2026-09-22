@@ -1032,13 +1032,13 @@ section("Dark theme");
 section("Sign-in demo");
 
 {
-  const src = readFileSync(join(findRoot(), "components/lottery/DemoVideo.tsx"), "utf8");
+  const src = readFileSync(join(findRoot(), "components/lottery/DemoClip.tsx"), "utf8");
 
   // The file the video is expected at, and the comment telling someone where
   // to put it, have to agree — a mismatch is silent, because a missing video
   // looks exactly like a video that has not been added yet.
-  const used = /src="([^"]+\.mp4)"/.exec(src);
-  eq("the panel points at a video file", used !== null, true);
+  const used = /src="([^"]+\.gif)"/.exec(src);
+  eq("the panel points at a clip file", used !== null, true);
   eq("and the instructions name that same path", used ? src.includes(`public${used[1]}`) : false, true);
 
   // A prospective customer must never be shown scaffolding. Anything the
@@ -1051,7 +1051,7 @@ section("Sign-in demo");
 
   // A missing file must fall back rather than leave a broken player on the
   // front door of the product.
-  eq("a missing video falls back to a still panel", /onError=/.test(src), true);
+  eq("a missing clip falls back to a still panel", /onError=/.test(src), true);
   eq("the fallback is a real element, not an empty branch", /demo-placeholder/.test(src), true);
 
   // The employee soft lock is what every account except the two managers now
