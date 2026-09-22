@@ -1027,6 +1027,43 @@ section("Dark theme");
 }
 
 /* ---------------------------------------------------------
+   1a20a4. The front door
+--------------------------------------------------------- */
+section("Sign-in demo");
+
+{
+  const src = readFileSync(join(findRoot(), "components/lottery/DemoVideo.tsx"), "utf8");
+
+  // The file the video is expected at, and the comment telling someone where
+  // to put it, have to agree — a mismatch is silent, because a missing video
+  // looks exactly like a video that has not been added yet.
+  const used = /src="([^"]+\.mp4)"/.exec(src);
+  eq("the panel points at a video file", used !== null, true);
+  eq("and the instructions name that same path", used ? src.includes(`public${used[1]}`) : false, true);
+
+  // A prospective customer must never be shown scaffolding. Anything the
+  // panel RENDERS is read by someone deciding whether to buy this.
+  const rendered = src.slice(src.indexOf("return ("));
+  const stripped = rendered.replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/\/\/[^\n]*/g, "");
+  for (const word of ["TODO", "FIXME", "placeholder here", "drop the file", "coming soon", "lorem"]) {
+    eq(`the panel shows no "${word}"`, new RegExp(word, "i").test(stripped), false);
+  }
+
+  // A missing file must fall back rather than leave a broken player on the
+  // front door of the product.
+  eq("a missing video falls back to a still panel", /onError=/.test(src), true);
+  eq("the fallback is a real element, not an empty branch", /demo-placeholder/.test(src), true);
+
+  // The employee soft lock is what every account except the two managers now
+  // sees, so the shape of it is worth pinning.
+  const clerkOpen = MODULES.filter((m) => canSeeModule("CLERK", m.id));
+  const clerkLocked = MODULES.filter((m) => !canSeeModule("CLERK", m.id));
+  eq("an employee keeps Inbox, Lottery and Account", clerkOpen.map((m) => m.id).sort().join(","), "account,inbox,lottery");
+  eq("and everything else is locked", clerkLocked.length, MODULES.length - 3);
+  eq("an owner still sees all of it", MODULES.every((m) => canSeeModule("OWNER", m.id)), true);
+}
+
+/* ---------------------------------------------------------
    1a20a3. Nothing unreadable in either theme
 --------------------------------------------------------- */
 section("Theme contrast");

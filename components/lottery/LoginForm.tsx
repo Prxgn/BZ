@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { login } from "@/lib/lottery/client";
+import { DemoVideo } from "./DemoVideo";
 
 export function LoginForm() {
   const [email, setEmail] = useState("");
@@ -24,6 +25,7 @@ export function LoginForm() {
 
   return (
     <div className="login-shell">
+      <DemoVideo />
       <form className="login-card" onSubmit={submit}>
         <h1>Ticket Ledger</h1>
         <p>Sign in to manage today&apos;s lottery.</p>

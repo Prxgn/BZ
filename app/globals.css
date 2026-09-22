@@ -1916,3 +1916,50 @@ tr.row-soldout .book-cell{opacity:.75;}
 @media (prefers-reduced-motion: reduce){
   .night-track,.night-knob{transition:none;}
 }
+
+/* ---------------------------------------------------------
+   The demo beside the sign-in box.
+
+   Two columns on a desktop, stacked on a phone with the demo
+   underneath — someone on their phone is far more likely to be
+   staff signing in than a prospect watching a video, so the
+   form keeps the top of the screen.
+--------------------------------------------------------- */
+.login-shell{
+  flex-wrap:wrap;align-items:center;justify-content:center;gap:28px;
+}
+.demo-panel{
+  order:2;max-width:440px;width:100%;
+  display:flex;flex-direction:column;gap:10px;
+}
+.demo-frame{
+  aspect-ratio:16 / 9;width:100%;
+  border-radius:var(--radius);overflow:hidden;
+  background:var(--green);border:1px solid var(--line);
+}
+.demo-video{width:100%;height:100%;display:block;object-fit:cover;background:var(--green);}
+.demo-placeholder{
+  width:100%;height:100%;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  color:var(--gold-soft);
+}
+.demo-mark{
+  width:52px;height:52px;border-radius:50%;
+  display:grid;place-items:center;
+  background:var(--gold);color:var(--green);
+  font-size:17px;padding-left:3px;
+}
+.demo-soon{font-size:12px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;opacity:0.7;}
+.demo-panel h2{font-size:17px;font-weight:800;letter-spacing:-0.3px;color:var(--ink-strong);margin:4px 0 0;}
+.demo-panel p{font-size:13px;color:var(--ink-soft);line-height:1.55;margin:0;}
+.demo-points{margin:2px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;}
+.demo-points li{
+  position:relative;padding-left:18px;font-size:12.5px;color:var(--ink);
+}
+.demo-points li::before{
+  content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--gold);
+}
+@media (min-width:880px){
+  .login-shell{flex-wrap:nowrap;gap:40px;}
+  .demo-panel{order:0;}
+}
