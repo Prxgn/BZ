@@ -1084,6 +1084,31 @@ section("Sign-in demo");
   eq("an employee keeps Inbox, Lottery and Account", clerkOpen.map((m) => m.id).sort().join(","), "account,inbox,lottery");
   eq("and everything else is locked", clerkLocked.length, MODULES.length - 3);
   eq("an owner still sees all of it", MODULES.every((m) => canSeeModule("OWNER", m.id)), true);
+
+  // Locked means SHOWN and unavailable, never absent. A clerk who can see
+  // that Reports exists knows to ask their manager for it; one who never
+  // sees it assumes the app cannot do it — which is the whole reason
+  // LockedModule renders a blurred preview rather than a 404.
+  //
+  // Grouping the sidebar broke exactly this once, by filtering the list to
+  // what the signed-in person could open. Nothing caught it, because every
+  // check here was about the POLICY and none about what the nav renders.
+  const shell = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
+  const grouped = shell.slice(shell.indexOf("MODULE_GROUPS.map("), shell.indexOf("MODULE_GROUPS.map(") + 400);
+  eq("the grouped nav lists every module in a group", /MODULES\.filter\(\(m\) => m\.group === g\.id\)/.test(grouped), true);
+  eq("and does not filter that list by role", /canSeeModule/.test(grouped), false);
+
+  // A locked row still has to be marked as one, or "shown" becomes
+  // "indistinguishable from available".
+  eq("a locked row is flagged", /nav-locked/.test(shell), true);
+  eq("and carries a padlock", /nav-lock[^-]/.test(shell), true);
+  eq("clicking one lands on the locked screen", /<LockedModule/.test(shell), true);
+
+  // Every group has something in it for everyone now, so no heading can come
+  // up empty for a clerk.
+  for (const g of MODULE_GROUPS) {
+    eq(`the "${g.label}" group is non-empty for an employee`, MODULES.some((m) => m.group === g.id), true);
+  }
 }
 
 /* ---------------------------------------------------------

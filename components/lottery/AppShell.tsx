@@ -57,13 +57,19 @@ function NavButtons({
 
   if (!grouped) return <>{MODULES.map(button)}</>;
 
-  // Headings only where there is something under them. A clerk sees a
-  // fraction of these modules, and an empty "Stock" heading would read as
-  // something broken rather than something withheld.
+  // Every module, for everybody — the locked ones dimmed and padlocked
+  // rather than missing.
+  //
+  // Grouping these originally filtered out whatever the signed-in person
+  // could not open, which quietly undid the point of the lock: a clerk who
+  // can SEE that Reports exists knows to ask their manager for it, while one
+  // who never sees it assumes the app cannot do it. Same reasoning as the
+  // blurred preview behind LockedModule. Nothing is exposed by showing the
+  // name — the API refuses these paths outright, and the module never mounts.
   return (
     <>
       {MODULE_GROUPS.map((g) => {
-        const mine = MODULES.filter((m) => m.group === g.id && canSeeModule(role, m.id));
+        const mine = MODULES.filter((m) => m.group === g.id);
         if (mine.length === 0) return null;
         return (
           <div className="nav-group" key={g.id}>

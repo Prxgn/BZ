@@ -1326,8 +1326,17 @@ table.data-table td .flag{margin-right:5px;}
 }
 
 /* ---------- Manager-only modules, as a clerk sees them ---------- */
-.nav-locked{opacity:0.55;}
-.nav-lock{font-size:9px;margin-left:5px;opacity:0.8;}
+/* A locked module is shown, not hidden: someone who can see that Reports
+   exists knows to ask for it, while someone who never sees it assumes the
+   app cannot do it. Dimmed enough to read as unavailable, not so far that
+   the list looks broken — and the padlock sits in a fixed column so the
+   names still line up. */
+.nav-locked{opacity:0.62;}
+.nav-locked:hover{opacity:0.78;}
+.nav-lock{font-size:9px;margin-left:auto;padding-left:6px;opacity:0.75;flex:none;}
+.side-nav button.nav-locked,.module-menu-list button.nav-locked{
+  display:flex;align-items:center;gap:0;
+}
 
 .locked-wrap{position:relative;min-height:420px;}
 /* The blur is presentation. The API refuses these paths regardless, so there
