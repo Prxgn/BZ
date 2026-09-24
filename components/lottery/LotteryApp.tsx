@@ -1,19 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LotteryData } from "@/lib/lottery/types";
+import type { LotteryBook, LotteryData } from "@/lib/lottery/types";
 import { useLotteryStore } from "@/lib/lottery/store";
 import { isDayStarted, todayStr } from "@/lib/lottery/logic";
 import { useScannerCapture } from "./useScannerCapture";
 import { clampToToday } from "@/lib/lottery/dates";
-import { LotteryCtx, type LotteryCtxValue } from "./context";
+import { LotteryCtx, useLottery, type LotteryCtxValue } from "./context";
 import { DailyTabs, DateStrip, DayLanding, Header, ModeSwitch, OfficeTabs } from "./Shell";
 import { CounterPanel, ReceivePanel, ReportPanel, ReturnPanel } from "./DailyPanels";
 import { ManageBooksPanel, ReportsPanel, SettlementPanel } from "./OfficePanels";
 import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
 import { ConfirmModal, Overlay, Toast } from "./primitives";
-import { booksMissingReading, bookLabel, counterBooks, freeBooks, tierClass, vendingBooks } from "@/lib/lottery/logic";
+import { booksMissingReading, bookLabel, counterBooks, freeBooks, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
@@ -256,6 +256,14 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
 // data — both have no reading — and the difference is real money. Closing the
 // day is the last moment anyone is standing at the rack, so it's the only
 // useful place to ask.
+//
+// Telling someone that six books weren't counted is only half of it. The
+// question they are actually holding is "what happened to this one?", and
+// there are only ever a few answers: the pack finished, or it sat there and
+// nothing moved, or nobody has looked yet. Answering it here writes the
+// reading, so the difference between "counted, sold nothing" and "never
+// counted" survives into tomorrow's figures instead of being lost the moment
+// the day closes.
 function FinishDayModal({
   open,
   onClose,
@@ -265,12 +273,41 @@ function FinishDayModal({
 }: {
   open: boolean;
   onClose: () => void;
-  missing: { bookNumber: string; gameNumber: string; gameName: string; price: number }[];
+  missing: LotteryBook[];
   onGoCount: () => void;
   onFinish: () => void;
 }) {
+  const { actions, selectedDate, showToast } = useLottery();
+  const [busy, setBusy] = useState<string | null>(null);
+
   if (!open) return null;
   const n = missing.length;
+
+  // The pack finished. markSoldOut writes the reading as the book's full
+  // ticket count, so its remaining value leaves inventory on this date —
+  // which is the whole point of saying so before the day closes.
+  async function soldOut(b: LotteryBook) {
+    setBusy(b.bookNumber);
+    try {
+      const ok = await actions.markSoldOut(b.bookNumber, selectedDate);
+      if (ok) showToast(`${bookLabel(b)} closed as sold out`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // It sat there and nothing moved. Recording today's reading as the number
+  // it already stood on is what makes that a counted zero rather than a gap.
+  async function soldNone(b: LotteryBook) {
+    setBusy(b.bookNumber);
+    try {
+      const ok = await actions.setReading(b.bookNumber, selectedDate, startFor(b, selectedDate));
+      if (ok) showToast(`${bookLabel(b)} counted — nothing sold today`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <Overlay open onClose={onClose} title={n === 0 ? "Finish the day" : "Some books weren't counted"}>
       {n === 0 ? (
@@ -288,25 +325,41 @@ function FinishDayModal({
                 {n} book{n === 1 ? "" : "s"} {n === 1 ? "has" : "have"} no reading today
               </div>
               <div className="finding-detail">
-                A book nobody counted looks exactly like a book that sold nothing. If {n === 1 ? "it" : "they"} really
-                sold nothing, finish anyway — otherwise go back and scan {n === 1 ? "it" : "them"}.
+                A book nobody counted looks exactly like a book that sold nothing. Say what happened to each one and
+                the reading gets written; a book you answer for drops off this list.
               </div>
             </div>
           </div>
           <ul className="row-list">
-            {missing.map((b) => (
-              <li key={b.bookNumber} className="row-item">
-                <div className="row-top">
-                  <span className="row-game">
-                    <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
-                    <span className="gname">{b.gameName || "Untitled Game"}</span>
-                  </span>
-                </div>
-                <div className="row-sub">
-                  <span>{bookLabel(b)}</span>
-                </div>
-              </li>
-            ))}
+            {missing.map((b) => {
+              const start = startFor(b, selectedDate);
+              const left = Math.max(0, (b.ticketCount || 0) - start);
+              const working = busy === b.bookNumber;
+              return (
+                <li key={b.bookNumber} className="row-item">
+                  <div className="row-top">
+                    <span className="row-game">
+                      <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
+                      <span className="gname">{b.gameName || "Untitled Game"}</span>
+                    </span>
+                  </div>
+                  <div className="row-sub">
+                    <span>{bookLabel(b)}</span>
+                    <span>
+                      at #{start} &middot; {left} left
+                    </span>
+                  </div>
+                  <div className="whathappened">
+                    <button className="btn btn-sm btn-gold" disabled={working} onClick={() => soldOut(b)}>
+                      {working ? "\u2026" : "Sold out"}
+                    </button>
+                    <button className="btn btn-sm btn-ghost" disabled={working} onClick={() => soldNone(b)}>
+                      Sold none
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
           <div className="finish-actions">
             <button className="btn btn-primary btn-block" onClick={onGoCount}>
@@ -316,6 +369,9 @@ function FinishDayModal({
               Finish anyway
             </button>
           </div>
+          <p className="footer-note">
+            Going back to the lottery instead? Close this and use Return, so the credit is recorded.
+          </p>
         </>
       )}
     </Overlay>

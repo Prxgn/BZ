@@ -1972,3 +1972,9 @@ tr.row-soldout .book-cell{opacity:.75;}
   .login-shell{flex-wrap:nowrap;gap:40px;}
   .demo-panel{order:0;}
 }
+
+/* "What happened to this one?" — the buttons under each uncounted book on
+   the close-of-day check. Side by side because there are only two answers
+   worth one tap; anything else is a trip back to the counter. */
+.whathappened{display:flex;gap:8px;margin-top:9px;}
+.whathappened .btn{flex:1;}

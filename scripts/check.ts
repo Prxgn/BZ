@@ -1294,6 +1294,57 @@ section("Board legibility");
 }
 
 /* ---------------------------------------------------------
+   1a20c2. Closing the day: what happened to the uncounted books
+--------------------------------------------------------- */
+section("Close of day");
+
+{
+  // A book nobody counted and a book that sold nothing are identical in the
+  // data — both have no reading — and the difference is real money. The
+  // close-of-day check now asks, and the two answers have to land as
+  // genuinely different numbers or asking was pointless.
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "B1", gameNumber: "1001", gameName: "Test", price: 10, ticketCount: 50,
+      totalValue: 500, status: "counter", vendingMachine: null, slot: 1,
+      dateReceived: "2026-04-01", dateActivated: "2026-04-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, readings: { "2026-04-02": 20 }, ...over,
+    }) as unknown as LotteryBook;
+
+  const mk = (books: LotteryBook[]) =>
+    ({ commissionRate: 0.05, books, reportsByDate: {}, settlements: [], settlementWeeks: {} } as unknown as LotteryData);
+
+  const D = "2026-04-03";
+  const uncounted = bk({});
+  eq("an uncounted book is flagged at close", booksMissingReading(mk([uncounted]), D).length, 1);
+  eq("it stands at yesterday's number", startFor(uncounted, D), 20);
+
+  // "Sold none" writes today's reading as the number it already stood on.
+  const none = bk({ readings: { "2026-04-02": 20, "2026-04-03": 20 } });
+  eq("answering 'sold none' clears it from the list", booksMissingReading(mk([none]), D).length, 0);
+  eq("and records a genuine zero, not a gap", dollarsFor(none, D), 0);
+  eq("its stock is untouched", remainingValue(none), 300);
+
+  // "Sold out" writes the full ticket count, so the rest of the book leaves
+  // inventory on this date rather than lingering as stock nobody has.
+  const out = bk({ status: "sold", dateSoldOut: D, readings: { "2026-04-02": 20, "2026-04-03": 50 } });
+  eq("answering 'sold out' clears it too", booksMissingReading(mk([out]), D).length, 0);
+  eq("the last 30 tickets are recorded as sold", dollarsFor(out, D), 300);
+  eq("and nothing is left on the shelf", remainingValue(out), 0);
+
+  // The two answers must not be the same number, which is the entire reason
+  // the question is asked at the rack rather than guessed at afterwards.
+  eq("the two answers differ by the whole remainder", dollarsFor(out, D) - dollarsFor(none, D), 300);
+
+  // The modal has to offer both, and route the third case somewhere real.
+  const src = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+  eq("the close check offers 'sold out'", /Sold out/.test(src), true);
+  eq("and 'sold none'", /Sold none/.test(src), true);
+  eq("and still lets someone go and count", /Go count them/.test(src), true);
+  eq("sold-none writes the start, not a zero", /setReading\(b\.bookNumber, selectedDate, startFor\(b, selectedDate\)\)/.test(src), true);
+}
+
+/* ---------------------------------------------------------
    1a20d. Stock that was already on the shelf
 --------------------------------------------------------- */
 section("Opening stock and the End total");
