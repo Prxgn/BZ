@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { money } from "@/lib/lottery/logic";
-import { DaySheet } from "./DaySheet";
 
 interface PosDay {
   id: string;
@@ -54,7 +53,7 @@ export function PosModule({ onToast }: { onToast: (msg: string) => void }) {
   const [days, setDays] = useState<PosDay[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"sheet" | "sales" | "import" | "connections" | "cloud">("sheet");
+  const [tab, setTab] = useState<"sales" | "import" | "connections" | "cloud">("sales");
   const [selected, setSelected] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -84,9 +83,6 @@ export function PosModule({ onToast }: { onToast: (msg: string) => void }) {
   return (
     <div className="pos-wrap">
       <div className="pill-tabs">
-        <button className={tab === "sheet" ? "active" : ""} onClick={() => setTab("sheet")}>
-          Day sheet
-        </button>
         <button className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}>
           Imported days
         </button>
@@ -101,7 +97,6 @@ export function PosModule({ onToast }: { onToast: (msg: string) => void }) {
         </button>
       </div>
 
-      {tab === "sheet" && <DaySheet onToast={onToast} />}
       {tab === "sales" && <SalesTab days={days} day={day} loading={loading} onSelect={setSelected} />}
       {tab === "import" && <ImportTab onImported={load} onToast={onToast} />}
       {tab === "connections" && <ConnectionsTab connections={connections} onChange={load} onToast={onToast} />}

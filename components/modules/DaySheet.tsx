@@ -1,0 +1,435 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { money } from "@/lib/lottery/logic";
+
+// Closing out a day.
+//
+// The shape follows the job rather than the database: what came in on the
+// left, where it went on the right, and the difference between the two
+// stated once, large, at the top. That difference is the only figure anyone
+// argues about at close, so it is the first thing on screen rather than
+// something to be worked out from a grid.
+//
+// Every line is a row, not markup. One store's close-out lists Fountain
+// Coffee and Kratom; another lists Car Wash and Propane; the money lines are
+// named after whichever loyalty scheme and card processor that shop happens
+// to use. A sheet with those baked in fits exactly one store.
+
+type Section = "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME";
+
+interface Line {
+  id: string;
+  section: Section;
+  name: string;
+  taxable: boolean;
+  negative: boolean;
+  sortOrder: number;
+  active: boolean;
+}
+
+interface Sheet {
+  totalizerBegin: number;
+  totalizerEnd: number;
+  voids: number;
+  customerCount: number;
+  openingMoney: number;
+  closingMoney: number;
+  notes: string;
+}
+
+const BLANK: Sheet = {
+  totalizerBegin: 0,
+  totalizerEnd: 0,
+  voids: 0,
+  customerCount: 0,
+  openingMoney: 0,
+  closingMoney: 0,
+  notes: "",
+};
+
+const CAME_IN: { id: Section; label: string; blurb: string }[] = [
+  { id: "SALES", label: "Sales", blurb: "What the register rang up" },
+  { id: "OTHER_INCOME", label: "Other income", blurb: "Anything that came in outside the till" },
+];
+const WENT_OUT: { id: Section; label: string; blurb: string }[] = [
+  { id: "MONEY_IN", label: "Accounted for", blurb: "Where the takings ended up" },
+  { id: "PAYOUT", label: "Paid out", blurb: "Cash that left the drawer" },
+];
+
+export function DaySheet({ date, onToast }: { date: string; onToast: (msg: string) => void }) {
+  const [lines, setLines] = useState<Line[]>([]);
+  const [amounts, setAmounts] = useState<Record<string, number>>({});
+  const [sheet, setSheet] = useState<Sheet>(BLANK);
+  // Which date the figures on screen belong to. Loading is derived from it
+  // rather than held separately, so there is no state to set while the
+  // effect below is still running.
+  const [loadedDate, setLoadedDate] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const loading = loadedDate !== date;
+
+  // Used to put the screen back in step after a save is refused. The effect
+  // below owns the normal path.
+  const load = useCallback(
+    async (d: string) => {
+      try {
+        const res = await fetch(`/api/daysheet?date=${encodeURIComponent(d)}`);
+        if (!res.ok) throw new Error();
+        const body = await res.json();
+        setLines(body.lines ?? []);
+        setAmounts(body.amounts ?? {});
+        setSheet({ ...BLANK, ...(body.sheet ?? {}) });
+        setLoadedDate(d);
+      } catch {
+        onToast("Couldn't load that day");
+      }
+    },
+    [onToast]
+  );
+
+  // Fetched in the effect and applied in the promise's callback rather than
+  // in the effect body — the state lands when the server answers, not while
+  // React is still rendering. Aborted on a date change, so flicking through
+  // days can't let a slow answer overwrite a fast one.
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch(`/api/daysheet?date=${encodeURIComponent(date)}`, { signal: ac.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!body) return;
+        setLines(body.lines ?? []);
+        setAmounts(body.amounts ?? {});
+        setSheet({ ...BLANK, ...(body.sheet ?? {}) });
+        setLoadedDate(date);
+      })
+      .catch(() => {
+        /* aborted, or offline — the panel keeps what it had */
+      });
+    return () => ac.abort();
+  }, [date]);
+
+  // Saved on blur rather than on every keystroke: these are figures read off
+  // a printed report a digit at a time, and saving mid-number would store a
+  // half-typed "17" as 1.
+  async function saveAmount(lineId: string, raw: string) {
+    const amount = Number(raw) || 0;
+    if (amounts[lineId] === amount) return;
+    setAmounts((a) => ({ ...a, [lineId]: amount }));
+    const res = await fetch("/api/daysheet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date, lineId, amount }),
+    });
+    if (!res.ok) {
+      onToast((await res.json().catch(() => ({})))?.error ?? "That figure didn't save");
+      void load(date);
+    }
+  }
+
+  async function saveField(field: keyof Sheet, value: number | string) {
+    setSheet((s) => ({ ...s, [field]: value }));
+    const res = await fetch("/api/daysheet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date, [field]: value }),
+    });
+    if (!res.ok) {
+      onToast((await res.json().catch(() => ({})))?.error ?? "That didn't save");
+      void load(date);
+    }
+  }
+
+  async function addLine(section: Section) {
+    const name = window.prompt("What is this line called?")?.trim();
+    if (!name) return;
+    const res = await fetch("/api/daysheet/lines", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ section, name, negative: section === "PAYOUT", sortOrder: lines.length }),
+    });
+    if (!res.ok) return onToast("Couldn't add that line");
+    await load(date);
+    onToast(`${name} added`);
+  }
+
+  async function renameLine(line: Line) {
+    const name = window.prompt("Rename this line", line.name)?.trim();
+    if (!name || name === line.name) return;
+    const res = await fetch("/api/daysheet/lines", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: line.id, name }),
+    });
+    if (!res.ok) return onToast("Couldn't rename that line");
+    setLines((ls) => ls.map((l) => (l.id === line.id ? { ...l, name } : l)));
+  }
+
+  // Removed rather than deleted. A line carries every amount ever entered
+  // against it, so deleting one takes a slice out of every past day with it.
+  async function removeLine(line: Line) {
+    if (!window.confirm(`Remove "${line.name}"?\n\nFigures already entered against it are kept.`)) return;
+    const res = await fetch("/api/daysheet/lines", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: line.id, active: false }),
+    });
+    if (!res.ok) return onToast("Couldn't remove that line");
+    setLines((ls) => ls.filter((l) => l.id !== line.id));
+    onToast(`${line.name} removed`);
+  }
+
+  const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
+  const sumOf = useCallback(
+    (section: Section) => shown.filter((l) => l.section === section).reduce((t, l) => t + (amounts[l.id] || 0), 0),
+    [shown, amounts]
+  );
+
+  const totalIn = sumOf("SALES") + sumOf("OTHER_INCOME");
+  const totalOut = sumOf("MONEY_IN") + sumOf("PAYOUT");
+  const diff = totalOut - totalIn;
+  const balanced = Math.abs(diff) < 0.005;
+  const state = balanced ? "balanced" : diff > 0 ? "over" : "short";
+
+  const filled = shown.filter((l) => (amounts[l.id] ?? 0) !== 0).length;
+  const ringUp = sheet.totalizerEnd - sheet.totalizerBegin;
+
+  if (loading) return <div className="empty-state">Loading…</div>;
+
+  return (
+    <div className="cs">
+      {/* The answer, before anything that produces it. */}
+      <div className={`cs-verdict ${state}`}>
+        <div className="cs-gap">
+          <span className="k">{balanced ? "Balanced" : state === "over" ? "Over by" : "Short by"}</span>
+          <span className="v">{money(balanced ? 0 : Math.abs(diff))}</span>
+          <span className="s">
+            {balanced
+              ? "Everything that came in is accounted for."
+              : state === "over"
+                ? "More is accounted for than the day took."
+                : "The day took more than has been accounted for."}
+          </span>
+        </div>
+        <div className="cs-sides">
+          <div className="cs-side">
+            <span className="k">Came in</span>
+            <span className="v">{money(totalIn)}</span>
+          </div>
+          <div className="cs-side">
+            <span className="k">Went out</span>
+            <span className="v">{money(totalOut)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="cs-bar">
+        <span className="cs-progress">
+          {filled} of {shown.length} lines entered
+        </span>
+        <button className={`btn btn-sm ${editing ? "btn-gold" : "btn-ghost"}`} onClick={() => setEditing((v) => !v)}>
+          {editing ? "Done" : "Edit lines"}
+        </button>
+      </div>
+
+      {/* Left is what the day produced, right is what can be shown for it.
+          Reading across the two is the reconciliation. */}
+      <div className="cs-flow">
+        <section className="cs-col">
+          <h2 className="cs-colhead">
+            What came in <span>{money(totalIn)}</span>
+          </h2>
+          {CAME_IN.map((sec) => (
+            <Group
+              key={sec.id}
+              sec={sec}
+              lines={shown.filter((l) => l.section === sec.id)}
+              total={sumOf(sec.id)}
+              amounts={amounts}
+              date={date}
+              editing={editing}
+              onSave={saveAmount}
+              onRename={renameLine}
+              onRemove={removeLine}
+              onAdd={() => addLine(sec.id)}
+            />
+          ))}
+        </section>
+
+        <section className="cs-col">
+          <h2 className="cs-colhead">
+            Where it went <span>{money(totalOut)}</span>
+          </h2>
+          {WENT_OUT.map((sec) => (
+            <Group
+              key={sec.id}
+              sec={sec}
+              lines={shown.filter((l) => l.section === sec.id)}
+              total={sumOf(sec.id)}
+              amounts={amounts}
+              date={date}
+              editing={editing}
+              onSave={saveAmount}
+              onRename={renameLine}
+              onRemove={removeLine}
+              onAdd={() => addLine(sec.id)}
+            />
+          ))}
+        </section>
+      </div>
+
+      {/* Quieter than the reconciliation above: true of every till whatever
+          a store calls the rest of its lines. */}
+      <div className="cs-extras">
+        <div className="card">
+          <div className="card-head">
+            <h3>Register</h3>
+            <span className="row-value">{money(ringUp)}</span>
+          </div>
+          <div className="card-body">
+            <NumRow label="Totalizer begin" value={sheet.totalizerBegin} onSave={(v) => saveField("totalizerBegin", v)} />
+            <NumRow label="Totalizer end" value={sheet.totalizerEnd} onSave={(v) => saveField("totalizerEnd", v)} />
+            <div className="field-row readonly">
+              <label>
+                Rang up<span className="hint">End less begin</span>
+              </label>
+              <input type="text" value={money(ringUp)} disabled />
+            </div>
+            <NumRow label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} />
+            <NumRow label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} whole />
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <h3>Drawer</h3>
+            <span className="row-value">{money(sheet.closingMoney - sheet.openingMoney)}</span>
+          </div>
+          <div className="card-body">
+            <NumRow label="Opening money" value={sheet.openingMoney} onSave={(v) => saveField("openingMoney", v)} />
+            <NumRow label="Closing money" value={sheet.closingMoney} onSave={(v) => saveField("closingMoney", v)} />
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <h3>Notes</h3>
+          </div>
+          <div className="card-body">
+            <textarea
+              className="cs-notes"
+              defaultValue={sheet.notes}
+              placeholder="Anything about today worth remembering"
+              key={`notes-${date}`}
+              onBlur={(e) => saveField("notes", e.target.value)}
+            />
+          </div>
+        </div>
+      </div>
+
+      <p className="footer-note">
+        Every line here is yours to name — use <strong>Edit lines</strong> to add what this store actually sells and drop
+        what it doesn&apos;t. Figures already entered against a removed line are kept. Nothing needs saving; each figure
+        is written as you leave the box.
+      </p>
+    </div>
+  );
+}
+
+function Group({
+  sec,
+  lines,
+  total,
+  amounts,
+  date,
+  editing,
+  onSave,
+  onRename,
+  onRemove,
+  onAdd,
+}: {
+  sec: { id: Section; label: string; blurb: string };
+  lines: Line[];
+  total: number;
+  amounts: Record<string, number>;
+  date: string;
+  editing: boolean;
+  onSave: (lineId: string, raw: string) => void;
+  onRename: (l: Line) => void;
+  onRemove: (l: Line) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="cs-group">
+      <div className="cs-grouphead">
+        <span className="t">{sec.label}</span>
+        <span className="a">{money(total)}</span>
+      </div>
+      <p className="cs-blurb">{sec.blurb}</p>
+      {lines.length === 0 && <p className="footer-note">Nothing here yet.</p>}
+      {lines.map((l) => (
+        <div className="field-row" key={l.id}>
+          <label>
+            {l.name}
+            {sec.id === "SALES" && !l.taxable && <span className="hint">Not taxed</span>}
+          </label>
+          {editing ? (
+            <span className="cs-lineactions">
+              <button className="btn btn-sm btn-ghost" onClick={() => onRename(l)}>
+                Rename
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={() => onRemove(l)}>
+                Remove
+              </button>
+            </span>
+          ) : (
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              inputMode="decimal"
+              className="no-spin"
+              defaultValue={amounts[l.id] || ""}
+              placeholder="0.00"
+              key={`${l.id}-${date}-${amounts[l.id] ?? ""}`}
+              onBlur={(e) => onSave(l.id, e.target.value)}
+            />
+          )}
+        </div>
+      ))}
+      {editing && (
+        <button className="btn btn-sm btn-gold btn-block" onClick={onAdd} style={{ marginTop: 9 }}>
+          + Add a line
+        </button>
+      )}
+    </div>
+  );
+}
+
+function NumRow({
+  label,
+  value,
+  onSave,
+  whole,
+}: {
+  label: string;
+  value: number;
+  onSave: (v: number) => void;
+  whole?: boolean;
+}) {
+  return (
+    <div className="field-row">
+      <label>{label}</label>
+      <input
+        type="number"
+        step={whole ? "1" : "0.01"}
+        min="0"
+        inputMode={whole ? "numeric" : "decimal"}
+        className="no-spin"
+        defaultValue={value || ""}
+        placeholder={whole ? "0" : "0.00"}
+        key={`${label}-${value}`}
+        onBlur={(e) => onSave(whole ? Math.round(Number(e.target.value) || 0) : Number(e.target.value) || 0)}
+      />
+    </div>
+  );
+}

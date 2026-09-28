@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { DaySheet } from "./DaySheet";
 
 export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState("sale");
@@ -28,7 +29,7 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
         </label>
       </div>
 
-      {tab === "sale" && <CloseOut date={date} onToast={onToast} />}
+      {tab === "sale" && <DaySheet date={date} onToast={onToast} />}
       {tab === "purchase" && <Purchases date={date} onToast={onToast} />}
       {tab === "expense" && (
         <ExpensePanel date={date} onToast={onToast} />
@@ -56,131 +57,6 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
           ]}
         />
       )}
-    </>
-  );
-}
-
-/* ---------------- Close out ---------------- */
-
-const SALE_FIELDS: [string, string][] = [
-  ["insideSales", "Inside sales"],
-  ["fuelSales", "Fuel sales"],
-  ["salesTax", "Sales tax"],
-  ["otherIncome", "Other income"],
-  ["cashCounted", "Cash counted"],
-  ["creditCards", "Credit cards"],
-  ["bankDeposit", "Bank deposit"],
-  ["cashPaidOuts", "Cash paid outs"],
-];
-
-function CloseOut({ date, onToast }: { date: string; onToast: (m: string) => void }) {
-  const [form, setForm] = useState<Record<string, number | string>>({});
-  const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetch(`/api/daily/sale?date=${date}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (cancelled) return;
-        const row = d.row ?? {};
-        const next: Record<string, number | string> = {};
-        for (const [k] of SALE_FIELDS) next[k] = row[k] ?? 0;
-        next.customerCount = row.customerCount ?? 0;
-        next.notes = row.notes ?? "";
-        setForm(next);
-      })
-      .catch(() => onToast("Couldn't load that day"))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [date, onToast]);
-
-  const n = (k: string) => Number(form[k]) || 0;
-  const totalSales = n("insideSales") + n("fuelSales") + n("otherIncome");
-  // What the drawer should hold versus what was counted — the number a
-  // manager actually cares about at close.
-  const expectedCash = totalSales - n("creditCards") - n("cashPaidOuts");
-  const overShort = n("cashCounted") - expectedCash;
-
-  async function save() {
-    setBusy(true);
-    const res = await fetch("/api/daily/sale", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, date }),
-    });
-    setBusy(false);
-    onToast(res.ok ? "Close out saved" : "Couldn't save the close out");
-  }
-
-  if (loading) return <div className="empty-state">Loading…</div>;
-
-  return (
-    <>
-      <Tiles
-        items={[
-          { label: "Total sales", value: money(totalSales), hero: true, sub: date },
-          { label: "Expected cash", value: money(expectedCash), sub: "Sales less cards and paid outs" },
-          {
-            label: overShort < 0 ? "Short" : "Over",
-            value: money(Math.abs(overShort)),
-            sub: Math.abs(overShort) < 0.005 ? "Balanced" : "Counted vs expected",
-          },
-          { label: "Customers", value: String(Math.round(Number(form.customerCount) || 0)) },
-        ]}
-      />
-
-      <div className="card">
-        <div className="card-head">
-          <h3>Close out</h3>
-          {Math.abs(overShort) >= 0.005 && (
-            <span className={overShort < 0 ? "badge-80" : "badge-settled"}>
-              {overShort < 0 ? "Short" : "Over"} {money(Math.abs(overShort))}
-            </span>
-          )}
-        </div>
-        <div className="card-body">
-          {SALE_FIELDS.map(([k, label]) => (
-            <div className="field-row" key={k}>
-              <label htmlFor={`f-${k}`}>{label}</label>
-              <input
-                id={`f-${k}`}
-                type="number"
-                step="0.01"
-                value={String(form[k] ?? 0)}
-                onChange={(e) => setForm({ ...form, [k]: e.target.value })}
-              />
-            </div>
-          ))}
-          <div className="field-row">
-            <label htmlFor="f-cc">Customer count</label>
-            <input
-              id="f-cc"
-              type="number"
-              value={String(form.customerCount ?? 0)}
-              onChange={(e) => setForm({ ...form, customerCount: e.target.value })}
-            />
-          </div>
-          <div className="form-field" style={{ marginTop: 10 }}>
-            <label>Notes</label>
-            <textarea
-              className="pos-textarea"
-              rows={2}
-              value={String(form.notes ?? "")}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="action-bar">
-          <button className="btn btn-primary" disabled={busy} onClick={save}>
-            {busy ? "Saving…" : "Save close out"}
-          </button>
-        </div>
-      </div>
     </>
   );
 }

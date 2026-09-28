@@ -1062,7 +1062,7 @@ section("Day sheet");
   const decomment = (src: string) =>
     src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   const api = decomment(readFileSync(join(findRoot(), "app/api/daysheet/route.ts"), "utf8"));
-  const ui = decomment(readFileSync(join(findRoot(), "components/pos/DaySheet.tsx"), "utf8"));
+  const ui = decomment(readFileSync(join(findRoot(), "components/modules/DaySheet.tsx"), "utf8"));
 
   // The whole point of this screen is that its lines are rows. A name baked
   // into the markup fits exactly one store, and every store's close-out is
