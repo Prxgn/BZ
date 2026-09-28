@@ -31,6 +31,15 @@ export function DemoClip() {
           <img
             className="demo-clip"
             src="/demo.gif"
+            // onError alone is not enough. The tag is server-rendered, so the
+            // browser has usually already tried and failed to load it before
+            // React hydrates and attaches a handler — the event fires into
+            // nothing and a broken-image icon sits on the front door. This
+            // ref runs when React takes the element and asks it directly
+            // whether the load already failed.
+            ref={(el) => {
+              if (el && el.complete && el.naturalWidth === 0) setShowing(false);
+            }}
             alt="A ticket being scanned onto the counter, end readings entered, and the day closed"
             // Fires when the file is missing. Swapping to the still panel
             // keeps a broken-image icon off the front door of the product.

@@ -1050,6 +1050,58 @@ section("Account tooling");
 }
 
 /* ---------------------------------------------------------
+   1a20a6. The day sheet belongs to the store, not to one store
+--------------------------------------------------------- */
+section("Day sheet");
+
+{
+  // Comments stripped first. The names below appear in the prose explaining
+  // why they must NOT be hard-coded, and a check that cannot tell an example
+  // from an implementation would force the explanation out of the file — so
+  // it reads what the code does, not what it says about itself.
+  const decomment = (src: string) =>
+    src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  const api = decomment(readFileSync(join(findRoot(), "app/api/daysheet/route.ts"), "utf8"));
+  const ui = decomment(readFileSync(join(findRoot(), "components/pos/DaySheet.tsx"), "utf8"));
+
+  // The whole point of this screen is that its lines are rows. A name baked
+  // into the markup fits exactly one store, and every store's close-out is
+  // different — one lists Fountain/Coffee and Kratom, another Car Wash and
+  // Propane, and the money lines are named after whichever loyalty scheme
+  // and card processor that shop happens to use.
+  //
+  // These are real line names from the sheet this was modelled on. None of
+  // them may appear anywhere in the code.
+  for (const name of ["Kratom", "Alteia", "Alpvd", "Fountain/Coffee", "Cigarette Carton", "Pump Test"]) {
+    eq(`no store-specific line called "${name}" in the API`, new RegExp(name, "i").test(api), false);
+    eq(`nor in the sheet itself`, new RegExp(name, "i").test(ui), false);
+  }
+
+  // A store with no lines gets a starting set, and it has to be generic
+  // enough to be wrong for nobody in particular.
+  eq("a starting set exists", /DEFAULT_LINES/.test(api), true);
+  eq("it covers all four sections",
+     ["SALES", "MONEY_IN", "PAYOUT", "OTHER_INCOME"].every((s) => new RegExp(`section: "${s}"`).test(api)), true);
+
+  // Naming is the feature. If the sheet cannot be renamed and extended it is
+  // just somebody else's sheet with different numbers in it.
+  eq("lines can be added", /\/api\/daysheet\/lines[\s\S]{0,400}method: "POST"/.test(ui), true);
+  eq("lines can be renamed", /renameLine/.test(ui), true);
+  eq("lines can be removed", /removeLine/.test(ui), true);
+  // Removing hides rather than deletes: a line carries every amount ever
+  // entered against it, so deleting one takes a slice out of every past day.
+  eq("removing a line keeps its history", /active: false/.test(ui), true);
+
+  // Same guard as the lottery report. A scanner types into whatever box has
+  // focus, and a barcode landing in a money field once put $458 trillion
+  // into a store's opening figure.
+  eq("the API bounds what can be stored", /MAX_AMOUNT/.test(api), true);
+  eq("and refuses rather than clamping", /status: 400/.test(api), true);
+  // A line id from another store must find nothing.
+  eq("an amount is written against this store's own line", /storeId: session\.storeId/.test(api), true);
+}
+
+/* ---------------------------------------------------------
    1a20a4. The front door
 --------------------------------------------------------- */
 section("Sign-in demo");

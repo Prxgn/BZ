@@ -1,0 +1,122 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/auth/require";
+import { isTooFarAhead } from "@/lib/lottery/dates";
+
+// One day's close-out: the store's own lines, the amounts entered against
+// them for this date, and the handful of figures every till has whatever it
+// calls anything else.
+//
+// A store with no lines yet gets a generic starting set — deliberately
+// generic. Seeding somebody else's Kratom and loyalty scheme would be worse
+// than seeding nothing, because a wrong line looks like a considered default
+// and gets left alone.
+const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"; name: string; taxable?: boolean; negative?: boolean }[] = [
+  { section: "SALES", name: "Grocery", taxable: true },
+  { section: "SALES", name: "Beverage", taxable: true },
+  { section: "SALES", name: "Snacks", taxable: true },
+  { section: "SALES", name: "Tobacco", taxable: true },
+  { section: "SALES", name: "Beer & Wine", taxable: true },
+  { section: "SALES", name: "Food (non-taxable)", taxable: false },
+  { section: "MONEY_IN", name: "Cash" },
+  { section: "MONEY_IN", name: "Credit Cards" },
+  { section: "MONEY_IN", name: "Debit" },
+  { section: "MONEY_IN", name: "Food Stamp / EBT" },
+  { section: "MONEY_IN", name: "Bank Deposit" },
+  { section: "PAYOUT", name: "Purchase Payout", negative: true },
+  { section: "PAYOUT", name: "Expense Payout", negative: true },
+  { section: "OTHER_INCOME", name: "Other Income" },
+];
+
+async function linesFor(storeId: string) {
+  const existing = await prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
+  if (existing.length > 0) return existing;
+  await prisma.daySheetLine.createMany({
+    data: DEFAULT_LINES.map((l, i) => ({
+      storeId,
+      section: l.section,
+      name: l.name,
+      taxable: l.taxable ?? true,
+      negative: l.negative ?? false,
+      sortOrder: i,
+    })),
+  });
+  return prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
+}
+
+export async function GET(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+
+  const date = new URL(request.url).searchParams.get("date") || "";
+  if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
+
+  const [lines, entries, sheet] = await Promise.all([
+    linesFor(session.storeId),
+    prisma.daySheetEntry.findMany({ where: { storeId: session.storeId, date } }),
+    prisma.daySheet.findUnique({ where: { storeId_date: { storeId: session.storeId, date } } }),
+  ]);
+
+  const amounts: Record<string, number> = {};
+  for (const e of entries) amounts[e.lineId] = e.amount;
+
+  return NextResponse.json({ lines, amounts, sheet });
+}
+
+// Saves one amount, or one of the fixed per-day figures. Bounded the same way
+// the lottery report is: a scanner types into whatever box has focus, and a
+// barcode landing in a money field once put $458 trillion into a store's
+// opening figure.
+const MAX_AMOUNT = 10_000_000;
+const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney"] as const;
+
+export async function POST(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+
+  const body = await request.json().catch(() => null);
+  const date = typeof body?.date === "string" ? body.date : "";
+  if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
+  if (isTooFarAhead(date)) {
+    return NextResponse.json({ error: `${date} hasn't happened yet — pick a date up to today.` }, { status: 400 });
+  }
+
+  // An amount against one of the store's own lines.
+  if (typeof body?.lineId === "string") {
+    const amount = Number(body.amount) || 0;
+    if (!Number.isFinite(amount) || Math.abs(amount) > MAX_AMOUNT) {
+      return NextResponse.json({ error: "That figure is too large to be real." }, { status: 400 });
+    }
+    // Scoped to this store, so a line id from somewhere else finds nothing.
+    const line = await prisma.daySheetLine.findFirst({ where: { id: body.lineId, storeId: session.storeId }, select: { id: true } });
+    if (!line) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    const row = await prisma.daySheetEntry.upsert({
+      where: { lineId_date: { lineId: line.id, date } },
+      create: { storeId: session.storeId, lineId: line.id, date, amount },
+      update: { amount },
+    });
+    return NextResponse.json({ entry: row });
+  }
+
+  // One of the fixed figures, or the note.
+  const data: Record<string, number | string> = {};
+  for (const f of SHEET_FIELDS) {
+    if (f in body) {
+      const n = f === "customerCount" ? Math.round(Number(body[f]) || 0) : Number(body[f]) || 0;
+      if (!Number.isFinite(n) || n < 0 || n > MAX_AMOUNT) {
+        return NextResponse.json({ error: `${f} has to be a number between 0 and ${MAX_AMOUNT}.` }, { status: 400 });
+      }
+      data[f] = n;
+    }
+  }
+  if (typeof body?.notes === "string") data.notes = body.notes.slice(0, 4000);
+  if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nothing to save" }, { status: 400 });
+
+  const sheet = await prisma.daySheet.upsert({
+    where: { storeId_date: { storeId: session.storeId, date } },
+    create: { storeId: session.storeId, date, ...data },
+    update: data,
+  });
+  return NextResponse.json({ sheet });
+}

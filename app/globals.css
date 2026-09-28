@@ -1978,3 +1978,47 @@ tr.row-soldout .book-cell{opacity:.75;}
    worth one tap; anything else is a trip back to the counter. */
 .whathappened{display:flex;gap:8px;margin-top:9px;}
 .whathappened .btn{flex:1;}
+
+/* ---------------------------------------------------------
+   The daily close-out sheet.
+
+   The verdict sits above the detail that produces it: someone
+   opening this wants to know whether the day balanced before
+   they want to know which line it came from.
+--------------------------------------------------------- */
+.ds-wrap{display:flex;flex-direction:column;gap:14px;}
+.ds-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.ds-date{display:flex;flex-direction:column;gap:3px;}
+.ds-date label{font-size:10.5px;font-weight:800;letter-spacing:0.9px;text-transform:uppercase;color:var(--ink-soft);}
+.ds-date input{
+  font-family:var(--mono);font-size:13px;padding:7px 9px;
+  border:1px solid var(--line);border-radius:7px;background:var(--sunken);color:var(--ink);
+}
+.ds-date input:focus{outline:none;border-color:var(--gold);}
+
+.ds-verdict{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;
+  background:var(--line-soft, var(--line));border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
+}
+.ds-fig{background:var(--card);padding:13px 16px;display:flex;flex-direction:column;gap:3px;}
+.ds-fig .k{font-size:10.5px;font-weight:800;letter-spacing:0.9px;text-transform:uppercase;color:var(--ink-soft);}
+.ds-fig .v{
+  font-family:var(--mono);font-variant-numeric:tabular-nums;
+  font-size:clamp(20px,2.4vw,28px);font-weight:800;letter-spacing:-1px;line-height:1.05;
+}
+/* Only the gap gets colour. A balanced day is the quiet one. */
+.ds-gap.over .v{color:var(--gold-ink, var(--gold));}
+.ds-gap.short .v{color:var(--red);}
+.ds-gap.balanced .v{color:var(--ink-soft);}
+
+.ds-cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(272px,1fr));align-items:start;}
+.ds-card{margin-bottom:0;}
+.ds-blurb{font-size:11.5px;color:var(--ink-soft);margin:0 0 8px;}
+.ds-lineactions{display:flex;gap:6px;flex:none;}
+.ds-noteslabel{display:block;font-size:10.5px;font-weight:800;letter-spacing:0.9px;text-transform:uppercase;color:var(--ink-soft);margin:8px 0 5px;}
+.ds-notes{
+  width:100%;min-height:76px;resize:vertical;
+  font-family:var(--sans);font-size:12.5px;padding:8px 9px;
+  border:1px solid var(--line);border-radius:7px;background:var(--sunken);color:var(--ink);
+}
+.ds-notes:focus{outline:none;border-color:var(--gold);}

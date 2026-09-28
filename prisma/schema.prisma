@@ -109,6 +109,8 @@ model Store {
   books           Book[]
   games           Game[]
   lotteryDisplays LotteryDisplay[]
+  daySheetLines   DaySheetLine[]
+  daySheets       DaySheet[]
   dailyReports    DailyReport[]
   adjustments     SettlementAdjustment[]
   weeklyStatus    SettlementWeek[]
@@ -1047,5 +1049,76 @@ model LotteryDisplay {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([storeId])
+}
+
+// What a store calls the lines on its own day sheet.
+//
+// The sheet this models is a close-out: one screen where the manager types
+// the day's readings and it reconciles what came in against what went out.
+// Every store's version of it is different — one lists Fountain/Coffee and
+// Kratom, another lists Car Wash and Propane, and the money lines are worse
+// because they are named after whichever loyalty scheme and card processor
+// that store happens to use. Hard-coding any of them would fit exactly one
+// store, so the lines are data.
+enum DaySheetSection {
+  SALES
+  MONEY_IN
+  PAYOUT
+  OTHER_INCOME
+}
+
+model DaySheetLine {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  section   DaySheetSection
+  name      String
+  // Whether the figure is taxed, for the sales lines. Ignored elsewhere.
+  taxable   Boolean         @default(true)
+  // Some lines subtract rather than add — a payout, a lottery pay-out, a
+  // cash short. Kept as a flag so the sheet's arithmetic is readable rather
+  // than depending on somebody remembering to type a minus.
+  negative  Boolean         @default(false)
+  sortOrder Int             @default(0)
+  active    Boolean         @default(true)
+
+  entries DaySheetEntry[]
+
+  @@index([storeId, section])
+}
+
+model DaySheetEntry {
+  id      String       @id @default(cuid())
+  storeId String
+  lineId  String
+  line    DaySheetLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  date   String
+  amount Float  @default(0)
+
+  @@unique([lineId, date])
+  @@index([storeId, date])
+}
+
+// The handful of figures every till has, whatever the store calls its own
+// lines: where the totalizer started and finished, how many customers, what
+// was voided, and anything worth remembering about the day.
+model DaySheet {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  date           String
+  totalizerBegin Float  @default(0)
+  totalizerEnd   Float  @default(0)
+  voids          Float  @default(0)
+  customerCount  Int    @default(0)
+  openingMoney   Float  @default(0)
+  closingMoney   Float  @default(0)
+  notes          String @default("")
+
+  @@unique([storeId, date])
   @@index([storeId])
 }
