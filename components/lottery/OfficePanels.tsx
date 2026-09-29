@@ -13,9 +13,14 @@ import {
   gameSummaries,
   getSettlementWeek,
   isReportsStale,
+  pctLabel,
+  lotteryMonths,
+  lotteryMonthReport,
   lottoMoney,
   settlementWeeksList,
   soldPctOf,
+  tierClass,
+  todayStr,
   topSellingGames30,
   totalLiability,
 } from "@/lib/lottery/logic";
@@ -242,6 +247,7 @@ export function ManageBooksPanel() {
 }
 
 const REPORT_TABS = [
+  ["monthly", "Monthly"],
   ["summary", "Summary"],
   ["received", "Received"],
   ["active", "Active"],
@@ -403,6 +409,9 @@ export function ReportsPanel() {
           </button>
         ))}
       </div>
+      {tab === "monthly" ? (
+        <MonthlyLottery />
+      ) : (
       <div className="card">
         <div className="card-body tight">
           <div className="table-scroll">
@@ -419,7 +428,195 @@ export function ReportsPanel() {
           )}
         </div>
       </div>
+      )}
     </section>
+  );
+}
+
+/* ---------------------------------------------------------
+   A month of lottery
+--------------------------------------------------------- */
+
+// What a month looks like once the days are added up.
+//
+// Built from the same helpers the daily screens use rather than its own
+// arithmetic — a monthly total that disagreed with the days it summed would
+// be worse than no monthly total at all.
+function MonthlyLottery() {
+  const { data } = useLottery();
+  const months = useMemo(() => lotteryMonths(data), [data]);
+  const [month, setMonth] = useState(() => lotteryMonths(data)[0] ?? todayStr().slice(0, 7));
+  const r = useMemo(() => lotteryMonthReport(data, month), [data, month]);
+
+  // A month with three days accounted for is not a month anyone should settle
+  // on, and saying so is cheaper than letting somebody work it out.
+  const thin = r.daysWithActivity > 0 && r.daysWithActivity < r.days.length / 2;
+
+  return (
+    <div className="lm">
+      <div className="lm-bar">
+        <label className="lm-pick">
+          <span>Month</span>
+          <select value={month} onChange={(e) => setMonth(e.target.value)}>
+            {(months.length ? months : [month]).map((m) => (
+              <option key={m} value={m}>
+                {lotteryMonthReport(data, m).label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="lm-days">
+          {r.daysWithActivity} of {r.days.length} days have activity
+        </span>
+        <button className="btn btn-sm btn-ghost no-print" onClick={() => window.print()}>
+          Print / PDF
+        </button>
+      </div>
+
+      {thin && (
+        <div className="alert-banner">
+          <span>&#9888;</span>
+          <span>
+            Only {r.daysWithActivity} of {r.days.length} days in {r.label} have any figures against them. Anything below
+            is a total of what was entered, not of the month.
+          </span>
+        </div>
+      )}
+
+      <div className="lm-figs">
+        <Fig k="Online, net" v={lottoMoney(r.onlineNet)} />
+        <Fig k="Instant" v={lottoMoney(r.instant)} />
+        <Fig k="Total sales" v={lottoMoney(r.total)} hero />
+        <Fig k={`Commission ${pctLabel(data.commissionRate)}`} v={lottoMoney(r.commission)} />
+        <Fig k="Owed to lottery" v={lottoMoney(r.owed)} hero />
+      </div>
+
+      <div className="lm-cols">
+        <div className="card">
+          <div className="card-head">
+            <h3>Books</h3>
+            <span className="row-value">{r.received.count} in</span>
+          </div>
+          <div className="card-body">
+            <Row k="Received" v={`${r.received.count} · ${lottoMoney(r.received.value)}`} />
+            <Row k="Activated" v={String(r.activated)} />
+            <Row k="Sold out" v={String(r.soldOut)} />
+            <Row k="Returned in full" v={`${r.returnedFull.count} · ${lottoMoney(r.returnedFull.value)}`} />
+            <Row k="Returned in part" v={`${r.returnedPartial.count} · ${lottoMoney(r.returnedPartial.value)}`} />
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <h3>Inventory</h3>
+            <span className="row-value">{lottoMoney(r.endInventory - r.beginInventory)}</span>
+          </div>
+          <div className="card-body">
+            <Row k={`Start of ${r.label}`} v={lottoMoney(r.beginInventory)} />
+            <Row k="End" v={lottoMoney(r.endInventory)} />
+            <Row k="Movement" v={lottoMoney(r.endInventory - r.beginInventory)} />
+            {r.free > 0 && <Row k="Free-book tickets" v={`${lottoMoney(r.free)} — not settled`} />}
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>What sold</h3>
+          <span className="row-value">{r.games.length} games</span>
+        </div>
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Game</th>
+                  <th>Name</th>
+                  <th>Price</th>
+                  <th>Tickets</th>
+                  <th>Sold</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.games.map((g) => (
+                  <tr key={`${g.gameNumber}-${g.gameName}-${g.price}`}>
+                    <td>{g.gameNumber}</td>
+                    <td>{g.gameName}</td>
+                    <td>
+                      <span className={`flag ${tierClass(g.price)}`}>${g.price}</span>
+                    </td>
+                    <td>{g.tickets}</td>
+                    <td>{lottoMoney(g.dollars)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {r.games.length === 0 && <div className="empty-state"><p>No tickets sold in {r.label}.</p></div>}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Day by day</h3>
+        </div>
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Online</th>
+                  <th>Instant</th>
+                  <th>Total</th>
+                  <th>Received</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.days
+                  .filter((d) => d.total !== 0 || d.receivedValue !== 0 || d.activated !== 0)
+                  .map((d) => (
+                    <tr key={d.date}>
+                      <td>{fmtDate(d.date)}</td>
+                      <td>{lottoMoney(d.onlineNet)}</td>
+                      <td>{lottoMoney(d.instant)}</td>
+                      <td>{lottoMoney(d.total)}</td>
+                      <td>{d.receivedValue ? lottoMoney(d.receivedValue) : "—"}</td>
+                    </tr>
+                  ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>{r.label}</td>
+                  <td>{lottoMoney(r.onlineNet)}</td>
+                  <td>{lottoMoney(r.instant)}</td>
+                  <td>{lottoMoney(r.total)}</td>
+                  <td>{lottoMoney(r.received.value)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Fig({ k, v, hero }: { k: string; v: string; hero?: boolean }) {
+  return (
+    <div className={`lm-fig${hero ? " hero" : ""}`}>
+      <span className="k">{k}</span>
+      <span className="v">{v}</span>
+    </div>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="field-row readonly">
+      <label>{k}</label>
+      <span className="row-value">{v}</span>
+    </div>
   );
 }
 

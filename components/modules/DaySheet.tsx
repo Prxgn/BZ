@@ -101,6 +101,22 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setAmounts(body.amounts ?? {});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setLoadedDate(date);
+        // First time this store has opened a close-out. Asking for the
+        // starting set is a write, so it is a POST — the GET that just
+        // answered deliberately creates nothing.
+        if (body.needsSetup) {
+          fetch("/api/daysheet", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ date, initialise: true }),
+            signal: ac.signal,
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((made) => made && setLines(made.lines ?? []))
+            .catch(() => {
+              /* aborted, or offline */
+            });
+        }
       })
       .catch(() => {
         /* aborted, or offline — the panel keeps what it had */

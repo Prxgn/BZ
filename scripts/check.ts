@@ -25,6 +25,7 @@ import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeR
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
+import { lotteryMonthReport, lotteryMonths, datesInMonth, pctLabel } from "../lib/lottery/logic";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -1092,6 +1093,18 @@ section("Day sheet");
   // entered against it, so deleting one takes a slice out of every past day.
   eq("removing a line keeps its history", /active: false/.test(ui), true);
 
+  // A GET must not change anything. The session cookie is SameSite=Lax,
+  // which withholds itself from a cross-site POST but still travels on a
+  // top-level GET navigation — so a GET that writes is a link somebody can
+  // be walked into following. Seeding the starting set is a write, and it
+  // lives on POST for exactly that reason.
+  const getBody = api.slice(api.indexOf("export async function GET"), api.indexOf("export async function POST"));
+  for (const write of ["create", "update", "upsert", "delete"]) {
+    eq(`the GET handler does not ${write}`, new RegExp(`\\.${write}(Many)?\\(`).test(getBody), false);
+  }
+  eq("the starting set is laid down by POST", /body\?\.initialise === true/.test(api), true);
+  eq("and only when the store has none", /existing > 0\) return;/.test(api), true);
+
   // Same guard as the lottery report. A scanner types into whatever box has
   // focus, and a barcode landing in a money field once put $458 trillion
   // into a store's opening figure.
@@ -1343,6 +1356,108 @@ section("Board legibility");
   const clamps = [...boardRules.matchAll(/font-size:clamp\(\s*(\d+)px/g)].map((m) => Number(m[1]));
   eq("the board sets font sizes with clamps", clamps.length >= 6, true);
   eq(`no board text may fall below 9px (smallest is ${Math.min(...clamps)}px)`, Math.min(...clamps) >= 9, true);
+}
+
+/* ---------------------------------------------------------
+   1a20c1. A month of lottery
+--------------------------------------------------------- */
+section("Lottery month");
+
+{
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "B1", gameNumber: "1001", gameName: "Alpha", price: 10, ticketCount: 60,
+      totalValue: 600, status: "counter", vendingMachine: null, slot: 1,
+      dateReceived: "2026-05-01", dateActivated: "2026-05-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const rep = (date: string, over: Record<string, number>) =>
+    ({ date, grossSales: 0, cancels: 0, debits: 0, paysOnline: 0, paysInstant: 0,
+       couponCash: 0, discounts: 0, beginOverride: null, dayStarted: true, ...over });
+
+  const data = {
+    commissionRate: 0.05,
+    books: [
+      // Both were on the counter before the month started, so only their
+      // SALES belong to May, not their arrival.
+      bk({ bookNumber: "B1", price: 10, dateReceived: "2026-04-25", dateActivated: "2026-04-25",
+           readings: { "2026-05-02": 10, "2026-05-03": 25 } }),
+      bk({ bookNumber: "B2", gameNumber: "1002", gameName: "Beta", price: 5, ticketCount: 60, totalValue: 300,
+           dateReceived: "2026-04-25", dateActivated: "2026-04-25", readings: { "2026-05-03": 12 } }),
+      // Received inside the month, never activated.
+      bk({ bookNumber: "B3", gameNumber: "1003", gameName: "Gamma", price: 20, ticketCount: 30, totalValue: 600,
+           status: "safe", dateReceived: "2026-05-10", dateActivated: null }),
+      // Belongs to the month before and must not be counted.
+      bk({ bookNumber: "B4", gameNumber: "1004", gameName: "Delta", price: 5, ticketCount: 60, totalValue: 300,
+           dateReceived: "2026-04-20", dateActivated: "2026-04-20", readings: { "2026-04-21": 8 } }),
+    ],
+    reportsByDate: {
+      "2026-05-02": rep("2026-05-02", { grossSales: 400, cancels: 0, debits: 100, paysOnline: 50 }),
+      "2026-05-03": rep("2026-05-03", { grossSales: 200 }),
+    },
+    settlements: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  const m = lotteryMonthReport(data, "2026-05");
+
+  eq("a month covers every one of its days", m.days.length, 31);
+  eq("and is labelled in words", m.label, "May 2026");
+
+  // The total must equal the days it is built from. A monthly figure that
+  // disagreed with the days under it would be worse than none at all.
+  const daySum = m.days.reduce((t, d) => t + d.total, 0);
+  eq("the month equals the sum of its days", m.total, daySum);
+  eq("online and instant add up to the total", m.onlineNet + m.instant, m.total);
+
+  // B1 sells 10 then 15 more at $10; B2 sells 12 at $5.
+  eq("instant sales are the readings", m.instant, 10 * 10 + 15 * 10 + 12 * 5);
+  // 400 - 100 debits - 50 pays, then 200.
+  eq("online is net of debits and pays", m.onlineNet, 250 + 200);
+
+  // Rounded the way the weekly settlement rounds it, so a month and the
+  // weeks inside it never differ by pennies.
+  eq("commission is rounded to whole dollars", m.commission, Math.round(m.total * 0.05));
+  eq("owed is the total less that commission", m.owed, m.total - m.commission);
+
+  // Only what happened inside the month.
+  eq("books received in the month are counted", m.received.count, 1);
+  eq("and valued", m.received.value, 600);
+  eq("last month's book is not counted", m.days.some((d) => d.date.startsWith("2026-04")), false);
+
+  // What sold, biggest first — the question a manager asks of a month.
+  eq("every game that sold appears", m.games.length, 2);
+  eq("the biggest seller is first", m.games[0].gameName, "Alpha");
+  eq("with its ticket count", m.games[0].tickets, 25);
+  eq("and its takings", m.games[0].dollars, 250);
+  eq("the second game follows", m.games[1].dollars, 60);
+
+  // Two selling days plus the day the safe book arrived. A month with three
+  // days of figures in it is not a month to settle on.
+  eq("days with activity are counted", m.daysWithActivity, 3);
+
+  // An empty month is empty rather than broken.
+  const none = lotteryMonthReport(data, "2026-07");
+  eq("a month with nothing in it totals zero", none.total, 0);
+  eq("and lists no games", none.games.length, 0);
+  eq("and says so", none.daysWithActivity, 0);
+
+  // Months are offered newest first, and only where something happened.
+  const ms = lotteryMonths(data);
+  eq("months are listed newest first", ms[0], "2026-05");
+  eq("and include the month a book came from", ms.includes("2026-04"), true);
+  eq("but not months with nothing in them", ms.includes("2026-07"), false);
+
+  eq("datesInMonth handles a short month", datesInMonth("2026-02").length, 28);
+  eq("and a leap year", datesInMonth("2024-02").length, 29);
+  eq("and refuses nonsense", datesInMonth("2026-13").length, 0);
+
+  // A percentage is the one figure on these screens that may carry a
+  // decimal, which is why its formatter lives beside the money ones.
+  eq("a whole rate reads whole", pctLabel(0.05), "5%");
+  eq("a fractional rate keeps its decimal", pctLabel(0.055), "5.5%");
+  eq("zero reads as zero", pctLabel(0), "0%");
 }
 
 /* ---------------------------------------------------------

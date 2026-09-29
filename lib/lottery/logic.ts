@@ -147,6 +147,193 @@ export function displayPriceTiers(tiles: DisplayTile[]): number[] {
   return [...new Set(tiles.map((t) => t.price))].filter((p) => p > 0).sort((a, b) => a - b);
 }
 
+/**
+ * A commission rate as a percentage: 0.05 -> "5%", 0.055 -> "5.5%".
+ *
+ * Lives here rather than in the panel that shows it because a percentage is
+ * the one figure on the Lottery module that legitimately carries a decimal,
+ * and the check that keeps cents off those screens works by refusing a
+ * fractional toFixed anywhere in components/lottery. Keeping the one honest
+ * exception beside the money formatters means that rule needs no loophole.
+ */
+export function pctLabel(rate: number | null | undefined): string {
+  const n = (Number(rate) || 0) * 100;
+  const s = n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  return `${s || "0"}%`;
+}
+
+/* ---------------------------------------------------------
+   THE MONTH
+--------------------------------------------------------- */
+
+export interface LotteryMonthDay {
+  date: string;
+  onlineNet: number;
+  instant: number;
+  free: number;
+  /** Online plus instant. Free books are shown but never added — no cash
+      settles for them, so counting them would overstate what is owed. */
+  total: number;
+  receivedValue: number;
+  activated: number;
+}
+
+export interface LotteryMonthGame {
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  tickets: number;
+  dollars: number;
+}
+
+export interface LotteryMonth {
+  month: string;
+  label: string;
+  days: LotteryMonthDay[];
+  onlineNet: number;
+  instant: number;
+  free: number;
+  total: number;
+  commission: number;
+  owed: number;
+  received: { count: number; value: number };
+  activated: number;
+  soldOut: number;
+  returnedFull: { count: number; value: number };
+  returnedPartial: { count: number; value: number };
+  beginInventory: number;
+  endInventory: number;
+  games: LotteryMonthGame[];
+  /** Days in the month that have a reading or a report entry. A month with
+      three of thirty accounted for is a month nobody should be settling on,
+      and the figure says so without anyone counting rows. */
+  daysWithActivity: number;
+}
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** Every date in a month, as YYYY-MM-DD. */
+export function datesInMonth(month: string): string[] {
+  const [y, m] = month.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) return [];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const out: string[] = [];
+  for (let d = 1; d <= last; d++) out.push(`${month}-${String(d).padStart(2, "0")}`);
+  return out;
+}
+
+/** Which months this store has any lottery activity in, newest first. */
+export function lotteryMonths(data: LotteryData): string[] {
+  const seen = new Set<string>();
+  Object.keys(data.reportsByDate).forEach((d) => seen.add(d.slice(0, 7)));
+  data.books.forEach((b) => {
+    [b.dateReceived, b.dateActivated, b.dateReturned, b.dateSoldOut].forEach((d) => {
+      if (d) seen.add(String(d).slice(0, 7));
+    });
+    Object.keys(b.readings || {}).forEach((d) => seen.add(d.slice(0, 7)));
+  });
+  return [...seen].sort().reverse();
+}
+
+/**
+ * A month of lottery, in one object.
+ *
+ * Built from the same helpers the daily screens use rather than its own
+ * arithmetic — a monthly total that disagreed with the days it summed would
+ * be worse than no monthly total at all. Commission is rounded the way the
+ * weekly settlement rounds it, so the two never differ by pennies.
+ */
+export function lotteryMonthReport(data: LotteryData, month: string): LotteryMonth {
+  const dates = datesInMonth(month);
+  const [y, m] = month.split("-").map(Number);
+  const label = MONTH_NAMES[(m || 1) - 1] + " " + (y || "");
+
+  const days: LotteryMonthDay[] = dates.map((date) => {
+    const onlineNet = onlineNetForDate(data, date);
+    const instant = instantSalesTodayTotal(data, date);
+    const free = freeSalesTodayTotal(data, date);
+    return {
+      date,
+      onlineNet,
+      instant,
+      free,
+      total: onlineNet + instant,
+      receivedValue: receivedTodayValue(data, date),
+      activated: activatedTodayCount(data, date),
+    };
+  });
+
+  const sum = (pick: (d: LotteryMonthDay) => number) => days.reduce((t, d) => t + pick(d), 0);
+  const onlineNet = sum((d) => d.onlineNet);
+  const instant = sum((d) => d.instant);
+  const free = sum((d) => d.free);
+  const total = onlineNet + instant;
+  // Rounded at the source, exactly as computeWeekTotals does it, so a month
+  // and the weeks inside it never disagree by a few cents.
+  const commission = Math.round(total * (Number(data.commissionRate) || 0));
+
+  const inMonth = (d: string | null | undefined) => !!d && String(d).slice(0, 7) === month;
+  const received = data.books.filter((b) => inMonth(b.dateReceived));
+  const returned = data.books.filter((b) => inMonth(b.dateReturned));
+  const returnedFull = returned.filter(isFullReturn);
+  const returnedPartial = returned.filter((b) => !isFullReturn(b));
+
+  // Tickets sold per game across the month, biggest first. This is the
+  // question a manager actually asks of a month: what should I reorder.
+  const gameMap = new Map<string, LotteryMonthGame>();
+  for (const b of data.books) {
+    for (const date of dates) {
+      const sold = soldFor(b, date);
+      if (sold <= 0) continue;
+      const key = `${b.gameNumber}|${b.gameName}|${b.price}`;
+      const g = gameMap.get(key) ?? {
+        gameNumber: b.gameNumber || "—",
+        gameName: b.gameName || "Untitled Game",
+        price: Number(b.price) || 0,
+        tickets: 0,
+        dollars: 0,
+      };
+      g.tickets += sold;
+      g.dollars += sold * (Number(b.price) || 0);
+      gameMap.set(key, g);
+    }
+  }
+
+  const firstOfMonth = dates[0];
+  const lastOfMonth = dates[dates.length - 1];
+  const walk = new Map<string, number>();
+
+  return {
+    month,
+    label,
+    days,
+    onlineNet,
+    instant,
+    free,
+    total,
+    commission,
+    owed: total - commission,
+    received: { count: received.length, value: received.reduce((t, b) => t + Number(b.totalValue || 0), 0) },
+    activated: sum((d) => d.activated),
+    soldOut: data.books.filter((b) => inMonth(b.dateSoldOut)).length,
+    returnedFull: {
+      count: returnedFull.length,
+      value: returnedFull.reduce((t, b) => t + Number(b.returnValue ?? b.totalValue ?? 0), 0),
+    },
+    returnedPartial: {
+      count: returnedPartial.length,
+      value: returnedPartial.reduce((t, b) => t + Number(b.returnValue ?? 0), 0),
+    },
+    beginInventory: firstOfMonth ? beginForDate(data, firstOfMonth, walk) : 0,
+    endInventory: lastOfMonth ? endForDate(data, lastOfMonth, walk) : 0,
+    games: [...gameMap.values()].sort((a, b) => b.dollars - a.dollars),
+    daysWithActivity: days.filter((d) => d.total !== 0 || d.free !== 0 || d.receivedValue !== 0 || d.activated !== 0).length,
+  };
+}
+
 /* ---------------------------------------------------------
    REPORT FIGURE BOUNDS
 --------------------------------------------------------- */

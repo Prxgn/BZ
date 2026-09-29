@@ -28,9 +28,19 @@ const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"
   { section: "OTHER_INCOME", name: "Other Income" },
 ];
 
-async function linesFor(storeId: string) {
-  const existing = await prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
-  if (existing.length > 0) return existing;
+function linesFor(storeId: string) {
+  return prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
+}
+
+// Creating the starting set is a WRITE, so it happens on POST and never on
+// GET. The session cookie is SameSite=Lax, which withholds itself from a
+// cross-site POST but still travels on a top-level GET navigation — so a GET
+// that creates rows is a link somebody can be walked into following. Nothing
+// is disclosed by it, but a request that changes a store because it was read
+// is the wrong shape regardless.
+async function seedLines(storeId: string) {
+  const existing = await prisma.daySheetLine.count({ where: { storeId } });
+  if (existing > 0) return;
   await prisma.daySheetLine.createMany({
     data: DEFAULT_LINES.map((l, i) => ({
       storeId,
@@ -41,7 +51,6 @@ async function linesFor(storeId: string) {
       sortOrder: i,
     })),
   });
-  return prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
 }
 
 export async function GET(request: Request) {
@@ -60,7 +69,9 @@ export async function GET(request: Request) {
   const amounts: Record<string, number> = {};
   for (const e of entries) amounts[e.lineId] = e.amount;
 
-  return NextResponse.json({ lines, amounts, sheet });
+  // A store that has never opened this gets an empty list and a flag; the
+  // panel asks for the starting set with a POST.
+  return NextResponse.json({ lines, amounts, sheet, needsSetup: lines.length === 0 });
 }
 
 // Saves one amount, or one of the fixed per-day figures. Bounded the same way
@@ -79,6 +90,14 @@ export async function POST(request: Request) {
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
   if (isTooFarAhead(date)) {
     return NextResponse.json({ error: `${date} hasn't happened yet — pick a date up to today.` }, { status: 400 });
+  }
+
+  // First use: lay down the starting set. Idempotent, so a double-click or a
+  // retry cannot produce two of everything.
+  if (body?.initialise === true) {
+    await seedLines(session.storeId);
+    const lines = await linesFor(session.storeId);
+    return NextResponse.json({ lines });
   }
 
   // An amount against one of the store's own lines.
