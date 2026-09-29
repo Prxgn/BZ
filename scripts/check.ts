@@ -25,7 +25,14 @@ import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeR
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
-import { lotteryMonthReport, lotteryMonths, datesInMonth, pctLabel } from "../lib/lottery/logic";
+import {
+  lotteryMonthReport,
+  lotteryMonths,
+  datesInMonth,
+  pctLabel,
+  instantNetForDate,
+} from "../lib/lottery/logic";
+import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -1394,7 +1401,9 @@ section("Lottery month");
     ],
     reportsByDate: {
       "2026-05-02": rep("2026-05-02", { grossSales: 400, cancels: 0, debits: 100, paysOnline: 50 }),
-      "2026-05-03": rep("2026-05-03", { grossSales: 200 }),
+      // 40 paid out on instant winners. Money that left the drawer and does
+      // not settle — the month has to take it off, exactly as the week does.
+      "2026-05-03": rep("2026-05-03", { grossSales: 200, paysInstant: 40 }),
     },
     settlements: [],
     settlementWeeks: {},
@@ -1412,9 +1421,29 @@ section("Lottery month");
   eq("online and instant add up to the total", m.onlineNet + m.instant, m.total);
 
   // B1 sells 10 then 15 more at $10; B2 sells 12 at $5.
-  eq("instant sales are the readings", m.instant, 10 * 10 + 15 * 10 + 12 * 5);
+  eq("instant sales are the readings", m.instantSales, 10 * 10 + 15 * 10 + 12 * 5);
   // 400 - 100 debits - 50 pays, then 200.
   eq("online is net of debits and pays", m.onlineNet, 250 + 200);
+
+  /* -----------------------------------------------------
+     The month has to settle the way the week settles.
+
+     computeWeekTotals nets instant prizes off instant sales; the month
+     shipped without doing so, which made it claim more was owed to the
+     lottery than the weeks inside it did — on one real store, by $9,685 in a
+     single month. The month is the figure a manager would act on, so this is
+     pinned three ways: the prizes come off, the net is what totals, and the
+     whole month equals the same per-day helpers the settlement reads.
+  ----------------------------------------------------- */
+  eq("prizes paid on instant tickets are carried", m.paysInstant, 40);
+  eq("and come off what settles", m.instant, m.instantSales - 40);
+  eq("online and instant add up net, not gross", m.onlineNet + m.instant, m.total);
+
+  const settlementSum = datesInMonth("2026-05").reduce(
+    (t, d) => t + onlineNetForDate(data, d) + instantNetForDate(data, d),
+    0
+  );
+  eq("the month agrees with the settlement helpers", m.total, settlementSum);
 
   // Rounded the way the weekly settlement rounds it, so a month and the
   // weeks inside it never differ by pennies.
@@ -1458,6 +1487,127 @@ section("Lottery month");
   eq("a whole rate reads whole", pctLabel(0.05), "5%");
   eq("a fractional rate keeps its decimal", pctLabel(0.055), "5.5%");
   eq("zero reads as zero", pctLabel(0), "0%");
+}
+
+/* ---------------------------------------------------------
+   A month of lottery, as the report endpoints see it.
+
+   The Monthly, Report and Inventory screens pull rows for a window rather
+   than loading a store's whole history, so their arithmetic is a second
+   implementation of the same question. It lives in one tested place for
+   exactly that reason.
+--------------------------------------------------------- */
+section("Lottery over a range");
+
+{
+  const book = (
+    price: number,
+    activationStart: number | null,
+    readings: [string, number][]
+  ) => ({ price, activationStart, readings: readings.map(([date, endCount]) => ({ date, endCount })) });
+
+  const report = (date: string, over: Partial<RangeReport> = {}): RangeReport => ({
+    date,
+    grossSales: 0,
+    cancels: 0,
+    debits: 0,
+    paysOnline: 0,
+    couponCash: 0,
+    discounts: 0,
+    paysInstant: 0,
+    ...over,
+  });
+
+  /* -----------------------------------------------------
+     The baseline.
+
+     A $10 book activated in August at ticket 0, read to 30 on 31 August and
+     to 34 on 2 September, sold FOUR tickets in September — $40. Measuring
+     that September reading against the book's activation start instead would
+     book all thirty of August's tickets into September: $340, eight times
+     the truth, on the screen a manager settles from.
+  ----------------------------------------------------- */
+  const carried = lotteryByDate(
+    [book(10, 0, [["2026-08-20", 12], ["2026-08-31", 30], ["2026-09-02", 34]])],
+    [],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a book read before the window counts only the window's tickets", carried.get("2026-09-02")?.instantSales, 40);
+  eq("and August's reading does not become a September row", carried.has("2026-08-31"), false);
+
+  // A book that first appears inside the window still measures from where it
+  // was activated — there is nothing earlier to measure against.
+  const fresh = lotteryByDate(
+    [book(5, 10, [["2026-09-04", 16]])],
+    [],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a book activated inside the window measures from its start", fresh.get("2026-09-04")?.instantSales, 30);
+
+  // Readings after the window are not this window's business.
+  const later = lotteryByDate(
+    [book(10, 0, [["2026-09-28", 5], ["2026-10-02", 40]])],
+    [],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a reading after the window is left out", later.has("2026-10-02"), false);
+  eq("and does not inflate the window", later.get("2026-09-28")?.instantSales, 50);
+
+  // A reading that goes backwards is a correction or a second physical book
+  // on one record, not a negative sale.
+  const backwards = lotteryByDate(
+    [book(10, 0, [["2026-09-03", 60], ["2026-09-04", 0]])],
+    [],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a reading that goes backwards never sells a negative ticket", backwards.get("2026-09-04")?.instantSales, 0);
+
+  // Online, with every one of the six things that comes off it.
+  const online = lotteryByDate(
+    [],
+    [report("2026-09-05", { grossSales: 500, cancels: 20, debits: 50, paysOnline: 100, couponCash: 10, discounts: 5 })],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("online is gross less everything rung on it that is not the store's", online.get("2026-09-05")?.online, 315);
+
+  // Prizes come off instant, exactly as the weekly settlement takes them off.
+  const prizes = lotteryByDate(
+    [book(10, 0, [["2026-09-06", 20]])],
+    [report("2026-09-06", { paysInstant: 75 })],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("instant sales are the tickets sold", prizes.get("2026-09-06")?.instantSales, 200);
+  eq("prizes paid are carried separately", prizes.get("2026-09-06")?.paysInstant, 75);
+  eq("and what settles is net of them", prizes.get("2026-09-06")?.instant, 125);
+
+  // A day that paid out everything it sold still happened. Keying a report's
+  // "days with activity" off the net would erase it.
+  const wash = lotteryByDate(
+    [book(10, 0, [["2026-09-07", 10]])],
+    [report("2026-09-07", { paysInstant: 100 })],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a day that paid out all it sold still has a row", wash.has("2026-09-07"), true);
+  eq("and nets to nothing", wash.get("2026-09-07")?.instant, 0);
+
+  // Reports outside the window are dropped rather than folded into an edge.
+  const edge = lotteryByDate(
+    [],
+    [report("2026-08-31", { grossSales: 900 }), report("2026-10-01", { grossSales: 900 })],
+    "2026-09-01",
+    "2026-09-30"
+  );
+  eq("a report outside the window is left out", edge.size, 0);
+
+  // Nothing in, nothing out — not a crash and not a zero row.
+  eq("an empty range is empty", lotteryByDate([], [], "2026-09-01", "2026-09-30").size, 0);
 }
 
 /* ---------------------------------------------------------

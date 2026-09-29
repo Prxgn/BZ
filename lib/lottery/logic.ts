@@ -169,10 +169,18 @@ export function pctLabel(rate: number | null | undefined): string {
 export interface LotteryMonthDay {
   date: string;
   onlineNet: number;
+  /** Face value of the tickets that came off the shelf. This is what the
+      by-game table adds up to, and it is NOT what settles. */
+  instantSales: number;
+  /** Instant prizes paid out of the drawer. */
+  paysInstant: number;
+  /** Instant sales less the prizes paid on them — what the weekly settlement
+      calls instant, so the two screens can be read side by side. */
   instant: number;
   free: number;
-  /** Online plus instant. Free books are shown but never added — no cash
-      settles for them, so counting them would overstate what is owed. */
+  /** Online plus instant, both net of prizes. Free books are shown but never
+      added — no cash settles for them, so counting them would overstate what
+      is owed. */
   total: number;
   receivedValue: number;
   activated: number;
@@ -191,6 +199,8 @@ export interface LotteryMonth {
   label: string;
   days: LotteryMonthDay[];
   onlineNet: number;
+  instantSales: number;
+  paysInstant: number;
   instant: number;
   free: number;
   total: number;
@@ -253,11 +263,18 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
 
   const days: LotteryMonthDay[] = dates.map((date) => {
     const onlineNet = onlineNetForDate(data, date);
-    const instant = instantSalesTodayTotal(data, date);
+    const instantSales = instantSalesTodayTotal(data, date);
+    // Prizes paid on instant tickets come off instant sales, exactly as
+    // onlineNetForDate already takes paysOnline off online. Leaving them in
+    // would have this month claim more was owed to the lottery than the weeks
+    // inside it do — and the weeks are what the store actually pays on.
+    const instant = instantNetForDate(data, date);
     const free = freeSalesTodayTotal(data, date);
     return {
       date,
       onlineNet,
+      instantSales,
+      paysInstant: instantSales - instant,
       instant,
       free,
       total: onlineNet + instant,
@@ -268,6 +285,8 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
 
   const sum = (pick: (d: LotteryMonthDay) => number) => days.reduce((t, d) => t + pick(d), 0);
   const onlineNet = sum((d) => d.onlineNet);
+  const instantSales = sum((d) => d.instantSales);
+  const paysInstant = sum((d) => d.paysInstant);
   const instant = sum((d) => d.instant);
   const free = sum((d) => d.free);
   const total = onlineNet + instant;
@@ -311,6 +330,8 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
     label,
     days,
     onlineNet,
+    instantSales,
+    paysInstant,
     instant,
     free,
     total,
@@ -330,7 +351,17 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
     beginInventory: firstOfMonth ? beginForDate(data, firstOfMonth, walk) : 0,
     endInventory: lastOfMonth ? endForDate(data, lastOfMonth, walk) : 0,
     games: [...gameMap.values()].sort((a, b) => b.dollars - a.dollars),
-    daysWithActivity: days.filter((d) => d.total !== 0 || d.free !== 0 || d.receivedValue !== 0 || d.activated !== 0).length,
+    // Keyed off the parts, not the net. A day that sold $400 and paid $400
+    // back out nets to nothing, and it was still a day the store traded.
+    daysWithActivity: days.filter(
+      (d) =>
+        d.onlineNet !== 0 ||
+        d.instantSales !== 0 ||
+        d.paysInstant !== 0 ||
+        d.free !== 0 ||
+        d.receivedValue !== 0 ||
+        d.activated !== 0
+    ).length,
   };
 }
 

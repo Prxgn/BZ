@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
+import { lotteryByDate } from "@/lib/modules/lotteryRange";
 
 // Monthly, Report, and Inventory are all the same question asked over
 // different windows — "what happened between these two dates" — so they share
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
   const storeId = session.storeId;
   const range = { gte: start, lte: end };
 
-  const [store, sales, purchases, expenses, fuel, posDays, books] = await Promise.all([
+  const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports] = await Promise.all([
     prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: { commissionRate: true } }),
     prisma.dailySale.findMany({ where: { storeId, date: range }, orderBy: { date: "asc" } }),
     prisma.purchase.findMany({
@@ -36,7 +37,21 @@ export async function GET(request: Request) {
     // but the store settles no cash for them and earns no commission on
     // them — counting their face value here would invent revenue and then
     // invent a commission on top of it.
-    prisma.book.findMany({ where: { storeId, status: { not: "FREE" } }, include: { readings: { where: { date: range } } } }),
+    //
+    // Readings are taken up to the end of the window rather than inside it. A
+    // book activated in August and read through September has no reading
+    // inside a September window to measure its first September sale against;
+    // falling back to activationStart there would book August's tickets in
+    // September. The reading immediately before the window is the only honest
+    // baseline, so the walk below needs to see it.
+    prisma.book.findMany({
+      where: { storeId, status: { not: "FREE" } },
+      include: { readings: { where: { date: { lte: end } }, orderBy: { date: "asc" } } },
+    }),
+    // Online lottery lives here, not on the register feed. A store running the
+    // lottery module and nothing else still has a real month of money, and
+    // leaving this out was why such a store saw "nothing recorded".
+    prisma.dailyReport.findMany({ where: { storeId, date: range } }),
   ]);
 
   const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
@@ -46,6 +61,17 @@ export async function GET(request: Request) {
   const expenseTotal = sum(expenses.map((e) => e.amount));
   const fuelCost = sum(fuel.map((f) => f.amount + f.taxes + f.freight));
   const fuelGallonsIn = sum(fuel.map((f) => f.netGallons));
+
+  /* -------------------------------------------------------
+     Lottery, by day.
+
+     The arithmetic lives in lib/modules/lotteryRange so it can be tested,
+     and so a report window and the Lottery module can never reach different
+     answers about the same day. Both net the prizes off, because that is
+     what the weekly settlement nets off and the three screens are read side
+     by side.
+  ------------------------------------------------------- */
+  const lottoByDate = lotteryByDate(books, lottoReports, start, end);
 
   // Prefer the close-out a person entered; fall back to the register feed for
   // days nobody closed out by hand, so a partly-manual month still totals.
@@ -59,6 +85,14 @@ export async function GET(request: Request) {
     ...posDays.map((d) => d.businessDate),
     ...purchases.map((p) => p.date),
     ...expenses.map((e) => e.date),
+    // A store that runs the lottery and nothing else has a full month of
+    // takings. Without these dates it had no rows at all, and the module told
+    // it nothing had been recorded.
+    //
+    // Only days that moved, though. A book counted and found not to have sold
+    // leaves a reading behind, and a row of four zeroes in a sales table is
+    // noise that makes the real days harder to find.
+    ...[...lottoByDate.entries()].filter(([, d]) => d.instant !== 0 || d.online !== 0).map(([date]) => date),
   ]);
 
   const daily = [...dates]
@@ -90,7 +124,12 @@ export async function GET(request: Request) {
         customerCount: customers,
         purchaseCost: dayPurchase,
         expenses: dayExpense,
-        source: s ? "entered" : "register",
+        lotteryInstant: lottoByDate.get(date)?.instant ?? 0,
+        lotteryOnline: entered(lottoByDate.get(date)?.online, pos?.lotteryOnline ?? 0),
+        // Where the day's figures came from, so the table can say. A lottery
+        // day has neither a close-out nor a register pull behind it, and
+        // labelling it "register" claimed a feed that does not exist.
+        source: s ? "entered" : pos ? "register" : "lottery",
       };
     });
 
@@ -124,18 +163,8 @@ export async function GET(request: Request) {
     expenseByAccount.set(k, (expenseByAccount.get(k) ?? 0) + e.amount);
   }
 
-  // Lottery instant sales come from book readings, the same math the Lottery
-  // module uses, so the two modules can never disagree about a month.
-  let lotteryInstant = 0;
-  for (const b of books) {
-    const rs = b.readings.slice().sort((x, y) => x.date.localeCompare(y.date));
-    for (let i = 0; i < rs.length; i++) {
-      const prev = i === 0 ? null : rs[i - 1].endCount;
-      const start = prev ?? b.activationStart ?? 0;
-      const sold = Math.max(0, rs[i].endCount - start);
-      lotteryInstant += sold * b.price;
-    }
-  }
+  const lotteryInstant = sum(daily.map((d) => d.lotteryInstant));
+  const lotteryOnline = sum(daily.map((d) => d.lotteryOnline));
 
   /* -------------------------------------------------------
      Cost of goods sold.
@@ -170,8 +199,11 @@ export async function GET(request: Request) {
 
   // Lottery earns commission, not the face value of the tickets. Booking the
   // sales as revenue would overstate the business several times over.
-  const lotteryOnline = sum(posDays.map((d) => d.lotteryOnline ?? 0));
-  const lotteryCommission = (lotteryInstant + lotteryOnline) * store.commissionRate;
+  //
+  // Rounded to whole dollars the way computeWeekTotals rounds it. The weeks
+  // inside a month and the month itself are read side by side, and a month
+  // carrying cents where every week is whole would look like an error.
+  const lotteryCommission = Math.round((lotteryInstant + lotteryOnline) * store.commissionRate);
 
   const grossProfit = insideGrossProfit + fuelGrossProfit + lotteryCommission;
 
@@ -210,8 +242,11 @@ export async function GET(request: Request) {
       customerCount: sum(daily.map((d) => d.customerCount)),
       // Days that actually traded. Rows exist for delivery- and expense-only
       // days so the table reconciles, but those aren't selling days and
-      // counting them would understate every per-day average.
-      daysCounted: daily.filter((d) => d.insideSales !== 0 || d.fuelSales !== 0).length,
+      // counting them would understate every per-day average. A day that only
+      // sold lottery is still a day the store traded.
+      daysCounted: daily.filter(
+        (d) => d.insideSales !== 0 || d.fuelSales !== 0 || d.lotteryInstant !== 0 || d.lotteryOnline !== 0
+      ).length,
       rowCount: daily.length,
     },
     daily,

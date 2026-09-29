@@ -452,6 +452,13 @@ function MonthlyLottery() {
   // on, and saying so is cheaper than letting somebody work it out.
   const thin = r.daysWithActivity > 0 && r.daysWithActivity < r.days.length / 2;
 
+  // A month where more went out in online prizes than came in on online sales
+  // is almost never real. It is what a month looks like when somebody has
+  // been entering the pays off the terminal report and not the gross beside
+  // them — and a report that quietly totals a negative month is no use to
+  // anyone. Naming the likely cause is the whole point of noticing.
+  const onlineUpsideDown = r.onlineNet < 0;
+
   return (
     <div className="lm">
       <div className="lm-bar">
@@ -483,10 +490,22 @@ function MonthlyLottery() {
         </div>
       )}
 
+      {onlineUpsideDown && (
+        <div className="alert-banner">
+          <span>&#9888;</span>
+          <span>
+            Online comes out at {lottoMoney(r.onlineNet)} for {r.label} — more was paid out than was sold. That usually
+            means the online <strong>gross sales</strong> figure is not being entered on the daily report, only the
+            pays. Until it is, the total and the commission below are understated.
+          </span>
+        </div>
+      )}
+
       <div className="lm-figs">
         <Fig k="Online, net" v={lottoMoney(r.onlineNet)} />
-        <Fig k="Instant" v={lottoMoney(r.instant)} />
-        <Fig k="Total sales" v={lottoMoney(r.total)} hero />
+        <Fig k="Instant sold" v={lottoMoney(r.instantSales)} />
+        <Fig k="Prizes paid" v={lottoMoney(-r.paysInstant)} />
+        <Fig k="Total, net" v={lottoMoney(r.total)} hero />
         <Fig k={`Commission ${pctLabel(data.commissionRate)}`} v={lottoMoney(r.commission)} />
         <Fig k="Owed to lottery" v={lottoMoney(r.owed)} hero />
       </div>
@@ -567,19 +586,28 @@ function MonthlyLottery() {
                 <tr>
                   <th>Date</th>
                   <th>Online</th>
-                  <th>Instant</th>
+                  <th>Instant sold</th>
+                  <th>Prizes</th>
                   <th>Total</th>
                   <th>Received</th>
                 </tr>
               </thead>
               <tbody>
                 {r.days
-                  .filter((d) => d.total !== 0 || d.receivedValue !== 0 || d.activated !== 0)
+                  .filter(
+                    (d) =>
+                      d.total !== 0 ||
+                      d.instantSales !== 0 ||
+                      d.paysInstant !== 0 ||
+                      d.receivedValue !== 0 ||
+                      d.activated !== 0
+                  )
                   .map((d) => (
                     <tr key={d.date}>
                       <td>{fmtDate(d.date)}</td>
                       <td>{lottoMoney(d.onlineNet)}</td>
-                      <td>{lottoMoney(d.instant)}</td>
+                      <td>{lottoMoney(d.instantSales)}</td>
+                      <td>{d.paysInstant ? lottoMoney(-d.paysInstant) : "—"}</td>
                       <td>{lottoMoney(d.total)}</td>
                       <td>{d.receivedValue ? lottoMoney(d.receivedValue) : "—"}</td>
                     </tr>
@@ -589,7 +617,8 @@ function MonthlyLottery() {
                 <tr>
                   <td>{r.label}</td>
                   <td>{lottoMoney(r.onlineNet)}</td>
-                  <td>{lottoMoney(r.instant)}</td>
+                  <td>{lottoMoney(r.instantSales)}</td>
+                  <td>{lottoMoney(-r.paysInstant)}</td>
                   <td>{lottoMoney(r.total)}</td>
                   <td>{lottoMoney(r.received.value)}</td>
                 </tr>

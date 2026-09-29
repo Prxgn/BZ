@@ -27,6 +27,7 @@ interface Summary {
     netProfit: number;
     customerCount: number;
     daysCounted: number;
+    rowCount: number;
     costToRetail: number | null;
     fuelCostPerGallon: number | null;
     marginPct: number;
@@ -40,6 +41,8 @@ interface Summary {
     customerCount: number;
     purchaseCost: number;
     expenses: number;
+    lotteryInstant: number;
+    lotteryOnline: number;
     source: string;
   }[];
   departments: { name: string; cost: number; retail: number; sales: number }[];
@@ -87,6 +90,9 @@ export function ReportModule({
   // from. Dividing by inside sales alone while the profit includes fuel and
   // lottery inflates the percentage.
   const marginPct = t && t.totalSales > 0 ? t.marginPct.toFixed(1) + "%" : "—";
+  // Whether this store ran any lottery in the window. Several stores run the
+  // lottery and nothing else, and for them this is the entire month.
+  const hasLottery = !!t && (t.lotteryInstant !== 0 || t.lotteryOnline !== 0);
 
   return (
     <>
@@ -116,6 +122,8 @@ export function ReportModule({
                   { key: "fuelSales", label: "Fuel Sales" },
                   { key: "salesTax", label: "Sales Tax" },
                   { key: "customerCount", label: "Customers" },
+                  { key: "lotteryInstant", label: "Lottery Instant" },
+                  { key: "lotteryOnline", label: "Lottery Online" },
                   { key: "purchaseCost", label: "Purchase Cost" },
                   { key: "expenses", label: "Expenses" },
                   { key: "source", label: "Source" },
@@ -138,10 +146,10 @@ export function ReportModule({
 
       {loading || !t ? (
         <div className="empty-state">Building report…</div>
-      ) : t.daysCounted === 0 ? (
+      ) : t.rowCount === 0 ? (
         <div className="empty-state">
           <p style={{ fontWeight: 700, marginBottom: 6 }}>Nothing recorded in this range</p>
-          <p>Enter a close out under Daily, or import a register report under POS.</p>
+          <p>Enter a close out under Daily, import a register report under POS, or start a day under Lottery.</p>
         </div>
       ) : (
         <>
@@ -156,23 +164,36 @@ export function ReportModule({
                     { label: "Fuel cost", value: money(t.fuelCost) },
                   ]
                 : [
-                    { label: "Total sales", value: money(t.totalSales), hero: true, sub: `${t.daysCounted} days` },
+                    { label: "Total sales", value: money(t.totalSales), hero: t.totalSales > 0, sub: `${t.daysCounted} days` },
                     { label: "Gross profit", value: money(t.grossProfit), sub: `${marginPct} margin` },
                     { label: "Expenses", value: money(t.expenses) },
-                    { label: "Net profit", value: money(t.netProfit) },
-                    { label: "Customers", value: t.customerCount.toLocaleString() },
+                    { label: "Net profit", value: money(t.netProfit), hero: t.totalSales === 0 },
+                    // Face value, kept out of total sales on purpose: the
+                    // store never owned that money. Shown because leaving it
+                    // out entirely made a lottery-only month look like an
+                    // empty one.
+                    ...(hasLottery
+                      ? [
+                          {
+                            label: "Lottery sold",
+                            value: money(t.lotteryInstant + t.lotteryOnline),
+                            sub: `${money(t.lotteryCommission)} commission`,
+                          },
+                        ]
+                      : []),
+                    ...(t.customerCount > 0 ? [{ label: "Customers", value: t.customerCount.toLocaleString() }] : []),
                   ]
             }
           />
 
           {mode !== "inventory" && (
             <>
-              {(!t.basis.hasPurchaseBasis || (t.fuelSales > 0 && !t.basis.hasFuelBasis)) && (
+              {((t.insideSales > 0 && !t.basis.hasPurchaseBasis) || (t.fuelSales > 0 && !t.basis.hasFuelBasis)) && (
                 <div className="findings">
                   <div className="finding finding-warning">
                     <div className="finding-title">Profit is incomplete for this range</div>
                     <div className="finding-detail">
-                      {!t.basis.hasPurchaseBasis && "No purchases with a retail value were recorded, so there's no cost basis for inside sales. "}
+                      {t.insideSales > 0 && !t.basis.hasPurchaseBasis && "No purchases with a retail value were recorded, so there's no cost basis for inside sales. "}
                       {t.fuelSales > 0 && !t.basis.hasFuelBasis && "No fuel deliveries were recorded, so fuel cost can't be applied to the gallons pumped."}
                     </div>
                     <div className="finding-action">
@@ -247,6 +268,7 @@ export function ReportModule({
                       </tfoot>
                     </table>
                   </div>
+                  {t.totalSales > 0 && (
                   <p className="helper-inline">
                     Cost of goods is estimated, not counted. Inside cost uses the cost-to-retail ratio of what you
                     bought
@@ -255,12 +277,16 @@ export function ReportModule({
                     to {t.fuelGallonsSold.toLocaleString()} gallons pumped. Purchases in the period were{" "}
                     {money(t.purchaseCost)} — that is what you bought, not what you sold.
                   </p>
+                  )}
                 </div>
               </div>
             </>
           )}
 
-          {mode !== "inventory" && data.daily.length > 1 && <SalesChart daily={data.daily} />}
+          {/* The chart plots inside and fuel. A lottery-only store has neither,
+              and an empty frame captioned "best day $0.00" reads like a fault
+              in the report rather than a store that sells no groceries. */}
+          {mode !== "inventory" && data.daily.length > 1 && t.totalSales > 0 && <SalesChart daily={data.daily} />}
 
           <div className="pos-grid">
             <div className="card">
@@ -276,6 +302,7 @@ export function ReportModule({
                         <th>Date</th>
                         <th>Inside</th>
                         <th>Fuel</th>
+                        {hasLottery && <th>Lottery</th>}
                         <th>Purchases</th>
                         <th>Expenses</th>
                       </tr>
@@ -289,6 +316,7 @@ export function ReportModule({
                           </td>
                           <td>{money(d.insideSales)}</td>
                           <td>{money(d.fuelSales)}</td>
+                          {hasLottery && <td>{money(d.lotteryInstant + d.lotteryOnline)}</td>}
                           <td>{money(d.purchaseCost)}</td>
                           <td>{money(d.expenses)}</td>
                         </tr>
@@ -299,6 +327,7 @@ export function ReportModule({
                         <td>Total</td>
                         <td>{money(t.insideSales)}</td>
                         <td>{money(t.fuelSales)}</td>
+                        {hasLottery && <td>{money(t.lotteryInstant + t.lotteryOnline)}</td>}
                         <td>{money(t.purchaseCost)}</td>
                         <td>{money(t.expenses)}</td>
                       </tr>
@@ -363,18 +392,29 @@ export function ReportModule({
               </div>
             )}
 
-            {t.lotteryInstant > 0 && (
+            {hasLottery && (
               <div className="card">
                 <div className="card-head">
                   <h3>Lottery</h3>
+                  <span className="row-value">{money(t.lotteryCommission)}</span>
                 </div>
                 <div className="card-body">
                   <div className="field-row readonly">
-                    <label>Instant sales from book readings</label>
+                    <label>Instant, net of prizes paid</label>
                     <input readOnly value={money(t.lotteryInstant)} />
                   </div>
+                  <div className="field-row readonly">
+                    <label>Online, net of prizes paid</label>
+                    <input readOnly value={money(t.lotteryOnline)} />
+                  </div>
+                  <div className="field-row readonly">
+                    <label>Commission earned</label>
+                    <input readOnly value={money(t.lotteryCommission)} />
+                  </div>
                   <p className="helper-inline">
-                    Computed from the same book readings the Lottery module uses, so the two always agree.
+                    Instant comes from the same book readings the Lottery module uses and nets off the same prize
+                    payouts the weekly settlement does, so the two always agree. Only the commission is the store&apos;s
+                    — ticket sales pass through, which is why they aren&apos;t in total sales above.
                   </p>
                 </div>
               </div>
