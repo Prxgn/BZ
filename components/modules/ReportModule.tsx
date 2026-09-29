@@ -31,6 +31,7 @@ interface Summary {
     costToRetail: number | null;
     fuelCostPerGallon: number | null;
     marginPct: number;
+    revenueBase: number;
     basis: { cogsEstimated: boolean; hasPurchaseBasis: boolean; hasFuelBasis: boolean };
   };
   daily: {
@@ -89,10 +90,18 @@ export function ReportModule({
   // Margin is against total sales, the same base the gross profit is built
   // from. Dividing by inside sales alone while the profit includes fuel and
   // lottery inflates the percentage.
-  const marginPct = t && t.totalSales > 0 ? t.marginPct.toFixed(1) + "%" : "—";
+  const marginPct = t && t.revenueBase > 0 ? t.marginPct.toFixed(1) + "%" : "—";
   // Whether this store ran any lottery in the window. Several stores run the
   // lottery and nothing else, and for them this is the entire month.
   const hasLottery = !!t && (t.lotteryInstant !== 0 || t.lotteryOnline !== 0);
+  // Whether a profit figure can honestly be shown. Sales with no cost behind
+  // them are not profit, they are sales with the cost missing — and a dash
+  // says that where a number cannot.
+  const insideBasis = !t || t.insideSales === 0 || t.basis.hasPurchaseBasis;
+  const fuelBasis = !t || t.fuelSales === 0 || t.basis.hasFuelBasis;
+  const profitKnown = insideBasis && fuelBasis;
+  const dash = "—";
+  const profit = (v: number) => (profitKnown ? money(v) : dash);
 
   return (
     <>
@@ -165,9 +174,13 @@ export function ReportModule({
                   ]
                 : [
                     { label: "Total sales", value: money(t.totalSales), hero: t.totalSales > 0, sub: `${t.daysCounted} days` },
-                    { label: "Gross profit", value: money(t.grossProfit), sub: `${marginPct} margin` },
+                    {
+                      label: "Gross profit",
+                      value: profit(t.grossProfit),
+                      sub: profitKnown ? `${marginPct} margin` : "no cost basis yet",
+                    },
                     { label: "Expenses", value: money(t.expenses) },
-                    { label: "Net profit", value: money(t.netProfit), hero: t.totalSales === 0 },
+                    { label: "Net profit", value: profit(t.netProfit), hero: t.totalSales === 0 && profitKnown },
                     // Face value, kept out of total sales on purpose: the
                     // store never owned that money. Shown because leaving it
                     // out entirely made a lottery-only month look like an
@@ -191,13 +204,14 @@ export function ReportModule({
               {((t.insideSales > 0 && !t.basis.hasPurchaseBasis) || (t.fuelSales > 0 && !t.basis.hasFuelBasis)) && (
                 <div className="findings">
                   <div className="finding finding-warning">
-                    <div className="finding-title">Profit is incomplete for this range</div>
+                    <div className="finding-title">Profit can&apos;t be worked out for this range</div>
                     <div className="finding-detail">
                       {t.insideSales > 0 && !t.basis.hasPurchaseBasis && "No purchases with a retail value were recorded, so there's no cost basis for inside sales. "}
                       {t.fuelSales > 0 && !t.basis.hasFuelBasis && "No fuel deliveries were recorded, so fuel cost can't be applied to the gallons pumped."}
                     </div>
                     <div className="finding-action">
-                      Enter purchases under Daily, or import vendor invoices, to get a real margin.
+                      Profit and margin are shown as &mdash; rather than as a figure: sales with no cost behind them are
+                      not profit. Enter purchases under Daily, or import vendor invoices, and they fill in.
                     </div>
                   </div>
                 </div>
@@ -206,7 +220,7 @@ export function ReportModule({
               <div className="card">
                 <div className="card-head">
                   <h3>Profit</h3>
-                  <span className="row-value">{money(t.netProfit)}</span>
+                  <span className="row-value">{profit(t.netProfit)}</span>
                 </div>
                 <div className="card-body tight">
                   <div className="table-scroll">
@@ -224,20 +238,37 @@ export function ReportModule({
                         <tr>
                           <td>Inside</td>
                           <td>{money(t.insideSales)}</td>
-                          <td>{money(t.insideCogs)}</td>
-                          <td>{money(t.insideGrossProfit)}</td>
-                          <td>{t.insideSales > 0 ? ((t.insideGrossProfit / t.insideSales) * 100).toFixed(1) + "%" : "—"}</td>
+                          <td>{insideBasis ? money(t.insideCogs) : dash}</td>
+                          <td>{insideBasis ? money(t.insideGrossProfit) : dash}</td>
+                          <td>
+                            {insideBasis && t.insideSales > 0
+                              ? ((t.insideGrossProfit / t.insideSales) * 100).toFixed(1) + "%"
+                              : dash}
+                          </td>
                         </tr>
                         <tr>
                           <td>Fuel</td>
                           <td>{money(t.fuelSales)}</td>
-                          <td>{money(t.fuelCogs)}</td>
-                          <td>{money(t.fuelGrossProfit)}</td>
-                          <td>{t.fuelSales > 0 ? ((t.fuelGrossProfit / t.fuelSales) * 100).toFixed(1) + "%" : "—"}</td>
+                          <td>{fuelBasis ? money(t.fuelCogs) : dash}</td>
+                          <td>{fuelBasis ? money(t.fuelGrossProfit) : dash}</td>
+                          <td>
+                            {fuelBasis && t.fuelSales > 0
+                              ? ((t.fuelGrossProfit / t.fuelSales) * 100).toFixed(1) + "%"
+                              : dash}
+                          </td>
                         </tr>
                         <tr>
-                          <td>Lottery commission</td>
-                          <td>{money(t.lotteryInstant + t.lotteryOnline)}</td>
+                          {/* Ticket sales are not the store's revenue, so they
+                              stay out of a column that foots to total sales —
+                              with them in it, the column did not add up to its
+                              own total. The volume is named in the label. */}
+                          <td>
+                            Lottery commission
+                            {hasLottery && (
+                              <span className="hint">on {money(t.lotteryInstant + t.lotteryOnline)} sold</span>
+                            )}
+                          </td>
+                          <td>—</td>
                           <td>—</td>
                           <td>{money(t.lotteryCommission)}</td>
                           <td>—</td>
@@ -245,11 +276,14 @@ export function ReportModule({
                       </tbody>
                       <tfoot>
                         <tr>
-                          <td>Gross profit</td>
+                          <td>
+                            Gross profit
+                            {hasLottery && <span className="hint">margin is on sales plus commission</span>}
+                          </td>
                           <td>{money(t.totalSales)}</td>
-                          <td>{money(t.insideCogs + t.fuelCogs)}</td>
-                          <td>{money(t.grossProfit)}</td>
-                          <td>{marginPct}</td>
+                          <td>{profitKnown ? money(t.insideCogs + t.fuelCogs) : dash}</td>
+                          <td>{profit(t.grossProfit)}</td>
+                          <td>{profitKnown ? marginPct : dash}</td>
                         </tr>
                         <tr>
                           <td>Less expenses</td>
@@ -262,13 +296,20 @@ export function ReportModule({
                           <td>Net profit</td>
                           <td />
                           <td />
-                          <td>{money(t.netProfit)}</td>
-                          <td>{t.totalSales > 0 ? ((t.netProfit / t.totalSales) * 100).toFixed(1) + "%" : "—"}</td>
+                          <td>{profit(t.netProfit)}</td>
+                          {/* Against the same base as the gross margin above,
+                              or the two percentages in one table would be
+                              computed off different denominators. */}
+                          <td>
+                            {profitKnown && t.revenueBase > 0
+                              ? ((t.netProfit / t.revenueBase) * 100).toFixed(1) + "%"
+                              : dash}
+                          </td>
                         </tr>
                       </tfoot>
                     </table>
                   </div>
-                  {t.totalSales > 0 && (
+                  {t.totalSales > 0 && profitKnown && (
                   <p className="helper-inline">
                     Cost of goods is estimated, not counted. Inside cost uses the cost-to-retail ratio of what you
                     bought

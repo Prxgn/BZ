@@ -20,6 +20,7 @@ interface Summary {
     variance: number;
     daysCounted: number;
     manualDays: number;
+    sheetDays: number;
   };
   departments: { name: string; taxClass: string; base: number; tax: number; mapped: boolean }[];
   days: { date: string; basis: string; taxableBase: number; taxDue: number; taxCollected: number; variance: number }[];
@@ -213,6 +214,21 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
             </div>
           )}
 
+          {t.sheetDays > 0 && (
+            <div className="findings">
+              <div className="finding finding-info">
+                <div className="finding-title">
+                  {t.sheetDays} day{t.sheetDays === 1 ? "" : "s"} taken from the close-out sheet
+                </div>
+                <div className="finding-detail">
+                  The taxable base on those days is real — each sales line carries its own taxable flag. What was
+                  actually <em>collected</em> is not: the sheet records what was sold, not what the register put in its
+                  tax bucket, so those days show no variance because none could be measured.
+                </div>
+              </div>
+            </div>
+          )}
+
           {t.manualDays > 0 && (
             <div className="findings">
               <div className="finding finding-info">
@@ -340,6 +356,7 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
                           <td>
                             {d.date.slice(5)}
                             {d.basis === "manual" && <span className="status-tag"> est</span>}
+                            {d.basis === "sheet" && <span className="status-tag"> sheet</span>}
                           </td>
                           <td>{money(d.taxableBase)}</td>
                           <td>{money(d.taxDue)}</td>

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
+import { daySheetTotals, type SheetLine } from "@/lib/modules/daySheet";
 
 // Monthly, Report, and Inventory are all the same question asked over
 // different windows — "what happened between these two dates" — so they share
@@ -19,7 +20,8 @@ export async function GET(request: Request) {
   const storeId = session.storeId;
   const range = { gte: start, lte: end };
 
-  const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports] = await Promise.all([
+  const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports, sheetLines, sheetEntries, sheets] =
+    await Promise.all([
     prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: { commissionRate: true } }),
     prisma.dailySale.findMany({ where: { storeId, date: range }, orderBy: { date: "asc" } }),
     prisma.purchase.findMany({
@@ -52,6 +54,12 @@ export async function GET(request: Request) {
     // lottery module and nothing else still has a real month of money, and
     // leaving this out was why such a store saw "nothing recorded".
     prisma.dailyReport.findMany({ where: { storeId, date: range } }),
+    // The close-out sheet. This is what the Daily module writes, and until now
+    // nothing read it — a store could close out every day of the month by hand
+    // and still be told it had sold nothing.
+    prisma.daySheetLine.findMany({ where: { storeId } }),
+    prisma.daySheetEntry.findMany({ where: { storeId, date: range } }),
+    prisma.daySheet.findMany({ where: { storeId, date: range } }),
   ]);
 
   const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
@@ -73,6 +81,27 @@ export async function GET(request: Request) {
   ------------------------------------------------------- */
   const lottoByDate = lotteryByDate(books, lottoReports, start, end);
 
+  /* -------------------------------------------------------
+     The close-out sheet, by day.
+
+     Totalled by the same helper the sheet itself renders from, so what the
+     closing manager signed off and what the month reports are the same
+     arithmetic rather than two versions of it.
+  ------------------------------------------------------- */
+  const amountsByDate = new Map<string, Record<string, number>>();
+  for (const e of sheetEntries) {
+    const m = amountsByDate.get(e.date) ?? {};
+    m[e.lineId] = e.amount;
+    amountsByDate.set(e.date, m);
+  }
+  const sheetByDate = new Map(
+    [...amountsByDate.entries()].map(([date, amounts]) => [
+      date,
+      daySheetTotals(sheetLines as SheetLine[], amounts),
+    ])
+  );
+  const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
+
   // Prefer the close-out a person entered; fall back to the register feed for
   // days nobody closed out by hand, so a partly-manual month still totals.
   const posByDate = new Map(posDays.map((d) => [d.businessDate, d]));
@@ -85,6 +114,9 @@ export async function GET(request: Request) {
     ...posDays.map((d) => d.businessDate),
     ...purchases.map((p) => p.date),
     ...expenses.map((e) => e.date),
+    // Days closed out on the sheet. Only those with a figure against them —
+    // an untouched sheet is not a day of trading.
+    ...[...sheetByDate.entries()].filter(([, t]) => !t.empty).map(([date]) => date),
     // A store that runs the lottery and nothing else has a full month of
     // takings. Without these dates it had no rows at all, and the module told
     // it nothing had been recorded.
@@ -108,10 +140,22 @@ export async function GET(request: Request) {
       // with 0 in a field the manager hadn't got to) silently erase a real
       // register figure from every report that reads this.
       const entered = <T,>(v: T | undefined, fallback: T): T => (v === undefined || v === 0 ? fallback : v);
-      const inside = entered(s?.insideSales, posInside);
+
+      // Three possible sources for one day, in order of how much a person had
+      // to do with them: the close-out sheet somebody filled in, the older
+      // DailySale row, then the register feed. A human's figure wins, which is
+      // the rule this route already followed between the last two.
+      //
+      // The sheet has no fuel column of its own — a forecourt that rings fuel
+      // on the sheet will have it under sales, and there is nothing here that
+      // could honestly tell the two apart.
+      const sheetT = sheetByDate.get(date);
+      const sheetSales = sheetT && !sheetT.empty ? sheetT.sales : undefined;
+
+      const inside = entered(sheetSales, entered(s?.insideSales, posInside));
       const fuelSale = entered(s?.fuelSales, posFuel);
       const tax = entered(s?.salesTax, pos?.taxTotal ?? 0);
-      const customers = s?.customerCount || pos?.customerCount || 0;
+      const customers = sheetMetaByDate.get(date)?.customerCount || s?.customerCount || pos?.customerCount || 0;
       const dayPurchase = sum(
         purchases.filter((x) => x.date === date).flatMap((x) => x.lines.map((l) => l.cost))
       );
@@ -129,7 +173,7 @@ export async function GET(request: Request) {
         // Where the day's figures came from, so the table can say. A lottery
         // day has neither a close-out nor a register pull behind it, and
         // labelling it "register" claimed a feed that does not exist.
-        source: s ? "entered" : pos ? "register" : "lottery",
+        source: sheetSales !== undefined ? "sheet" : s ? "entered" : pos ? "register" : "lottery",
       };
     });
 
@@ -184,7 +228,12 @@ export async function GET(request: Request) {
   // With no purchases recorded there's no ratio to apply, and inventing one
   // would be worse than saying so. The response flags this.
   const insideCogs = costToRetail !== null ? insideTotal * costToRetail : 0;
-  const insideGrossProfit = insideTotal - insideCogs;
+  // With no ratio to apply there is no cost, and `insideTotal - 0` would call
+  // the whole of inside sales profit — a store that sold $1,000 of groceries
+  // it plainly paid for reading as $1,000 of profit at a 100% margin. Fuel
+  // below has always reported zero rather than tell that lie; inside now
+  // matches it, and `basis` tells the UI to show nothing rather than a figure.
+  const insideGrossProfit = costToRetail !== null ? insideTotal - insideCogs : 0;
 
   // Fuel is the same problem in gallons. Cost per gallon delivered, applied to
   // gallons actually pumped — not the whole cost of a 8,000-gallon drop landing
@@ -206,6 +255,7 @@ export async function GET(request: Request) {
   const lotteryCommission = Math.round((lotteryInstant + lotteryOnline) * store.commissionRate);
 
   const grossProfit = insideGrossProfit + fuelGrossProfit + lotteryCommission;
+  const revenueBase = insideTotal + fuelTotal + lotteryCommission;
 
   return NextResponse.json({
     range: { start, end },
@@ -233,7 +283,14 @@ export async function GET(request: Request) {
       // than presenting a modelled number as a counted one.
       costToRetail,
       fuelCostPerGallon,
-      marginPct: insideTotal + fuelTotal > 0 ? (grossProfit / (insideTotal + fuelTotal)) * 100 : 0,
+      // Revenue the store actually earned: its own sales, plus the lottery
+      // commission — NOT the face value of the tickets, which is the state's
+      // money passing through a till.
+      revenueBase,
+      // Margin against the base the profit was built from. Dividing a gross
+      // profit that includes lottery commission by a sales figure that
+      // excludes lottery overstated every mixed store's margin.
+      marginPct: revenueBase > 0 ? (grossProfit / revenueBase) * 100 : 0,
       basis: {
         cogsEstimated: true,
         hasPurchaseBasis: costToRetail !== null,

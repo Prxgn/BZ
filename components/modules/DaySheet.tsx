@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { money } from "@/lib/lottery/logic";
+import { daySheetTotals, type DaySheetSection } from "@/lib/modules/daySheet";
 
 // Closing out a day.
 //
@@ -16,7 +17,7 @@ import { money } from "@/lib/lottery/logic";
 // named after whichever loyalty scheme and card processor that shop happens
 // to use. A sheet with those baked in fits exactly one store.
 
-type Section = "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME";
+type Section = DaySheetSection;
 
 interface Line {
   id: string;
@@ -161,7 +162,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     const res = await fetch("/api/daysheet/lines", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ section, name, negative: section === "PAYOUT", sortOrder: lines.length }),
+      body: JSON.stringify({ section, name, sortOrder: lines.length }),
     });
     if (!res.ok) return onToast("Couldn't add that line");
     await load(date);
@@ -195,18 +196,18 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   }
 
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
-  const sumOf = useCallback(
-    (section: Section) => shown.filter((l) => l.section === section).reduce((t, l) => t + (amounts[l.id] || 0), 0),
-    [shown, amounts]
-  );
+  // Summed by the same helper Monthly, Report and Tax read, so what the
+  // closing manager sees and what the month reports cannot drift apart.
+  const t = useMemo(() => daySheetTotals(shown, amounts), [shown, amounts]);
+  const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
-  const totalIn = sumOf("SALES") + sumOf("OTHER_INCOME");
-  const totalOut = sumOf("MONEY_IN") + sumOf("PAYOUT");
-  const diff = totalOut - totalIn;
-  const balanced = Math.abs(diff) < 0.005;
+  const totalIn = t.cameIn;
+  const totalOut = t.wentOut;
+  const diff = t.gap;
+  const balanced = t.balanced;
   const state = balanced ? "balanced" : diff > 0 ? "over" : "short";
 
-  const filled = shown.filter((l) => (amounts[l.id] ?? 0) !== 0).length;
+  const filled = t.filled;
   const ringUp = sheet.totalizerEnd - sheet.totalizerBegin;
 
   if (loading) return <div className="empty-state">Loading…</div>;

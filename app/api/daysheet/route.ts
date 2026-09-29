@@ -11,6 +11,13 @@ import { isTooFarAhead } from "@/lib/lottery/dates";
 // generic. Seeding somebody else's Kratom and loyalty scheme would be worse
 // than seeding nothing, because a wrong line looks like a considered default
 // and gets left alone.
+// `negative` is deliberately absent from every one of these. A payout is
+// somewhere the day's money WENT, not a deduction from it — the sheet
+// reconciles what came in against where it ended up, and cash handed to a
+// bread vendor ended up with the bread vendor. Seeding payouts as negative
+// put a perfectly balanced day out by twice the payout. The flag is for a
+// line that subtracts within its own group: a refunds line under sales, a
+// cash-short line under what was accounted for.
 const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"; name: string; taxable?: boolean; negative?: boolean }[] = [
   { section: "SALES", name: "Grocery", taxable: true },
   { section: "SALES", name: "Beverage", taxable: true },
@@ -23,8 +30,8 @@ const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"
   { section: "MONEY_IN", name: "Debit" },
   { section: "MONEY_IN", name: "Food Stamp / EBT" },
   { section: "MONEY_IN", name: "Bank Deposit" },
-  { section: "PAYOUT", name: "Purchase Payout", negative: true },
-  { section: "PAYOUT", name: "Expense Payout", negative: true },
+  { section: "PAYOUT", name: "Purchase Payout" },
+  { section: "PAYOUT", name: "Expense Payout" },
   { section: "OTHER_INCOME", name: "Other Income" },
 ];
 

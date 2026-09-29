@@ -1077,9 +1077,13 @@ model DaySheetLine {
   name      String
   // Whether the figure is taxed, for the sales lines. Ignored elsewhere.
   taxable   Boolean         @default(true)
-  // Some lines subtract rather than add — a payout, a lottery pay-out, a
-  // cash short. Kept as a flag so the sheet's arithmetic is readable rather
-  // than depending on somebody remembering to type a minus.
+  // A line that subtracts within its own group rather than adding to it: a
+  // refunds line under sales, a cash-short line under what was accounted for.
+  // Kept as a flag so the sheet's arithmetic is readable rather than
+  // depending on somebody remembering to type a minus.
+  //
+  // NOT a payout. A payout is somewhere the day's money went, so it adds to
+  // the right-hand column like every other destination.
   negative  Boolean         @default(false)
   sortOrder Int             @default(0)
   active    Boolean         @default(true)

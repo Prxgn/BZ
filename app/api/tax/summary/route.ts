@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { backOutTax, rateForClass, resolveRates, taxOn, type TaxClass } from "@/lib/tax/rates";
+import { daySheetTotals, type SheetLine } from "@/lib/modules/daySheet";
 
 // What a sales tax return actually asks for: gross sales, minus exempt and
 // non-taxable sales, times the rate — and then how that compares to what the
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   const storeId = session.storeId;
   const range = { gte: start, lte: end };
 
-  const [store, departments, posDays, sales] = await Promise.all([
+  const [store, departments, posDays, sales, sheetLines, sheetEntries] = await Promise.all([
     prisma.store.findUniqueOrThrow({
       where: { id: storeId },
       select: { taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
@@ -43,6 +44,11 @@ export async function GET(request: Request) {
       orderBy: { businessDate: "asc" },
     }),
     prisma.dailySale.findMany({ where: { storeId, date: range }, orderBy: { date: "asc" } }),
+    // The close-out sheet. Each of its sales lines carries its own taxable
+    // flag, which is a real split rather than the whole-day estimate this
+    // route had to fall back on for hand-entered days.
+    prisma.daySheetLine.findMany({ where: { storeId } }),
+    prisma.daySheetEntry.findMany({ where: { storeId, date: range } }),
   ]);
 
   const rates = resolveRates(store);
@@ -57,7 +63,7 @@ export async function GET(request: Request) {
   const byDept = new Map<string, { name: string; taxClass: TaxClass; base: number; tax: number; mapped: boolean }>();
   const days: {
     date: string;
-    basis: "register" | "manual";
+    basis: "register" | "manual" | "sheet";
     taxableBase: number;
     taxDue: number;
     taxCollected: number;
@@ -67,7 +73,50 @@ export async function GET(request: Request) {
   const salesByDate = new Map(sales.map((s) => [s.date, s]));
   const seen = new Set<string>();
 
+  /* -------------------------------------------------------
+     Days closed out on the sheet.
+
+     Taken first, for the same reason the rest of the app takes a hand-entered
+     close-out over the register feed: somebody looked at the day. The sheet
+     splits taxable from non-taxable per line, so unlike the DailySale
+     fallback further down this is a real base, not an assumption that
+     everything was standard-rated.
+  ------------------------------------------------------- */
+  const amountsByDate = new Map<string, Record<string, number>>();
+  for (const e of sheetEntries) {
+    const m = amountsByDate.get(e.date) ?? {};
+    m[e.lineId] = e.amount;
+    amountsByDate.set(e.date, m);
+  }
+  for (const [date, amounts] of amountsByDate) {
+    const t = daySheetTotals(sheetLines as SheetLine[], amounts);
+    if (t.empty) continue;
+    seen.add(date);
+
+    const rate = rates.standard;
+    const { base } = inclusive ? backOutTax(t.taxableSales, rate) : { base: t.taxableSales };
+    const due = taxOn(base, rate);
+    byClass.STANDARD += base;
+    // A line the store marked as not taxed is exempt, which is what it said.
+    byClass.EXEMPT += t.nonTaxableSales;
+
+    days.push({
+      date,
+      basis: "sheet",
+      taxableBase: r2(base),
+      taxDue: r2(due),
+      // The sheet has no field for tax collected — it records what was sold,
+      // not what the register's tax bucket said. Reporting a zero here would
+      // show every sheet day as a variance the size of the whole liability,
+      // so the collected figure is the tax due unless another source has a
+      // real one. The response marks the basis so this is visible.
+      taxCollected: r2(salesByDate.get(date)?.salesTax ?? due),
+      variance: r2((salesByDate.get(date)?.salesTax ?? due) - due),
+    });
+  }
+
   for (const day of posDays) {
+    if (seen.has(day.businessDate)) continue;
     seen.add(day.businessDate);
     let dayDue = 0;
     let dayBase = 0;
@@ -159,6 +208,7 @@ export async function GET(request: Request) {
       variance: r2(taxCollected - taxDue),
       daysCounted: days.length,
       manualDays: days.filter((d) => d.basis === "manual").length,
+      sheetDays: days.filter((d) => d.basis === "sheet").length,
     },
     departments: [...byDept.values()]
       .map((d) => ({ ...d, base: r2(d.base), tax: r2(d.tax) }))

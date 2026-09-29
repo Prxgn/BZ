@@ -33,6 +33,7 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
+import { daySheetTotals, type SheetLine } from "../lib/modules/daySheet";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -1608,6 +1609,222 @@ section("Lottery over a range");
 
   // Nothing in, nothing out — not a crash and not a zero row.
   eq("an empty range is empty", lotteryByDate([], [], "2026-09-01", "2026-09-30").size, 0);
+}
+
+/* ---------------------------------------------------------
+   The same day, read off three different screens.
+
+   A day appears on the Report panel as a cash balance, inside a week on the
+   settlement screen, and inside a month on the monthly report. Three screens
+   over one set of figures is three chances to disagree, and the month has
+   already done so once — it was totalling instant sales gross while the week
+   settled them net, and claimed $9,685 more was owed on one real store's
+   September than the weeks inside it did.
+
+   These assert the identities rather than the arithmetic: whatever the
+   helpers compute, a day has to mean the same thing on all three.
+--------------------------------------------------------- */
+section("A day, a week and a month agree");
+
+{
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "B1", gameNumber: "2001", gameName: "Alpha", price: 10, ticketCount: 60,
+      totalValue: 600, status: "counter", vendingMachine: null, slot: 1,
+      dateReceived: "2026-06-01", dateActivated: "2026-06-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const rep = (date: string, over: Record<string, number>) =>
+    ({ date, grossSales: 0, cancels: 0, debits: 0, paysOnline: 0, paysInstant: 0,
+       couponCash: 0, discounts: 0, beginOverride: null, dayStarted: true, ...over });
+
+  const data = {
+    commissionRate: 0.05,
+    books: [
+      bk({ bookNumber: "W1", price: 10, dateReceived: "2026-06-01", dateActivated: "2026-06-01",
+           readings: { "2026-06-07": 9, "2026-06-08": 20, "2026-06-15": 31 } }),
+      bk({ bookNumber: "W2", gameNumber: "2002", gameName: "Bravo", price: 5, ticketCount: 60, totalValue: 300,
+           dateReceived: "2026-06-01", dateActivated: "2026-06-01",
+           readings: { "2026-06-08": 14, "2026-06-20": 25 } }),
+    ],
+    reportsByDate: {
+      "2026-06-07": rep("2026-06-07", { grossSales: 300, debits: 40, paysOnline: 60, paysInstant: 25 }),
+      "2026-06-08": rep("2026-06-08", { grossSales: 150, cancels: 10, paysInstant: 90 }),
+      "2026-06-15": rep("2026-06-15", { grossSales: 220, discounts: 15, couponCash: 5 }),
+      "2026-06-20": rep("2026-06-20", { grossSales: 80, paysInstant: 40 }),
+    },
+    settlements: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  // What the Report panel puts on screen as Cash Balance, for one day.
+  const cashBalance = (d: string) => onlineNetForDate(data, d) + instantNetForDate(data, d);
+
+  // A week is its seven days. 2026-06-07 is a Sunday.
+  const week = computeWeekTotals(data, "2026-06-07");
+  const sevenDays = [0, 1, 2, 3, 4, 5, 6]
+    .map((i) => `2026-06-${String(7 + i).padStart(2, "0")}`)
+    .reduce((t, d) => t + cashBalance(d), 0);
+  eq("a week is the cash balance of its seven days", week.gross, sevenDays);
+  eq("and its online is those days' online", week.online, onlineNetForDate(data, "2026-06-07") + onlineNetForDate(data, "2026-06-08"));
+  eq("and its instant is those days' instant, net of prizes", week.instant, instantNetForDate(data, "2026-06-07") + instantNetForDate(data, "2026-06-08"));
+  eq("amount owed is the gross less the commission", week.amountOwed, week.gross - week.commission);
+
+  // A month is its days, by the same measure.
+  const month = lotteryMonthReport(data, "2026-06");
+  const everyDay = datesInMonth("2026-06").reduce((t, d) => t + cashBalance(d), 0);
+  eq("a month is the cash balance of its days", month.total, everyDay);
+  eq("its rows add up to it", month.total, month.days.reduce((t, d) => t + d.total, 0));
+  eq("and its parts add up to it", month.onlineNet + month.instant, month.total);
+  eq("instant sold less prizes is what settles", month.instantSales - month.paysInstant, month.instant);
+  eq("owed is the total less the commission", month.owed, month.total - month.commission);
+
+  // Commission is rounded the same way in both, so reading a week and the
+  // month it sits in never shows two different rates of the same percentage.
+  eq("a week rounds its commission", week.commission, Math.round(week.gross * 0.05));
+  eq("and a month rounds its the same way", month.commission, Math.round(month.total * 0.05));
+
+  // The month's by-game table is gross tickets sold, which is a different
+  // question from what settles — it must tie to instant SOLD, not to instant
+  // net of prizes, or the biggest-seller table would shrink by the payouts.
+  const gameDollars = month.games.reduce((t, g) => t + g.dollars, 0);
+  eq("what sold by game ties to instant sold", gameDollars, month.instantSales);
+  eq("and not to what settles", gameDollars === month.instant, false);
+}
+
+/* ---------------------------------------------------------
+   What a close-out sheet adds up to.
+
+   The sheet is the only record a store without a register keeps of what it
+   sold, and Monthly, Report and Tax all read it now. If this arithmetic is
+   wrong, every one of those is wrong in the same direction at once.
+--------------------------------------------------------- */
+section("The close-out sheet");
+
+{
+  let n = 0;
+  const line = (section: SheetLine["section"], over: Partial<SheetLine> = {}): SheetLine => ({
+    id: `l${++n}`,
+    section,
+    taxable: true,
+    negative: false,
+    active: true,
+    ...over,
+  });
+
+  /* -----------------------------------------------------
+     A payout is a destination, not a deduction.
+
+     The sheet reconciles what the day took against where it ended up. Cash
+     handed to a bread vendor ended up with the bread vendor, so it belongs on
+     the right-hand side like every other destination — and the drawer it came
+     out of is counted after the fact.
+
+     The seeded lines marked payouts as negative, which would have put this
+     perfectly balanced day out by $100: twice the payout, every day, for
+     every store. Nothing had been entered yet when it was found.
+  ----------------------------------------------------- */
+  const sales = line("SALES");
+  const cash = line("MONEY_IN");
+  const card = line("MONEY_IN");
+  const payout = line("PAYOUT");
+  const balanced = daySheetTotals(
+    [sales, cash, card, payout],
+    { [sales.id]: 1000, [cash.id]: 350, [card.id]: 600, [payout.id]: 50 }
+  );
+  eq("the day took what it rang", balanced.cameIn, 1000);
+  eq("and every destination counts toward where it went", balanced.wentOut, 1000);
+  eq("so a day with a payout out of the drawer balances", balanced.balanced, true);
+  eq("with no gap", balanced.gap, 0);
+
+  // Over and short, and which way round they read.
+  const over = daySheetTotals([sales, cash], { [sales.id]: 100, [cash.id]: 130 });
+  eq("more accounted for than taken reads as over", over.gap, 30);
+  const short = daySheetTotals([sales, cash], { [sales.id]: 100, [cash.id]: 70 });
+  eq("less accounted for than taken reads as short", short.gap, -30);
+
+  // Half a cent apart is the same number. Floats guarantee this comes up.
+  const rounding = daySheetTotals([sales, cash], { [sales.id]: 0.1 + 0.2, [cash.id]: 0.3 });
+  eq("a float's last bit is not a discrepancy", rounding.balanced, true);
+
+  /* -----------------------------------------------------
+     A line that really does subtract.
+
+     This is what the flag is for: a refunds line under sales, a cash-short
+     line under what was accounted for. It was stored, it was settable, and
+     no sum had ever read it.
+  ----------------------------------------------------- */
+  const refunds = line("SALES", { negative: true });
+  const withRefunds = daySheetTotals(
+    [sales, refunds, cash],
+    { [sales.id]: 1000, [refunds.id]: 40, [cash.id]: 960 }
+  );
+  eq("a negative line comes off its own group", withRefunds.sales, 960);
+  eq("and the day still balances against it", withRefunds.balanced, true);
+
+  // Taxable and not, which is what the tax return asks for.
+  const foodLine = line("SALES", { taxable: false });
+  const split = daySheetTotals(
+    [sales, foodLine, cash],
+    { [sales.id]: 800, [foodLine.id]: 200, [cash.id]: 1000 }
+  );
+  eq("taxable sales are separated", split.taxableSales, 800);
+  eq("from those that are not", split.nonTaxableSales, 200);
+  eq("and together they are the day's sales", split.taxableSales + split.nonTaxableSales, split.sales);
+
+  // A refund on a taxable line reduces the taxable base, not the other one.
+  const taxedRefund = daySheetTotals(
+    [sales, foodLine, refunds],
+    { [sales.id]: 800, [foodLine.id]: 200, [refunds.id]: 50 }
+  );
+  eq("a refund comes off the base it was rung against", taxedRefund.taxableSales, 750);
+  eq("and leaves the untaxed base alone", taxedRefund.nonTaxableSales, 200);
+
+  // Other income is money the day took that never went through a department.
+  const tips = line("OTHER_INCOME");
+  const withOther = daySheetTotals([sales, tips, cash], { [sales.id]: 100, [tips.id]: 25, [cash.id]: 125 });
+  eq("other income is part of what came in", withOther.cameIn, 125);
+  eq("but not part of sales", withOther.sales, 100);
+  eq("so it is never taxed as a sale", withOther.taxableSales, 100);
+
+  // A removed line keeps its figures but stops counting. Deleting it instead
+  // would take a slice out of every past day.
+  const dropped = line("SALES", { active: false });
+  const afterRemoval = daySheetTotals([sales, dropped], { [sales.id]: 100, [dropped.id]: 999 });
+  eq("a removed line stops counting", afterRemoval.sales, 100);
+  eq("and is not one of the lines to fill", afterRemoval.lineCount, 1);
+
+  /* -----------------------------------------------------
+     Untouched is not zero.
+
+     Monthly and Tax both key off this: a sheet nobody has opened must not
+     blank out a register feed or count as a day of trading, while a genuine
+     zero on one line is a figure somebody entered.
+  ----------------------------------------------------- */
+  eq("an untouched sheet is empty", daySheetTotals([sales, cash], {}).empty, true);
+  // A sheet of zeroes is a closed day, not a day that traded nothing through
+  // a working till — either way there is no figure for a month to take.
+  eq("and so is one with nothing but zeroes on it", daySheetTotals([sales, cash], { [sales.id]: 0 }).empty, true);
+  eq("while any figure at all is not empty", daySheetTotals([sales, cash], { [sales.id]: 1 }).empty, false);
+  eq("lines filled are counted for the progress line", daySheetTotals([sales, cash], { [sales.id]: 1, [cash.id]: 1 }).filled, 2);
+
+  eq("nothing at all totals nothing", daySheetTotals([], {}).cameIn, 0);
+  eq("and balances rather than erroring", daySheetTotals([], {}).balanced, true);
+
+  /* -----------------------------------------------------
+     The arithmetic above is only right if the seeded lines agree with it.
+
+     The unit tests pass whatever DEFAULT_LINES says, which is exactly how
+     the original bug survived: the sum was fine and the data handed to it
+     was wrong. Every store gets these fourteen lines on first use, so a
+     `negative: true` among them is fourteen stores' arithmetic, not one.
+  ----------------------------------------------------- */
+  const sheetRoute = readFileSync("app/api/daysheet/route.ts", "utf8");
+  const defaults = sheetRoute.slice(sheetRoute.indexOf("const DEFAULT_LINES"), sheetRoute.indexOf("function linesFor"));
+  eq("the default lines were found to check", defaults.length > 200, true);
+  eq("no seeded line is marked as subtracting", /negative:\s*true/.test(defaults), false);
+  eq("and payouts are seeded as a destination", /PAYOUT", name: "Purchase Payout" \}/.test(defaults), true);
 }
 
 /* ---------------------------------------------------------
