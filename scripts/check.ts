@@ -33,7 +33,7 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
-import { daySheetTotals, type SheetLine } from "../lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, type SheetLine } from "../lib/modules/daySheet";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -1820,11 +1820,118 @@ section("The close-out sheet");
      was wrong. Every store gets these fourteen lines on first use, so a
      `negative: true` among them is fourteen stores' arithmetic, not one.
   ----------------------------------------------------- */
+  /* -----------------------------------------------------
+     Lottery on the came-in side.
+
+     The tickets are rung on the same till and the cash is in the same
+     drawer, so the tenders counted under "accounted for" already include
+     them. Left out of what came in, every day with lottery on it read as
+     over by exactly the lottery total.
+  ----------------------------------------------------- */
+  const withLotto = daySheetTotals([sales, cash], { [sales.id]: 400, [cash.id]: 550 }, { lottery: 150 });
+  eq("lottery counts toward what the day took", withLotto.cameIn, 550);
+  eq("and a day whose drawer holds it balances", withLotto.balanced, true);
+  eq("but it is not a sale of the store's", withLotto.sales, 400);
+  eq("so it is never taxed as one", withLotto.taxableSales, 400);
+  eq("a day with nothing but lottery on it is not empty", daySheetTotals([sales], {}, { lottery: 20 }).empty, false);
+  eq("and with neither, it is", daySheetTotals([sales], {}, { lottery: 0 }).empty, true);
+
   const sheetRoute = readFileSync("app/api/daysheet/route.ts", "utf8");
   const defaults = sheetRoute.slice(sheetRoute.indexOf("const DEFAULT_LINES"), sheetRoute.indexOf("function linesFor"));
   eq("the default lines were found to check", defaults.length > 200, true);
   eq("no seeded line is marked as subtracting", /negative:\s*true/.test(defaults), false);
   eq("and payouts are seeded as a destination", /PAYOUT", name: "Purchase Payout" \}/.test(defaults), true);
+}
+
+/* ---------------------------------------------------------
+   Counting the safe, the change and the check drawer.
+--------------------------------------------------------- */
+section("What the store is holding");
+
+{
+  // A real till float: two hundreds, a fifty, six twenties, four tens, five
+  // fives, a two and eleven ones.
+  const bills = { bill100: 2, bill50: 1, bill20: 6, bill10: 4, bill5: 5, bill2: 1, bill1: 11 };
+  eq("bills add up to their face value", billTotal(bills), 200 + 50 + 120 + 40 + 25 + 2 + 11);
+  eq("an uncounted safe is nothing", billTotal({}), 0);
+  eq("and a denomination nobody has is nothing", billTotal({ bill100: 0 }), 0);
+
+  /* -----------------------------------------------------
+     The reason coins are summed in cents.
+
+     Seven quarters, three dimes, five nickels and eleven pennies is $2.41.
+     Added up as dollars in binary floating point it comes to
+     2.4099999999999997 — a drawer three ten-thousandths of a cent short,
+     which is a discrepancy somebody goes looking for and never finds.
+     Multiplying in whole cents and dividing once at the end is exact.
+  ----------------------------------------------------- */
+  const awkward = { coin25: 7, coin10: 3, coin5: 5, coin1: 11 };
+  const naive = awkward.coin25 * 0.25 + awkward.coin10 * 0.1 + awkward.coin5 * 0.05 + awkward.coin1 * 0.01;
+  eq("added up in dollars, that drawer does not come out right", naive === 2.41, false);
+  eq("counted in cents, it does", coinTotal(awkward), 2.41);
+  eq("a dime is ten cents, not nine and a bit", coinTotal({ coin10: 3 }), 0.3);
+  eq("and a drawer of everything is exact", coinTotal({ coin100: 3, coin50: 2, coin25: 7, coin10: 9, coin5: 6, coin1: 43 }),
+     3 + 1 + 1.75 + 0.9 + 0.3 + 0.43);
+
+  // Bills and coins never share a key, so one cannot leak into the other.
+  eq("a bill count is not a coin count", coinTotal(bills), 0);
+  eq("and a coin count is not a bill count", billTotal({ coin25: 40 }), 0);
+
+  /* -----------------------------------------------------
+     The check drawer, which runs as a balance.
+
+     What was in it yesterday is what it opens with today. Only the first
+     day needs a figure typed, or a day somebody recounts it.
+  ----------------------------------------------------- */
+  const cd = (date: string, checksToday: number, override: number | null = null, checkCommission = 0) =>
+    ({ date, checkOpeningOverride: override, checksToday, checkCommission });
+
+  const days = [
+    cd("2026-09-01", 10_000, 50_000, 500),
+    cd("2026-09-02", 4_000),
+    cd("2026-09-03", 0),
+  ];
+
+  const first = checkDrawer(days, "2026-09-01");
+  eq("the first day opens on what was counted", first.opening, 50_000);
+  eq("and it is not carried from anywhere", first.carried, false);
+  eq("checks come off the balance", first.remaining, 40_000);
+  // The store's own example: $50k in the drawer, $10k of checks, $40k left.
+  eq("the commission is carried but does not move it", first.commission, 500);
+  eq("so the remaining is the face value, not the face value plus the fee", first.remaining, 50_000 - 10_000);
+
+  const second = checkDrawer(days, "2026-09-02");
+  eq("the next day opens on what the last one left", second.opening, 40_000);
+  eq("and says the figure was carried", second.carried, true);
+  eq("and closes lower again", second.remaining, 36_000);
+
+  const third = checkDrawer(days, "2026-09-03");
+  eq("a day with no checks leaves the balance alone", third.remaining, 36_000);
+
+  // A day nobody has opened yet still knows what it inherits, so the screen
+  // can show tomorrow's opening before anyone types anything into it.
+  const unopened = checkDrawer(days, "2026-09-10");
+  eq("a day with no sheet yet still opens on the last balance", unopened.opening, 36_000);
+  eq("with nothing against it", unopened.checksToday, 0);
+  eq("and nothing taken from it", unopened.remaining, 36_000);
+
+  // A recount mid-stream takes over from the carried figure, and everything
+  // after it follows the new balance rather than the old one.
+  const recounted = [...days, cd("2026-09-04", 1_000, 30_000)];
+  eq("a recount overrides what was carried", checkDrawer(recounted, "2026-09-04").opening, 30_000);
+  eq("and is not marked as carried", checkDrawer(recounted, "2026-09-04").carried, false);
+  eq("and the days after it follow the new balance", checkDrawer([...recounted, cd("2026-09-05", 0)], "2026-09-05").opening, 29_000);
+
+  // Days out of order in the database must not change the answer.
+  eq("the walk sorts by date rather than trusting the row order",
+     checkDrawer([...days].reverse(), "2026-09-02").opening, 40_000);
+
+  // Later days cannot reach back and change an earlier one.
+  eq("tomorrow does not affect today", checkDrawer(days, "2026-09-01").remaining, 40_000);
+
+  // Nothing at all is zero rather than an error.
+  eq("an empty drawer history opens on nothing", checkDrawer([], "2026-09-01").opening, 0);
+  eq("and is not carried from anywhere", checkDrawer([], "2026-09-01").carried, false);
 }
 
 /* ---------------------------------------------------------

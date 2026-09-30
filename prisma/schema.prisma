@@ -1123,6 +1123,39 @@ model DaySheet {
   closingMoney   Float  @default(0)
   notes          String @default("")
 
+  // What is physically in the safe and in the change drawer, counted by
+  // denomination. Counts, not amounts — the face value is arithmetic, and a
+  // store that types a total instead of counting has not counted.
+  //
+  // Deliberately outside the day's reconciliation. The safe is what the store
+  // holds, not what the day took; adding it to either column would make every
+  // day look over by the float.
+  bill100 Int @default(0)
+  bill50  Int @default(0)
+  bill20  Int @default(0)
+  bill10  Int @default(0)
+  bill5   Int @default(0)
+  bill2   Int @default(0)
+  bill1   Int @default(0)
+
+  coin100 Int @default(0)
+  coin50  Int @default(0)
+  coin25  Int @default(0)
+  coin10  Int @default(0)
+  coin5   Int @default(0)
+  coin1   Int @default(0)
+
+  // The check drawer, which runs as a balance rather than a daily figure:
+  // what was in it yesterday, what went out today, what is left for tomorrow.
+  // The opening is carried from the day before, so only the first day — or a
+  // day somebody recounts — needs a figure typed into it.
+  checkOpeningOverride Float?
+  checksToday          Float  @default(0)
+  // What the store earned on those checks. Income, not a movement of the
+  // drawer: the balance falls by the face value of the checks, and the fee is
+  // the store's to keep.
+  checkCommission      Float  @default(0)
+
   @@unique([storeId, date])
   @@index([storeId])
 }

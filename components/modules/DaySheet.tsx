@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { money } from "@/lib/lottery/logic";
-import { daySheetTotals, type DaySheetSection } from "@/lib/modules/daySheet";
+import {
+  BILLS,
+  COINS,
+  billTotal,
+  coinTotal,
+  daySheetTotals,
+  type DaySheetSection,
+} from "@/lib/modules/daySheet";
 
 // Closing out a day.
 //
@@ -37,6 +44,10 @@ interface Sheet {
   openingMoney: number;
   closingMoney: number;
   notes: string;
+  checksToday: number;
+  checkCommission: number;
+  checkOpeningOverride: number | null;
+  [denomination: string]: number | string | null;
 }
 
 const BLANK: Sheet = {
@@ -47,7 +58,25 @@ const BLANK: Sheet = {
   openingMoney: 0,
   closingMoney: 0,
   notes: "",
+  checksToday: 0,
+  checkCommission: 0,
+  checkOpeningOverride: null,
+  ...Object.fromEntries([...BILLS, ...COINS].map(([k]) => [k, 0])),
 };
+
+interface Checks {
+  opening: number;
+  checksToday: number;
+  commission: number;
+  remaining: number;
+  carried: boolean;
+}
+
+interface Lottery {
+  instant: number;
+  online: number;
+  total: number;
+}
 
 const CAME_IN: { id: Section; label: string; blurb: string }[] = [
   { id: "SALES", label: "Sales", blurb: "What the register rang up" },
@@ -62,6 +91,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const [lines, setLines] = useState<Line[]>([]);
   const [amounts, setAmounts] = useState<Record<string, number>>({});
   const [sheet, setSheet] = useState<Sheet>(BLANK);
+  const [checks, setChecks] = useState<Checks>({ opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+  const [lottery, setLottery] = useState<Lottery>({ instant: 0, online: 0, total: 0 });
   // Which date the figures on screen belong to. Loading is derived from it
   // rather than held separately, so there is no state to set while the
   // effect below is still running.
@@ -80,6 +111,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
+        setChecks(body.checks ?? { opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+        setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setLoadedDate(d);
       } catch {
         onToast("Couldn't load that day");
@@ -101,6 +134,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
+        setChecks(body.checks ?? { opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+        setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setLoadedDate(date);
         // First time this store has opened a close-out. Asking for the
         // starting set is a write, so it is a POST — the GET that just
@@ -143,7 +178,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     }
   }
 
-  async function saveField(field: keyof Sheet, value: number | string) {
+  async function saveField(field: keyof Sheet, value: number | string | null) {
     setSheet((s) => ({ ...s, [field]: value }));
     const res = await fetch("/api/daysheet", {
       method: "POST",
@@ -153,7 +188,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     if (!res.ok) {
       onToast((await res.json().catch(() => ({})))?.error ?? "That didn't save");
       void load(date);
+      return;
     }
+    // The check drawer's remaining is what tomorrow opens on, so a change to
+    // today has to be re-read rather than guessed at on screen.
+    if (field === "checksToday" || field === "checkOpeningOverride") void load(date);
   }
 
   async function addLine(section: Section) {
@@ -198,7 +237,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
   // Summed by the same helper Monthly, Report and Tax read, so what the
   // closing manager sees and what the month reports cannot drift apart.
-  const t = useMemo(() => daySheetTotals(shown, amounts), [shown, amounts]);
+  const t = useMemo(() => daySheetTotals(shown, amounts, { lottery: lottery.total }), [shown, amounts, lottery.total]);
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
   const totalIn = t.cameIn;
@@ -209,6 +248,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
 
   const filled = t.filled;
   const ringUp = sheet.totalizerEnd - sheet.totalizerBegin;
+  const bills = billTotal(sheet as Record<string, number>);
+  const coins = coinTotal(sheet as Record<string, number>);
 
   if (loading) return <div className="empty-state">Loading…</div>;
 
@@ -270,6 +311,30 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               onAdd={() => addLine(sec.id)}
             />
           ))}
+
+          {/* Not typed. The store counted these tickets on the Lottery screen
+              already, and asking for the same figure twice is asking for the
+              two to disagree. It sits on this side because the cash is in
+              this drawer — left out, every day with lottery on it read over
+              by exactly the lottery total. */}
+          <div className="cs-group">
+            <div className="cs-grouphead">
+              <span className="t">Lottery</span>
+              <span className="a">{money(lottery.total)}</span>
+            </div>
+            <p className="cs-blurb">Taken from the Lottery screen</p>
+            <div className="field-row readonly">
+              <label>Instant<span className="hint">net of prizes paid</span></label>
+              <span className="row-value">{money(lottery.instant)}</span>
+            </div>
+            <div className="field-row readonly">
+              <label>Online<span className="hint">net of prizes paid</span></label>
+              <span className="row-value">{money(lottery.online)}</span>
+            </div>
+            {lottery.total === 0 && (
+              <p className="footer-note">Nothing entered on the Lottery screen for this day yet.</p>
+            )}
+          </div>
         </section>
 
         <section className="cs-col">
@@ -294,9 +359,84 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         </section>
       </div>
 
-      {/* Quieter than the reconciliation above: true of every till whatever
-          a store calls the rest of its lines. */}
+      {/* What the store is holding, as opposed to what the day did. None of
+          it touches the reconciliation above: a float is a level, not a
+          flow, and adding a $2,000 safe to either column would put every
+          single day out by $2,000. */}
       <div className="cs-extras">
+        <div className="card">
+          <div className="card-head">
+            <h3>Safe</h3>
+            <span className="row-value">{money(bills)}</span>
+          </div>
+          <div className="card-body">
+            <p className="cs-blurb">Bills counted, not a figure typed</p>
+            {BILLS.map(([key, value]) => (
+              <CountRow
+                key={key}
+                label={`$${value}`}
+                count={Number(sheet[key]) || 0}
+                value={value}
+                onSave={(v: number) => saveField(key, v)}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <h3>Change</h3>
+            <span className="row-value">{money(coins)}</span>
+          </div>
+          <div className="card-body">
+            <p className="cs-blurb">Coins counted, not a figure typed</p>
+            {COINS.map(([key, value]) => (
+              <CountRow
+                key={key}
+                label={value >= 1 ? `$${value}` : `${Math.round(value * 100)}\u00A2`}
+                count={Number(sheet[key]) || 0}
+                value={value}
+                onSave={(v: number) => saveField(key, v)}
+              />
+            ))}
+            <div className="field-row readonly">
+              <label>Safe and change together</label>
+              <span className="row-value">{money(bills + coins)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <h3>Check drawer</h3>
+            <span className="row-value">{money(checks.remaining)}</span>
+          </div>
+          <div className="card-body">
+            <div className="field-row readonly">
+              <label>
+                Opening balance
+                <span className="hint">{checks.carried ? "carried from yesterday" : "counted today"}</span>
+              </label>
+              <span className="row-value">{money(checks.opening)}</span>
+            </div>
+            <NumRow label="Checks today" value={sheet.checksToday} onSave={(v) => saveField("checksToday", v)} />
+            <div className="field-row readonly">
+              <label>
+                Remaining
+                <span className="hint">tomorrow&apos;s opening</span>
+              </label>
+              <span className="row-value">{money(checks.remaining)}</span>
+            </div>
+            <NumRow label="Commission" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} />
+            <p className="footer-note">Yours to keep — it doesn&apos;t move the balance.</p>
+            <RecountRow
+              carried={checks.carried}
+              opening={checks.opening}
+              onSet={(v) => saveField("checkOpeningOverride", v)}
+            />
+          </div>
+        </div>
+
         <div className="card">
           <div className="card-head">
             <h3>Register</h3>
@@ -448,5 +588,99 @@ function NumRow({
         onBlur={(e) => onSave(whole ? Math.round(Number(e.target.value) || 0) : Number(e.target.value) || 0)}
       />
     </div>
+  );
+}
+
+/* ---------------------------------------------------------
+   One denomination, counted.
+--------------------------------------------------------- */
+// The count is what gets typed and the value is arithmetic, shown beside it.
+// A store that types a total has not counted, and a safe that is out by a
+// twenty is exactly the thing this is meant to catch.
+function CountRow({
+  label,
+  count,
+  value,
+  onSave,
+}: {
+  label: string;
+  count: number;
+  value: number;
+  onSave: (v: number) => void;
+}) {
+  return (
+    <div className="field-row cs-denom">
+      <label>{label}</label>
+      <input
+        type="number"
+        step="1"
+        min="0"
+        inputMode="numeric"
+        className="no-spin"
+        defaultValue={count || ""}
+        placeholder="0"
+        key={`${label}-${count}`}
+        onBlur={(e) => onSave(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+      />
+      <span className="cs-denomval">{count ? money(count * value) : ""}</span>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------
+   Saying what is really in the check drawer.
+--------------------------------------------------------- */
+// The balance carries itself day to day, so this is only for the first day a
+// store uses it, or the day somebody counts the drawer and finds it is not
+// what the running total says. Clearing the figure puts the day back on the
+// carried balance rather than pinning it to a number forever.
+function RecountRow({
+  carried,
+  opening,
+  onSet,
+}: {
+  carried: boolean;
+  opening: number;
+  onSet: (v: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button className="btn btn-sm btn-ghost btn-block" onClick={() => setOpen(true)} style={{ marginTop: 8 }}>
+        {carried ? "Count the drawer" : "Change the counted balance"}
+      </button>
+    );
+  }
+
+  return (
+    <>
+      <div className="field-row">
+        <label>
+          Counted balance
+          <span className="hint">what is actually in the drawer this morning</span>
+        </label>
+        <input
+          type="number"
+          step="0.01"
+          min="0"
+          inputMode="decimal"
+          className="no-spin"
+          defaultValue={carried ? "" : opening || ""}
+          placeholder="0.00"
+          autoFocus
+          onBlur={(e) => {
+            const raw = e.target.value.trim();
+            onSet(raw === "" ? null : Number(raw) || 0);
+            setOpen(false);
+          }}
+        />
+      </div>
+      {!carried && (
+        <button className="btn btn-sm btn-ghost btn-block" onClick={() => { onSet(null); setOpen(false); }}>
+          Go back to the carried balance
+        </button>
+      )}
+    </>
   );
 }

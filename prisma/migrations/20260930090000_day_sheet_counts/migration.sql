@@ -1,0 +1,20 @@
+-- Safe and change counted by denomination, and the check drawer's running
+-- balance. All of it sits outside the day's reconciliation on purpose: the
+-- safe is what the store holds, not what the day took.
+ALTER TABLE "DaySheet"
+  ADD COLUMN "bill100" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill50"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill20"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill10"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill5"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill2"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "bill1"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin100" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin50"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin25"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin10"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin5"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "coin1"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "checkOpeningOverride" DOUBLE PRECISION,
+  ADD COLUMN "checksToday"     DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ADD COLUMN "checkCommission" DOUBLE PRECISION NOT NULL DEFAULT 0;

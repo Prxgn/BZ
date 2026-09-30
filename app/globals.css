@@ -2056,6 +2056,14 @@ tr.row-soldout .book-cell{opacity:.75;}
 .cs-lineactions{display:flex;gap:5px;flex:none;}
 
 .cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:10px;align-items:start;}
+/* A denomination line: what it is, how many, what that comes to. Three
+   columns rather than the usual two, so the eye runs down the values while
+   counting rather than hunting for them. */
+.cs-denom{display:grid;grid-template-columns:44px 1fr 72px;align-items:center;gap:8px;padding:2px 0;}
+.cs-denom label{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink-soft);}
+.cs-denom input{width:100%;padding:3px 7px;font-size:12.5px;text-align:right;}
+.cs-denomval{font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-soft);}
+.cs-group .field-row.readonly .row-value{font-family:var(--mono);font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;}
 .cs-extras .card{margin-bottom:0;}
 .cs-extras .card-head{padding:8px 12px;}
 .cs-extras .card-body{padding:8px 12px 10px;}

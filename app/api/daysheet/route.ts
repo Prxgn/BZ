@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { BILLS, COINS, checkDrawer } from "@/lib/modules/daySheet";
+import { lotteryByDate } from "@/lib/modules/lotteryRange";
 
 // One day's close-out: the store's own lines, the amounts entered against
 // them for this date, and the handful of figures every till has whatever it
@@ -67,18 +69,45 @@ export async function GET(request: Request) {
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [lines, entries, sheet] = await Promise.all([
+  const [lines, entries, sheet, checkDays, books, lottoReports] = await Promise.all([
     linesFor(session.storeId),
     prisma.daySheetEntry.findMany({ where: { storeId: session.storeId, date } }),
     prisma.daySheet.findUnique({ where: { storeId_date: { storeId: session.storeId, date } } }),
+    // Every day up to this one, because the check drawer opens on whatever
+    // the day before it closed with. Only the four fields the walk needs.
+    prisma.daySheet.findMany({
+      where: { storeId: session.storeId, date: { lte: date } },
+      select: { date: true, checkOpeningOverride: true, checksToday: true, checkCommission: true },
+    }),
+    // What the lottery took today. Sourced rather than typed: the store has
+    // already counted these tickets on the Lottery screen, and asking for the
+    // figure twice is asking for the two to disagree.
+    prisma.book.findMany({
+      where: { storeId: session.storeId, status: { not: "FREE" } },
+      include: { readings: { where: { date: { lte: date } }, orderBy: { date: "asc" } } },
+    }),
+    prisma.dailyReport.findMany({ where: { storeId: session.storeId, date } }),
   ]);
 
   const amounts: Record<string, number> = {};
   for (const e of entries) amounts[e.lineId] = e.amount;
 
+  const lotto = lotteryByDate(books, lottoReports, date, date).get(date);
+
   // A store that has never opened this gets an empty list and a flag; the
   // panel asks for the starting set with a POST.
-  return NextResponse.json({ lines, amounts, sheet, needsSetup: lines.length === 0 });
+  return NextResponse.json({
+    lines,
+    amounts,
+    sheet,
+    needsSetup: lines.length === 0,
+    checks: checkDrawer(checkDays, date),
+    lottery: {
+      instant: lotto?.instant ?? 0,
+      online: lotto?.online ?? 0,
+      total: (lotto?.instant ?? 0) + (lotto?.online ?? 0),
+    },
+  });
 }
 
 // Saves one amount, or one of the fixed per-day figures. Bounded the same way
@@ -86,7 +115,13 @@ export async function GET(request: Request) {
 // barcode landing in a money field once put $458 trillion into a store's
 // opening figure.
 const MAX_AMOUNT = 10_000_000;
-const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney"] as const;
+const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney", "checksToday", "checkCommission"] as const;
+
+// Denomination counts. Whole notes and coins, so they round rather than
+// storing a third of a five-dollar bill, and bounded well below the money
+// cap — a hundred thousand of one denomination is already absurd.
+const COUNT_FIELDS = [...BILLS, ...COINS].map(([k]) => k) as string[];
+const MAX_COUNT = 100_000;
 
 export async function POST(request: Request) {
   const { session, response } = await requireSession(request);
@@ -126,7 +161,7 @@ export async function POST(request: Request) {
   }
 
   // One of the fixed figures, or the note.
-  const data: Record<string, number | string> = {};
+  const data: Record<string, number | string | null> = {};
   for (const f of SHEET_FIELDS) {
     if (f in body) {
       const n = f === "customerCount" ? Math.round(Number(body[f]) || 0) : Number(body[f]) || 0;
@@ -136,6 +171,30 @@ export async function POST(request: Request) {
       data[f] = n;
     }
   }
+  for (const f of COUNT_FIELDS) {
+    if (f in body) {
+      const n = Math.round(Number(body[f]) || 0);
+      if (!Number.isFinite(n) || n < 0 || n > MAX_COUNT) {
+        return NextResponse.json({ error: `${f} has to be a count between 0 and ${MAX_COUNT}.` }, { status: 400 });
+      }
+      data[f] = n;
+    }
+  }
+
+  // Null clears a recount and puts the day back on the carried balance.
+  if ("checkOpeningOverride" in body) {
+    const raw = body.checkOpeningOverride;
+    if (raw === null || raw === "") {
+      data.checkOpeningOverride = null as unknown as number;
+    } else {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > MAX_AMOUNT) {
+        return NextResponse.json({ error: `The opening balance has to be between 0 and ${MAX_AMOUNT}.` }, { status: 400 });
+      }
+      data.checkOpeningOverride = n;
+    }
+  }
+
   if (typeof body?.notes === "string") data.notes = body.notes.slice(0, 4000);
   if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nothing to save" }, { status: 400 });
 
