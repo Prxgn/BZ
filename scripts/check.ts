@@ -1844,6 +1844,53 @@ section("The close-out sheet");
 }
 
 /* ---------------------------------------------------------
+   How the panels sit.
+
+   The arrangement is written by the toggle, read before first paint by the
+   script in app/layout.tsx, and acted on by CSS. Three files that have to
+   agree on one key and one set of values, and nothing at runtime would
+   complain if they stopped: the layout would simply be wrong, or would flash
+   out of the wrong shape on every page load, which is the exact fault the
+   pre-paint script exists to prevent.
+--------------------------------------------------------- */
+section("Panel arrangement");
+
+{
+  const shell = readFileSync("components/lottery/AppShell.tsx", "utf8");
+  const layoutTsx = readFileSync("app/layout.tsx", "utf8");
+  const css = readFileSync("app/globals.css", "utf8");
+
+  const modes = [...shell.matchAll(/\{ id: "(columns|rows|grid)", label:/g)].map((m) => m[1]);
+  eq("the toggle offers three arrangements", modes.length, 3);
+  eq("and columns is one of them", modes.includes("columns"), true);
+
+  // One key, spelled the same in both places.
+  eq("the toggle and the pre-paint script share a key", shell.includes('PANELS_KEY = "tl.panels"'), true);
+  eq("and the script reads that key", layoutTsx.includes('localStorage.getItem("tl.panels")'), true);
+
+  /* -----------------------------------------------------
+     Columns is the default and carries no attribute, so a store that has
+     never chosen gets exactly the layout it always had. Every OTHER mode
+     has to be handled by the script, or choosing it would leave the page
+     rendering in columns until React caught up and visibly reflowed it.
+  ----------------------------------------------------- */
+  for (const mode of modes.filter((m) => m !== "columns")) {
+    eq(`the pre-paint script restores ${mode}`, layoutTsx.includes(`p==="${mode}"`), true);
+    eq(`and the stylesheet knows what ${mode} looks like`, css.includes(`[data-panels="${mode}"]`), true);
+  }
+  eq("the default carries no attribute at all", css.includes('[data-panels="columns"]'), false);
+  eq("and the toggle removes it rather than setting it", shell.includes('removeAttribute("data-panels")'), true);
+
+  // Arrangement is a shape, not an order. Nothing here may touch which panel
+  // comes first: the sheet runs in the order the work happens in, and a saved
+  // position would go stale the moment a store renames or adds a line.
+  const panelRules = css.slice(css.indexOf("HOW THE PANELS SIT"), css.indexOf("HOW THE PANELS SIT") + 2600);
+  eq("the arrangement rules were found to check", panelRules.length > 500, true);
+  eq("no arrangement reorders anything", /\border:\s*-?\d/.test(panelRules), false);
+  eq("and none of them moves a panel by hand", /position:\s*absolute/.test(panelRules), false);
+}
+
+/* ---------------------------------------------------------
    Counting the safe, the change and the check drawer.
 --------------------------------------------------------- */
 section("What the store is holding");
