@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { lottoMoney } from "@/lib/lottery/logic";
 import type { LotteryMonth } from "@/lib/lottery/logic";
 import { DayBars, GraphPanel } from "../charts";
@@ -24,23 +24,24 @@ export function MonthlyLotteryPanel({ month, onToast }: { month: string; onToast
   const [d, setD] = useState<Payload | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
 
-  const load = useCallback(
-    (m: string) => {
-      fetch(`/api/reports/lottery-month?month=${encodeURIComponent(m)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((body) => {
-          if (!body) return onToast("Couldn't build that month");
-          setD(body);
-          setLoaded(m);
-        })
-        .catch(() => onToast("Couldn't build that month"));
-    },
-    [onToast]
-  );
-
+  // Aborted on a month change, and the answer only applied if it is still
+  // the month being asked about. Without this, two requests in flight could
+  // finish out of order and leave the screen marked as holding a month it
+  // was no longer showing — which renders as "building" and never stops.
   useEffect(() => {
-    load(month);
-  }, [month, load]);
+    const ac = new AbortController();
+    fetch(`/api/reports/lottery-month?month=${encodeURIComponent(month)}`, { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (!body) return onToast("Couldn't build that month");
+        setD(body);
+        setLoaded(month);
+      })
+      .catch(() => {
+        /* aborted, or offline — the panel keeps what it had */
+      });
+    return () => ac.abort();
+  }, [month, onToast]);
 
   if (!d || loaded !== month) return <div className="empty-state">Building the month…</div>;
 

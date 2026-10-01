@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Tiles, money, todayStr } from "./common";
 import { downloadCsv, printReport, reportFilename } from "@/lib/modules/export";
 
@@ -77,24 +77,40 @@ export function ReportModule({
   const start = fixedStart ?? ownStart;
   const end = fixedEnd ?? ownEnd;
   const [data, setData] = useState<Summary | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Which window the figures on screen belong to. Loading is derived from it
+  // rather than held separately, so there is no second piece of state to get
+  // out of step with the first.
+  const [loadedRange, setLoadedRange] = useState<string | null>(null);
+  const range = `${start}:${end}`;
+  const loading = loadedRange !== range;
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/reports/summary?start=${start}&end=${end}`);
-      if (!res.ok) throw new Error();
-      setData(await res.json());
-    } catch {
-      onToast("Couldn't build that report");
-    } finally {
-      setLoading(false);
-    }
-  }, [start, end, onToast]);
+  /* -------------------------------------------------------
+     Two windows in flight at once used to be a coin toss.
 
+     Monthly lands on the newest month that has figures, which means this
+     screen mounts asking for one month and is told to show another a moment
+     later. Both requests were left running, and whichever answered last won
+     — so a month with a full close-out in it displayed "nothing recorded"
+     whenever the empty month's answer happened to come back second.
+
+     Aborted on change, and the answer is only applied if it is still the
+     window being asked about.
+  ------------------------------------------------------- */
   useEffect(() => {
-    load();
-  }, [load]);
+    const ac = new AbortController();
+    const asked = `${start}:${end}`;
+    fetch(`/api/reports/summary?start=${start}&end=${end}`, { signal: ac.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!body) return onToast("Couldn't build that report");
+        setData(body);
+        setLoadedRange(asked);
+      })
+      .catch(() => {
+        /* aborted, or offline — the screen keeps what it had */
+      });
+    return () => ac.abort();
+  }, [start, end, onToast]);
 
   const t = data?.totals;
   // Margin is against total sales, the same base the gross profit is built

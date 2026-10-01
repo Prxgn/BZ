@@ -1917,6 +1917,45 @@ section("Panel arrangement");
 }
 
 /* ---------------------------------------------------------
+   Two windows in flight at once.
+
+   Monthly moves the month itself on first load — it lands on the newest one
+   that has figures — so every windowed screen under it mounts asking for one
+   month and is told to show another a moment later. Both requests run, and
+   whichever answers last wins.
+
+   That is not theoretical: it shipped. A September with a full close-out in
+   it displayed "nothing recorded" whenever the empty October's answer came
+   back second, and one panel could be left marked as holding a month it was
+   no longer showing, which renders as "building the month" forever.
+
+   Every fetch keyed to a date window has to abort on a change AND apply its
+   answer only if that answer is still the window being asked about.
+--------------------------------------------------------- */
+section("Stale answers");
+
+{
+  const windowed = [
+    "components/modules/ReportModule.tsx",
+    "components/modules/monthly/MonthlyModule.tsx",
+    "components/modules/monthly/FuelPanel.tsx",
+    "components/modules/monthly/LotteryPanel.tsx",
+    "components/modules/DaySheet.tsx",
+  ];
+
+  for (const f of windowed) {
+    const src = readFileSync(f, "utf8");
+    eq(`${f} aborts a request it no longer wants`, src.includes("new AbortController()"), true);
+    eq(`${f} tears the request down on change`, /return\s*\(\)\s*=>\s*ac\.abort\(\)/.test(src), true);
+    // The signal has to actually reach fetch, or the controller is decoration.
+    eq(`${f} passes the signal to fetch`, /signal:\s*ac\.signal/.test(src), true);
+    // And the screen has to know which window it is holding, so a late
+    // answer for another one cannot be mistaken for the current figures.
+    eq(`${f} records which window it is showing`, /setLoaded(Range|Date)?\(/.test(src), true);
+  }
+}
+
+/* ---------------------------------------------------------
    Chart colours.
 
    A series colour only has one job: to be told apart from the one next to

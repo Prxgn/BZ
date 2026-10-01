@@ -1831,6 +1831,12 @@ tr.row-soldout .book-cell{opacity:.75;}
 .month-strip button .y{font-size:9px;font-variant-numeric:tabular-nums;opacity:.8;}
 .month-strip button .m{font-family:var(--mono);font-size:11.5px;font-weight:800;letter-spacing:.02em;}
 .month-strip button.on{background:var(--card);border-color:var(--line);color:var(--ink-strong);margin-bottom:-1px;padding-bottom:7px;}
+/* A dot under a month that has figures behind it. Thirteen tabs with no
+   mark on them is thirteen guesses about where the data is. */
+.month-strip button .dot{display:block;width:4px;height:4px;border-radius:50%;background:transparent;margin:2px auto 0;}
+.month-strip button.has .dot{background:var(--gold);}
+.month-strip button:not(.has){opacity:.55;}
+.month-strip button.on:not(.has){opacity:1;}
 .month-blurb{font-size:11.5px;color:var(--ink-soft);margin-left:auto;}
 
 /* A ledger grid: two header rows, the second naming columns the first has
