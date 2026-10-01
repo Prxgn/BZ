@@ -168,6 +168,12 @@ export function pctLabel(rate: number | null | undefined): string {
 
 export interface LotteryMonthDay {
   date: string;
+  /** Gross online sales, as the terminal report prints them — before any of
+      the things that come off. The grid shows what was sold and what was
+      paid out side by side, because that is how the paper report reads. */
+  onlineSale: number;
+  /** Online prizes paid out of the drawer. */
+  onlinePays: number;
   onlineNet: number;
   /** Face value of the tickets that came off the shelf. This is what the
       by-game table adds up to, and it is NOT what settles. */
@@ -184,6 +190,21 @@ export interface LotteryMonthDay {
   total: number;
   receivedValue: number;
   activated: number;
+
+  /* The scratch-off inventory, as a running count. Begin plus what came in,
+     less what went back and what sold, is End — and End is the next day's
+     Begin. The grid is only worth reading if that holds on every row, which
+     is why it is asserted rather than assumed. */
+  begin: number;
+  /** Everything that joined the count today: books received, plus stock that
+      was already on the shelf the day the store started counting. */
+  received: number;
+  wholeReturn: number;
+  partReturn: number;
+  /** Face value of the tickets that left the shelf, free books included — a
+      free ticket is still gone, whatever the store settles for it. */
+  sold: number;
+  end: number;
 }
 
 export interface LotteryMonthGame {
@@ -261,7 +282,13 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
   const [y, m] = month.split("-").map(Number);
   const label = MONTH_NAMES[(m || 1) - 1] + " " + (y || "");
 
+  // One cache for the whole month. beginForDate walks forward from the first
+  // book the store ever counted, so without this a thirty-row grid would walk
+  // that chain thirty times over.
+  const walkCache = new Map<string, number>();
+
   const days: LotteryMonthDay[] = dates.map((date) => {
+    const rep = getReport(data, date);
     const onlineNet = onlineNetForDate(data, date);
     const instantSales = instantSalesTodayTotal(data, date);
     // Prizes paid on instant tickets come off instant sales, exactly as
@@ -272,6 +299,8 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
     const free = freeSalesTodayTotal(data, date);
     return {
       date,
+      onlineSale: Number(rep.grossSales || 0),
+      onlinePays: Number(rep.paysOnline || 0),
       onlineNet,
       instantSales,
       paysInstant: instantSales - instant,
@@ -280,6 +309,12 @@ export function lotteryMonthReport(data: LotteryData, month: string): LotteryMon
       total: onlineNet + instant,
       receivedValue: receivedTodayValue(data, date),
       activated: activatedTodayCount(data, date),
+      begin: beginForDate(data, date, walkCache),
+      received: receivedIntoStockTodayValue(data, date) + openingStockTodayValue(data, date),
+      wholeReturn: fullReturnTodayValue(data, date),
+      partReturn: partialReturnTodayValue(data, date),
+      sold: instantSales + free,
+      end: endForDate(data, date, walkCache),
     };
   });
 

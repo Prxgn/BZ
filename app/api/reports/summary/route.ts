@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { daySheetTotals, type SheetLine } from "@/lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, type SheetLine } from "@/lib/modules/daySheet";
 
 // Monthly, Report, and Inventory are all the same question asked over
 // different windows — "what happened between these two dates" — so they share
@@ -101,6 +101,77 @@ export async function GET(request: Request) {
     ])
   );
   const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
+
+  /* -------------------------------------------------------
+     The money side of the month, day by day.
+
+     Monthly's Money and Dept screens read this rather than fetching the
+     close-out sheet thirty times over, and it is the same helper the sheet
+     itself renders from — so a figure on the month is the figure the manager
+     signed off, not a second opinion about it.
+  ------------------------------------------------------- */
+  const lineById = new Map(sheetLines.map((l) => [l.id, l]));
+  const byLine = new Map<string, { id: string; name: string; section: string; taxable: boolean; amount: number }>();
+  for (const e of sheetEntries) {
+    const l = lineById.get(e.lineId);
+    if (!l || !l.active) continue;
+    const cur = byLine.get(l.id) ?? { id: l.id, name: l.name, section: l.section, taxable: l.taxable, amount: 0 };
+    cur.amount += l.negative ? -e.amount : e.amount;
+    byLine.set(l.id, cur);
+  }
+
+  const checkDays = sheets.map((x) => ({
+    date: x.date,
+    checkOpeningOverride: x.checkOpeningOverride,
+    checksToday: x.checksToday,
+    checkCommission: x.checkCommission,
+  }));
+
+  const money = [...new Set([...amountsByDate.keys(), ...sheets.map((x) => x.date)])]
+    .sort()
+    .map((date) => {
+    const t = sheetByDate.get(date);
+    const meta = sheetMetaByDate.get(date);
+    const lotto = lottoByDate.get(date);
+    const drawer = checkDrawer(checkDays, date);
+    return {
+      date,
+      sales: t?.sales ?? 0,
+      otherIncome: t?.otherIncome ?? 0,
+      lottery: (lotto?.instant ?? 0) + (lotto?.online ?? 0),
+      accountedFor: t?.accountedFor ?? 0,
+      paidOut: t?.paidOut ?? 0,
+      // The gap as the sheet itself states it, including the lottery that
+      // screen counts on the came-in side.
+      gap: (t?.accountedFor ?? 0) + (t?.paidOut ?? 0) - ((t?.sales ?? 0) + (t?.otherIncome ?? 0) + (lotto?.instant ?? 0) + (lotto?.online ?? 0)),
+      safe: meta ? billTotal(meta as unknown as Record<string, number>) : 0,
+      change: meta ? coinTotal(meta as unknown as Record<string, number>) : 0,
+      drawerOpen: meta?.openingMoney ?? 0,
+      drawerClose: meta?.closingMoney ?? 0,
+      checksToday: drawer.checksToday,
+      checkCommission: drawer.commission,
+      checkRemaining: drawer.remaining,
+      customerCount: meta?.customerCount ?? 0,
+    };
+    })
+    // A sheet row exists the moment anybody types a note or opens the day,
+    // so a date on its own is not a day of trading. Without this the table
+    // carried rows of nothing but dashes.
+    .filter(
+      (r) =>
+        r.sales || r.otherIncome || r.lottery || r.accountedFor || r.paidOut ||
+        r.safe || r.change || r.drawerOpen || r.drawerClose || r.checksToday || r.checkCommission
+    );
+
+  const vendorMap = new Map<string, { name: string; cost: number; retail: number; invoices: number }>();
+  for (const pu of purchases) {
+    const name = pu.vendor?.name || "Unassigned";
+    const cur = vendorMap.get(name) ?? { name, cost: 0, retail: 0, invoices: 0 };
+    cur.cost += pu.lines.reduce((a, l) => a + l.cost, 0);
+    cur.retail += pu.lines.reduce((a, l) => a + l.retail, 0);
+    cur.invoices += 1;
+    vendorMap.set(name, cur);
+  }
 
   // Prefer the close-out a person entered; fall back to the register feed for
   // days nobody closed out by hand, so a partly-manual month still totals.
@@ -308,6 +379,12 @@ export async function GET(request: Request) {
     },
     daily,
     departments: [...deptMap.values()].sort((a, b) => b.sales + b.cost - (a.sales + a.cost)),
+    // What the store itself calls its sales lines. For a shop with no
+    // register feed these ARE its departments, and they are the only
+    // breakdown of a day it has.
+    sheetLines: [...byLine.values()].sort((a, b) => b.amount - a.amount),
+    money,
+    vendors: [...vendorMap.values()].sort((a, b) => b.cost - a.cost),
     expensesByAccount: [...expenseByAccount.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
   });
 }

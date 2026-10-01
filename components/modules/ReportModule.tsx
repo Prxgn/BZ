@@ -60,12 +60,22 @@ function monthStart(d = new Date()) {
 export function ReportModule({
   mode,
   onToast,
+  start: fixedStart,
+  end: fixedEnd,
 }: {
   mode: "monthly" | "report" | "inventory";
   onToast: (m: string) => void;
+  /** When Monthly drives the window from its own month strip, the dates come
+      from there and this screen stops offering its own pair — two date
+      pickers on one page is two things that can disagree. */
+  start?: string;
+  end?: string;
 }) {
-  const [start, setStart] = useState(mode === "report" ? todayStr().slice(0, 8) + "01" : monthStart());
-  const [end, setEnd] = useState(todayStr());
+  const driven = fixedStart !== undefined && fixedEnd !== undefined;
+  const [ownStart, setStart] = useState(mode === "report" ? todayStr().slice(0, 8) + "01" : monthStart());
+  const [ownEnd, setEnd] = useState(todayStr());
+  const start = fixedStart ?? ownStart;
+  const end = fixedEnd ?? ownEnd;
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -106,14 +116,18 @@ export function ReportModule({
   return (
     <>
       <div className="module-toolbar">
-        <label className="date-field">
-          <span>From</span>
-          <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
-        </label>
-        <label className="date-field">
-          <span>To</span>
-          <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
-        </label>
+        {!driven && (
+          <>
+            <label className="date-field">
+              <span>From</span>
+              <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+            </label>
+            <label className="date-field">
+              <span>To</span>
+              <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+            </label>
+          </>
+        )}
         <div className="toolbar-actions no-print">
           <button className="btn btn-ghost btn-sm" onClick={printReport} disabled={!data}>
             Print / PDF

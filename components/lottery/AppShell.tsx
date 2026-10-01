@@ -14,6 +14,7 @@ import { SetupModule } from "../modules/SetupModule";
 import { DailyModule } from "../modules/DailyModule";
 import { InboxModule } from "../modules/InboxModule";
 import { ReportModule } from "../modules/ReportModule";
+import { MonthlyModule } from "../modules/monthly/MonthlyModule";
 import { BankModule, DocumentsModule, ScanDataModule, MultiStoreModule, AccountModule } from "../modules/MiscModules";
 import { ShiftModule, FuelModule, PriceBookModule } from "../modules/ShiftModule";
 import { JobberModule, InvoiceModule } from "../modules/JobberModule";
@@ -188,7 +189,7 @@ export function AppShell({
       case "daily":
         return <DailyModule onToast={showToast} />;
       case "monthly":
-        return <ReportModule mode="monthly" onToast={showToast} />;
+        return <MonthlyModule onToast={showToast} />;
       case "report":
         return <ReportModule mode="report" onToast={showToast} />;
       case "inventory":

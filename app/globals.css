@@ -40,6 +40,18 @@
   --red-soft:#FBEBE9;
   --line:#DDE3EB;
   --card:#FFFFFF;
+
+  /* Chart series. Their own tokens rather than the semantic ones, because a
+     series needs to be told apart from its neighbours and nothing else — and
+     because "Premium fuel is the danger-red one" is a meaning nobody wrote
+     down on purpose. Five, which covers four fuel grades and a spare; past
+     that a stacked bar stops being readable anyway and the answer is a
+     different chart, not a sixth colour. */
+  --chart-1:#2C3E58;
+  --chart-2:#D9A441;
+  --chart-3:#B5503F;
+  --chart-4:#3E7C73;
+  --chart-5:#6E63A0;
   /* Native controls and scrollbars follow the APP's theme, not the OS —
      the app no longer switches on its own, so 'light dark' here would
      leave a light page wearing dark scrollbars. */
@@ -1805,6 +1817,96 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list .nav-group-blurb{color:var(--ink-soft);opacity:.7;}
 .module-menu-list button.active{background:var(--gold-bg);color:var(--ink-strong);font-weight:700;}
 
+/* ---------------------------------------------------------
+   THE MONTH STRIP
+
+   Picking a month is the first thing anybody does on this screen, so it is
+   on the screen rather than behind a control. Thirteen of them: a year back
+   plus the one running, which covers every comparison anyone makes without
+   turning into a date picker.
+--------------------------------------------------------- */
+.month-strip{display:flex;gap:2px;overflow-x:auto;padding-bottom:2px;margin-bottom:12px;border-bottom:1px solid var(--line);}
+.month-strip button{flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 11px 6px;background:none;border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;cursor:pointer;font:inherit;color:var(--ink-soft);}
+.month-strip button:hover{background:var(--paper-dim);}
+.month-strip button .y{font-size:9px;font-variant-numeric:tabular-nums;opacity:.8;}
+.month-strip button .m{font-family:var(--mono);font-size:11.5px;font-weight:800;letter-spacing:.02em;}
+.month-strip button.on{background:var(--card);border-color:var(--line);color:var(--ink-strong);margin-bottom:-1px;padding-bottom:7px;}
+.month-blurb{font-size:11.5px;color:var(--ink-soft);margin-left:auto;}
+
+/* A ledger grid: two header rows, the second naming columns the first has
+   grouped. The lead column of each group carries its weight so the eye can
+   find the three figures that matter without reading all fifteen. */
+table.data-table .group-row th{font-size:9.5px;letter-spacing:.07em;border-bottom:1px solid var(--line);background:var(--paper-dim);text-align:center;}
+table.data-table .group-row th:first-child{background:none;border-bottom:none;}
+table.grid-table{font-size:11.5px;}
+table.grid-table th, table.grid-table td{padding:5px 7px;}
+table.grid-table td{font-family:var(--mono);font-variant-numeric:tabular-nums;}
+table.grid-table td:first-child{font-family:var(--mono);color:var(--ink-soft);}
+table.grid-table td.lead{font-weight:800;color:var(--ink-strong);}
+table.data-table td.warn{color:var(--red);font-weight:700;}
+
+/* A share, as a bar. The width is the figure; the number beside it is for
+   anyone who wants it exact. */
+.share{display:flex;align-items:center;gap:7px;justify-content:flex-end;}
+.share-track{flex:1;max-width:96px;height:6px;border-radius:3px;background:var(--sunken);overflow:hidden;}
+.share-fill{display:block;height:100%;background:var(--green-soft);border-radius:3px;}
+.share-pct{font-family:var(--mono);font-size:10.5px;color:var(--ink-soft);min-width:40px;text-align:right;}
+
+/* ---------------------------------------------------------
+   THE GRAPH DRAWER
+
+   Shut by default. The table is what gets checked against a paper report;
+   the chart is for the shape of the month, and it should cost nothing to
+   leave closed.
+--------------------------------------------------------- */
+.gp{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);margin-bottom:12px;overflow:hidden;}
+.gp-bar{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;background:none;border:0;cursor:pointer;text-align:left;font:inherit;color:var(--ink);}
+.gp-bar:hover{background:var(--paper-dim);}
+.gp.open .gp-bar{border-bottom:1px solid var(--line);}
+.gp-chev{width:0;height:0;flex:none;border-left:5px solid var(--ink-soft);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .14s ease;}
+.gp.open .gp-chev{transform:rotate(90deg);}
+.gp-title{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-strong);}
+.gp-summary{font-size:11.5px;color:var(--ink-soft);margin-left:2px;}
+.gp-action{margin-left:auto;font-size:11px;font-weight:700;color:var(--gold-ink);}
+.gp-body{padding:10px 12px 12px;}
+
+.gp-chart{display:block;}
+.gp-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;font-size:11px;color:var(--ink-soft);margin-bottom:8px;}
+.gp-swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;}
+.gp-peak{margin-left:auto;font-family:var(--mono);font-size:10.5px;}
+.gp-legend .gp-peak + .gp-peak{margin-left:0;}
+.gp-svg{width:100%;display:block;overflow:visible;}
+.gp-grid{stroke:var(--line);stroke-width:0.15;vector-effect:non-scaling-stroke;}
+.gp-avg{stroke:var(--gold);stroke-width:0.3;stroke-dasharray:1.4 1.1;vector-effect:non-scaling-stroke;}
+.gp-axis{display:grid;gap:0;margin-top:5px;font-family:var(--mono);font-size:9.5px;color:var(--ink-soft);}
+.gp-axis span{text-align:center;overflow:hidden;white-space:nowrap;}
+
+/* ---------------------------------------------------------
+   TANK LEVELS
+
+   A level drawn as a level. The quarter-full line is where somebody has to
+   act, so it is marked on the tube rather than left to be worked out from
+   the percentage above it.
+--------------------------------------------------------- */
+.tanks{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin-bottom:12px;}
+.tank{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 10px 9px;text-align:center;}
+.tank-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:7px;}
+.tank-label{font-size:11.5px;font-weight:800;color:var(--ink-strong);}
+.tank-pct{font-family:var(--mono);font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
+.tank-tube{position:relative;height:84px;border-radius:8px;background:var(--sunken);border:1px solid var(--line);overflow:hidden;}
+.tank-fill{position:absolute;left:0;right:0;bottom:0;background:var(--green-soft);transition:height .25s ease;}
+.tank-low .tank-fill{background:var(--gold);}
+.tank-empty .tank-fill{background:var(--red-bg);}
+.tank-unknown .tank-fill{background:transparent;}
+/* Striped rather than solid: full to the brim is a state the eye should not
+   read as "fine". */
+.tank-over .tank-fill{background:repeating-linear-gradient(135deg,var(--red-bg),var(--red-bg) 5px,var(--gold) 5px,var(--gold) 10px);}
+.tank-warn{margin-top:5px;font-size:9.5px;line-height:1.3;color:var(--red);font-weight:600;}
+.tank-mark{position:absolute;left:0;right:0;bottom:25%;border-top:1px dashed var(--ink-soft);opacity:.45;}
+.tank-foot{margin-top:7px;font-size:10.5px;color:var(--ink-soft);}
+.tank-foot strong{font-family:var(--mono);color:var(--ink-strong);font-size:11.5px;}
+.tank-sub{margin-top:2px;font-size:10px;color:var(--ink-soft);}
+
 /* ============================================================
    NIGHT THEME
    ------------------------------------------------------------
@@ -1823,6 +1925,15 @@ tr.row-soldout .book-cell{opacity:.75;}
    ============================================================ */
 :root[data-theme="dark"]{
   color-scheme:dark;
+
+  /* The same five series, lifted off a dark ground. A chart colour chosen
+     for a white page goes muddy on navy, and two muddy colours stop being
+     two colours. */
+  --chart-1:#6E8CB8;
+  --chart-2:#E5B65C;
+  --chart-3:#D4705E;
+  --chart-4:#58A396;
+  --chart-5:#9387C9;
 
   /* Surfaces, darkest first. */
   --paper:#0A101A;

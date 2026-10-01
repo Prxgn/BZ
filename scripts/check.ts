@@ -1467,6 +1467,32 @@ section("Lottery month");
   // days of figures in it is not a month to settle on.
   eq("days with activity are counted", m.daysWithActivity, 3);
 
+  /* -----------------------------------------------------
+     The inventory grid has to reconcile on every single row.
+
+     Begin plus what came in, less what went back and what sold, is End —
+     and End is tomorrow's Begin. A grid where that fails on one row in
+     thirty is worse than no grid, because the eye trusts a table that looks
+     like a ledger and nobody re-adds thirty rows by hand.
+  ----------------------------------------------------- */
+  for (let i = 0; i < m.days.length; i++) {
+    const d = m.days[i];
+    const walked = d.begin + d.received - d.wholeReturn - d.partReturn - d.sold;
+    eq(`${d.date} reconciles begin to end`, Math.round(walked * 100) / 100, Math.round(d.end * 100) / 100);
+    if (i > 0) eq(`${d.date} opens on what yesterday closed`, d.begin, m.days[i - 1].end);
+  }
+
+  // The month's own begin and end are the first and last of those rows, not
+  // a separate sum that could drift from them.
+  eq("the month opens where its first day opens", m.beginInventory, m.days[0].begin);
+  eq("and closes where its last day closes", m.endInventory, m.days[m.days.length - 1].end);
+
+  // Gross and pays are carried separately, because that is how the terminal
+  // report prints them and how the person reading it checks the figure.
+  eq("gross online is carried", m.days[1].onlineSale, 400);
+  eq("and the pays beside it", m.days[1].onlinePays, 50);
+  eq("with the net still the two reconciled", m.days[1].onlineNet, 400 - 100 - 50);
+
   // An empty month is empty rather than broken.
   const none = lotteryMonthReport(data, "2026-07");
   eq("a month with nothing in it totals zero", none.total, 0);
@@ -1888,6 +1914,47 @@ section("Panel arrangement");
   eq("the arrangement rules were found to check", panelRules.length > 500, true);
   eq("no arrangement reorders anything", /\border:\s*-?\d/.test(panelRules), false);
   eq("and none of them moves a panel by hand", /position:\s*absolute/.test(panelRules), false);
+}
+
+/* ---------------------------------------------------------
+   Chart colours.
+
+   A series colour only has one job: to be told apart from the one next to
+   it. Chosen for a white page they go muddy on navy, and two muddy colours
+   stop being two colours — which is a fault nobody notices until somebody
+   cannot read their own fuel chart at night.
+--------------------------------------------------------- */
+section("Chart colours");
+
+{
+  const css = readFileSync("app/globals.css", "utf8");
+  const night = css.slice(css.indexOf("   NIGHT THEME"));
+  eq("the night theme was found to check", night.length > 1000, true);
+
+  const dayTokens = [...css.slice(0, css.indexOf("   NIGHT THEME")).matchAll(/--chart-(\d):\s*(#[0-9A-Fa-f]{6})/g)];
+  eq("the day theme defines a set of series colours", dayTokens.length >= 4, true);
+
+  for (const [, n] of dayTokens) {
+    eq(`the night theme defines --chart-${n} too`, new RegExp(`--chart-${n}:`).test(night), true);
+  }
+
+  // Every one of them has to differ from every other, in both themes. Two
+  // tokens that happen to hold the same value are one colour wearing two
+  // names, and a stacked bar drawn in it has a band nobody can see.
+  const distinct = (block: string, label: string) => {
+    const vals = [...block.matchAll(/--chart-\d:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1].toLowerCase());
+    eq(`${label} series colours are all different`, new Set(vals).size, vals.length);
+  };
+  distinct(css.slice(0, css.indexOf("   NIGHT THEME")), "day");
+  distinct(night, "night");
+
+  // The panels name tokens rather than hard-coded colours, or a theme would
+  // only reach half of them.
+  for (const f of ["components/modules/monthly/FuelPanel.tsx", "components/modules/monthly/LotteryPanel.tsx", "components/modules/monthly/panels.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    const literals = [...src.matchAll(/colour:\s*"(#[0-9A-Fa-f]{3,8})"/g)];
+    eq(`${f} uses tokens, not literal colours`, literals.length, 0);
+  }
 }
 
 /* ---------------------------------------------------------
