@@ -81,6 +81,87 @@ function FieldRow({
   );
 }
 
+/* ---------------------------------------------------------
+   THE TAPE
+
+   The online report is six figures copied off a printed terminal slip, and
+   the only thing that matters about them is what they add up to. Six
+   identical boxes stacked in a card is a data-entry form: it shows the
+   figures and hides the sum, which is the one thing the person is there for.
+
+   So it is drawn as an adding-machine tape instead. An operator in the
+   gutter, the figure on the right, a rule where a total falls out. The
+   fields are ruled lines rather than boxes, because this is a pad being
+   filled in, not a form being submitted — and because a column of grey
+   rounded rectangles is what every other back office in this trade looks
+   like.
+--------------------------------------------------------- */
+
+/** One line of the tape. `op` is the operator shown in the gutter. */
+function TapeLine({
+  op,
+  label,
+  hint,
+  value,
+  onChange,
+  readOnly,
+  display,
+}: {
+  op?: "+" | "\u2212" | "=";
+  label: string;
+  hint?: string;
+  value?: number;
+  onChange?: (v: number) => void;
+  readOnly?: boolean;
+  display?: string;
+}) {
+  return (
+    <div className={`tape-line${readOnly ? " ro" : ""}`}>
+      <span className="tape-op" aria-hidden="true">
+        {op ?? ""}
+      </span>
+      <span className="tape-label">
+        {label}
+        {hint && <span className="hint">{hint}</span>}
+      </span>
+      {readOnly ? (
+        <span className="tape-val">{display}</span>
+      ) : (
+        /* no-spin: the up/down arrows sit inside the box, crowd the number
+           and are useless for a figure read off a paper report.
+
+           step=1 and a rounded onChange because lottery is a whole-dollar
+           business. The paper report prints whole dollars, so cents here
+           could only ever be a typo — and a stray "171.5" would quietly put
+           cents into figures the rest of the module shows rounded, making
+           the screen disagree with itself. */
+        <input
+          type="number"
+          step="1"
+          min="0"
+          inputMode="numeric"
+          className="no-spin tape-input"
+          value={value ?? 0}
+          onChange={(e) => onChange?.(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Where the tape totals. `lead` draws the heavier double rule above it. */
+function TapeTotal({ label, value, lead }: { label: string; value: string; lead?: boolean }) {
+  return (
+    <div className={`tape-total${lead ? " lead" : ""}`}>
+      <span className="tape-op" aria-hidden="true">
+        =
+      </span>
+      <span className="tape-label">{label}</span>
+      <span className="tape-val">{value}</span>
+    </div>
+  );
+}
+
 function ReadonlyRow({ label, hint, value }: { label: string; hint?: string; value: string }) {
   return (
     <div className="field-row readonly">
@@ -100,6 +181,59 @@ function Mismatch({ reported, actual, verb }: { reported: number | null; actual:
     <div className="mismatch-note show">
       Report says {reported}, but {actual} book{actual === 1 ? "" : "s"} {actual === 1 ? "was" : "were"} actually {verb} today.
     </div>
+  );
+}
+
+/* One line of the comparison: what the report says, what the app counted.
+
+   The two figures sit in matching columns so the eye runs across rather than
+   holding one in mind while finding the other — and the row says plainly
+   whether they agree instead of leaving that to be worked out. */
+function CheckRow({
+  label,
+  value,
+  onChange,
+  reported,
+  actual,
+  verb,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  reported: number | null;
+  actual: number;
+  verb: string;
+}) {
+  const hasReport = reported !== null && reported !== undefined;
+  const agrees = hasReport && Number(reported) === actual;
+  const off = hasReport && Number(reported) !== actual;
+
+  return (
+    <>
+      <div className={`check-row${off ? " off" : agrees ? " ok" : ""}`}>
+        <span className="check-label">{label}</span>
+        <input
+          type="number"
+          step="1"
+          min="0"
+          inputMode="numeric"
+          className="no-spin tape-input"
+          value={value}
+          onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
+        />
+        <span className="check-actual">
+          {actual}
+          {agrees && <i className="check-tick" aria-hidden="true" />}
+          {off && <i className="check-flag" aria-hidden="true" />}
+        </span>
+      </div>
+      {off && (
+        <div className="check-note">
+          The report says {reported}, but {actual} book{actual === 1 ? "" : "s"} {actual === 1 ? "was" : "were"}{" "}
+          {verb} today.
+        </div>
+      )}
+    </>
   );
 }
 
@@ -178,117 +312,160 @@ export function ReportPanel({ active }: { active: boolean }) {
     <section className={`panel${active ? " active" : ""}`} id="panel-report">
       <h2 className="col-title">Report</h2>
 
-      <div className="card">
-        <div className="stat-big">
-          <span className="label">Cash Balance</span>
-          <span className={`value${cashBalance < 0 ? " negative" : ""}`}>{lottoMoney(cashBalance)}</span>
+      {/* The answer first, as the sum it actually is. A lone figure labelled
+          "Cash Balance" is a number to be trusted; the same figure with its
+          two halves beside it is a number that can be checked. */}
+      <div className={`balance${cashBalance < 0 ? " negative" : ""}`}>
+        <div className="balance-parts">
+          <span className="part">
+            <span className="k">Online</span>
+            <span className="v">{lottoMoney(onlineNet)}</span>
+          </span>
+          <span className="sign" aria-hidden="true">+</span>
+          <span className="part">
+            <span className="k">Instant</span>
+            <span className="v">{lottoMoney(instantNet)}</span>
+          </span>
         </div>
-        <div className="card-body" style={{ paddingTop: 0 }}>
-          <p style={{ fontSize: 11, color: "var(--ink-soft)", margin: "2px 0 0" }}>
-            Online Sales + Instant Sales, net of pays &amp; discounts.
-          </p>
+        <div className="balance-sum">
+          <span className="k">Cash balance</span>
+          <span className="v">{lottoMoney(cashBalance)}</span>
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-head">
-          <h3>Online Sales</h3>
-          <span className="row-value">{lottoMoney(onlineSales)}</span>
+      <div className="tape">
+        <div className="tape-head">
+          <h3>Online</h3>
+          <span className="tape-from">off the terminal report</span>
         </div>
-        <div className="card-body">
-          <FieldRow label="Gross Sales" value={grossSales} onChange={(v) => set("grossSales", v)} />
-          <FieldRow label="Cancels" value={cancels} onChange={(v) => set("cancels", v)} />
-          <FieldRow
-            label="Debits"
-            hint="Card payments already inside Gross Sales"
-            value={debits}
-            onChange={(v) => set("debits", v)}
+        <TapeLine label="Gross sales" value={grossSales} onChange={(v) => set("grossSales", v)} />
+        <TapeLine op="−" label="Cancels" value={cancels} onChange={(v) => set("cancels", v)} />
+        <TapeLine
+          op="−"
+          label="Debits"
+          hint="Card payments already inside gross sales"
+          value={debits}
+          onChange={(v) => set("debits", v)}
+        />
+        <TapeTotal label="Sold over the counter" value={lottoMoney(onlineSales)} />
+        <TapeLine op="−" label="Pays / cashes" value={field("paysOnline")} onChange={(v) => set("paysOnline", v)} />
+        <TapeLine op="−" label="Coupon cash" value={field("couponCash")} onChange={(v) => set("couponCash", v)} />
+        <TapeLine op="−" label="Discounts" value={field("discounts")} onChange={(v) => set("discounts", v)} />
+        <TapeTotal label="Online, net" value={lottoMoney(onlineNet)} lead />
+      </div>
+
+      <div className="tape">
+        <div className="tape-head">
+          <h3>Instant</h3>
+          <span className="tape-from">counted by the app</span>
+        </div>
+        <TapeLine
+          readOnly
+          label="Tickets sold today"
+          hint="Summed from every counter and vending reading"
+          display={lottoMoney(instantAuto)}
+        />
+        {freeAuto > 0 && (
+          <TapeLine
+            readOnly
+            label="Free-book tickets"
+            hint="Sold from free books — nothing settles for them, so they are not in the total"
+            display={lottoMoney(freeAuto)}
           />
-          <FieldRow label="Pays / Cashes" value={field("paysOnline")} onChange={(v) => set("paysOnline", v)} />
-          <FieldRow label="Coupon Cash" value={field("couponCash")} onChange={(v) => set("couponCash", v)} />
-          <FieldRow label="Discounts" value={field("discounts")} onChange={(v) => set("discounts", v)} />
-        </div>
+        )}
+        <TapeLine op="−" label="Pays / cashes" value={field("paysInstant")} onChange={(v) => set("paysInstant", v)} />
+        <TapeTotal label="Instant, net" value={lottoMoney(instantNet)} lead />
       </div>
 
-      <div className="card">
-        <div className="card-head">
-          <h3>Instant Sales</h3>
-          <span className="row-value">{lottoMoney(instantAuto)}</span>
+      {/* Not a sum — a comparison. What the paper report says against what
+          the app counted, side by side, so the two are read across rather
+          than held in somebody's head one at a time. */}
+      <div className="tape check">
+        <div className="tape-head">
+          <h3>Book counts</h3>
+          <span className="tape-from">paper against counted</span>
         </div>
-        <div className="card-body">
-          <ReadonlyRow label="Ticket sales today" hint="Auto-summed from every Counter and Vending reading today" value={lottoMoney(instantAuto)} />
-          {freeAuto > 0 && (
-            <ReadonlyRow
-              label="Free book tickets"
-              hint="Sold from free books — not settled, not in the total above"
-              value={lottoMoney(freeAuto)}
-            />
-          )}
-          <FieldRow label="Pays / Cashes" value={field("paysInstant")} onChange={(v) => set("paysInstant", v)} />
+        <div className="check-head">
+          <span />
+          <span>On the report</span>
+          <span>App counted</span>
         </div>
+        <CheckRow
+          label="Received"
+          value={field("receivedReported")}
+          onChange={(v) => set("receivedReported", v)}
+          reported={reported("receivedReported")}
+          actual={receivedTodayCount(data, selectedDate)}
+          verb="received"
+        />
+        <CheckRow
+          label="Activated"
+          value={field("activatedReported")}
+          onChange={(v) => set("activatedReported", v)}
+          reported={reported("activatedReported")}
+          actual={activatedTodayCount(data, selectedDate)}
+          verb="activated"
+        />
+        <CheckRow
+          label="Returned in part"
+          value={field("partialReturnReported")}
+          onChange={(v) => set("partialReturnReported", v)}
+          reported={reported("partialReturnReported")}
+          actual={partialReturnTodayCount(data, selectedDate)}
+          verb="partially returned"
+        />
+        <CheckRow
+          label="Returned in full"
+          value={field("fullReturnReported")}
+          onChange={(v) => set("fullReturnReported", v)}
+          reported={reported("fullReturnReported")}
+          actual={fullReturnTodayCount(data, selectedDate)}
+          verb="returned"
+        />
       </div>
 
-      <div className="card">
-        <div className="card-head">
-          <h3>Scratchoff Counts</h3>
+      {/* The same tape, for stock rather than cash. Begin plus what came in,
+          less what went back and what sold, is End — and End is tomorrow's
+          Begin. Drawn as the walk it is, so the one editable figure on it is
+          obviously the starting point and not one term among six. */}
+      <div className="tape">
+        <div className="tape-head">
+          <h3>Scratch-off stock</h3>
+          <span className="tape-from">value on the shelf</span>
         </div>
-        <div className="card-body">
-          <FieldRow label="Received" hint="From the paper report" value={field("receivedReported")} onChange={(v) => set("receivedReported", v)} />
-          <Mismatch reported={reported("receivedReported")} actual={receivedTodayCount(data, selectedDate)} verb="received" />
-
-          <FieldRow label="Activated" hint="From the paper report" value={field("activatedReported")} onChange={(v) => set("activatedReported", v)} />
-          <Mismatch reported={reported("activatedReported")} actual={activatedTodayCount(data, selectedDate)} verb="activated" />
-
-          <FieldRow
-            label="Partial Return"
-            hint="From the paper report"
-            value={field("partialReturnReported")}
-            onChange={(v) => set("partialReturnReported", v)}
+        <div className="tape-line">
+          <span className="tape-op" aria-hidden="true" />
+          <span className="tape-label">
+            Begin
+            <span className="hint">
+              {overrideActive ? "counted today" : "carried from yesterday\u2019s end"}
+            </span>
+          </span>
+          <input
+            type="number"
+            step="1"
+            min="0"
+            inputMode="numeric"
+            className="no-spin tape-input"
+            value={overrideActive ? Math.round(overrideRaw as number) : Math.round(beginVal)}
+            placeholder={String(Math.round(beginVal))}
+            onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(digitsOnly(e.target.value))))}
           />
-          <Mismatch reported={reported("partialReturnReported")} actual={partialReturnTodayCount(data, selectedDate)} verb="partially returned" />
-
-          <FieldRow label="Full Return" hint="From the paper report" value={field("fullReturnReported")} onChange={(v) => set("fullReturnReported", v)} />
-          <Mismatch reported={reported("fullReturnReported")} actual={fullReturnTodayCount(data, selectedDate)} verb="returned" />
         </div>
-      </div>
-
-      <div className="card">
-        <div className="card-head">
-          <h3>Scratchoff Inventory</h3>
-        </div>
-        <div className="card-body">
-          <div className="field-row">
-            <label>
-              Begin<span className="hint">Carried from previous day&apos;s End</span>
-            </label>
-            <input
-              type="number"
-              step="1"
-              min="0"
-              inputMode="numeric"
-              className="no-spin"
-              value={overrideActive ? Math.round(overrideRaw as number) : Math.round(beginVal)}
-              placeholder={String(Math.round(beginVal))}
-              onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(digitsOnly(e.target.value))))}
-            />
-          </div>
-          <ReadonlyRow label="Received" value={lottoMoney(receivedIntoStockTodayValue(data, selectedDate))} />
-          {openingStockTodayValue(data, selectedDate) > 0 && (
-            <ReadonlyRow
-              label="Already on shelf"
-              hint="Books that were in the store before the app knew about them"
-              value={lottoMoney(openingStockTodayValue(data, selectedDate))}
-            />
-          )}
-          <ReadonlyRow label="Return Part" hint="Auto, from partial returns" value={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
-          <ReadonlyRow label="Return Full" hint="Auto, from returned books" value={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
-          <ReadonlyRow label="Sold" value={lottoMoney(instantAuto + freeAuto)} />
-          <div className="ticket-divider" />
-          <div className="subtotal-row">
-            <span>End</span>
-            <span className="val">{lottoMoney(endVal)}</span>
-          </div>
-        </div>
+        <TapeLine op="+" readOnly label="Received" display={lottoMoney(receivedIntoStockTodayValue(data, selectedDate))} />
+        {openingStockTodayValue(data, selectedDate) > 0 && (
+          <TapeLine
+            op="+"
+            readOnly
+            label="Already on the shelf"
+            hint="Books that were in the store before the app knew about them"
+            display={lottoMoney(openingStockTodayValue(data, selectedDate))}
+          />
+        )}
+        <TapeLine op="−" readOnly label="Returned in part" display={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
+        <TapeLine op="−" readOnly label="Returned in full" display={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
+        <TapeLine op="−" readOnly label="Sold" display={lottoMoney(instantAuto + freeAuto)} />
+        <TapeTotal label="End" value={lottoMoney(endVal)} lead />
       </div>
 
       {/* Explicit save, because these are typed figures rather than scans. */}

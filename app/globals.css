@@ -1818,6 +1818,92 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list button.active{background:var(--gold-bg);color:var(--ink-strong);font-weight:700;}
 
 /* ---------------------------------------------------------
+   THE TAPE
+
+   The online lottery report is six figures copied off a printed terminal
+   slip, and the only thing anybody wants from them is what they add up to.
+   Six identical boxes in a card shows the figures and hides the sum — which
+   is a data-entry form, and is what every other back office in this trade
+   looks like.
+
+   So: an adding-machine tape. An operator in a narrow gutter, the figure
+   hard right in tabular numerals, a hairline where a subtotal falls out and
+   a double rule where the answer does. The fields are ruled lines rather
+   than boxes, because this is a pad being filled in, not a form being
+   submitted.
+--------------------------------------------------------- */
+.tape{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:4px 14px 11px;margin-bottom:12px;}
+.tape-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:9px 0 7px;}
+.tape-head h3{margin:0;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-strong);}
+.tape-from{font-size:10.5px;color:var(--ink-soft);}
+
+.tape-line{display:grid;grid-template-columns:14px 1fr 104px;align-items:baseline;gap:8px;padding:5px 0;}
+.tape-op{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--gold-ink);text-align:center;}
+.tape-label{font-size:12.5px;color:var(--ink);line-height:1.25;}
+.tape-label .hint{display:block;font-size:10px;color:var(--ink-soft);margin-top:1px;}
+
+/* A ruled line, not a box. The number sits ON the rule the way it would on
+   a pad, and the rule darkens on focus instead of a box lighting up. */
+/* The rule has to be visible enough that an editable line is obviously
+   editable. Read-only figures on this tape carry a $ and sit on nothing;
+   anything you can type into sits on a line. */
+.tape-input{width:100%;border:0;border-bottom:1.5px solid var(--ink-soft);border-radius:0;background:none;padding:2px 3px 3px;text-align:right;
+  font-family:var(--mono);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
+.tape-input:hover{background:var(--sunken);}
+.tape-input:focus{outline:none;background:var(--gold-bg);border-bottom-color:var(--gold-ink);box-shadow:0 1.5px 0 0 var(--gold-ink);}
+.tape-input::placeholder{color:var(--ink-soft);font-weight:400;}
+.tape-line.ro .tape-val{font-family:var(--mono);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-soft);}
+
+.tape-total{display:grid;grid-template-columns:14px 1fr 104px;align-items:baseline;gap:8px;padding:7px 0 4px;margin-top:3px;border-top:1px solid var(--line);}
+.tape-total .tape-label{font-weight:700;color:var(--ink-strong);}
+.tape-total .tape-val{font-family:var(--mono);font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-strong);}
+/* The double rule an accountant draws under the answer. */
+.tape-total.lead{border-top:3px double var(--ink-soft);margin-top:5px;padding-top:9px;}
+.tape-total.lead .tape-val{font-size:17px;}
+
+/* ---------------------------------------------------------
+   THE BALANCE
+
+   The figure a store settles on, shown as the sum it is. A lone number
+   labelled "cash balance" is something to be trusted; the same number with
+   its two halves beside it is something that can be checked.
+--------------------------------------------------------- */
+/* A gold rail down the side, the same idiom the close-out verdict uses. The
+   navy band alone is nearly the card's own colour at night, which left the
+   one figure the store settles on looking like another row. */
+.balance{background:var(--green);border-left:4px solid var(--gold);border-radius:var(--radius);padding:12px 16px 13px;margin-bottom:12px;color:var(--gold-soft);}
+.balance-parts{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+.balance-parts .part{display:flex;align-items:baseline;gap:7px;}
+.balance-parts .k{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;opacity:.75;}
+.balance-parts .v{font-family:var(--mono);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}
+.balance-parts .sign{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--gold);}
+.balance-sum{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:6px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14);}
+.balance-sum .k{font-size:12px;font-weight:700;letter-spacing:.03em;}
+.balance-sum .v{font-family:var(--mono);font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:#FFFFFF;}
+.balance.negative .balance-sum .v{color:#FF9D92;}
+
+/* ---------------------------------------------------------
+   THE CROSS-CHECK
+
+   Not a sum — a comparison. What the paper says against what the app
+   counted, in matching columns, so the two are read across rather than one
+   being held in mind while the other is found.
+--------------------------------------------------------- */
+.tape.check .check-head{display:grid;grid-template-columns:1fr 92px 92px;gap:8px;padding:0 0 4px;
+  font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);text-align:right;}
+.tape.check .check-head span:first-child{text-align:left;}
+.check-row{display:grid;grid-template-columns:1fr 92px 92px;align-items:baseline;gap:8px;padding:5px 0;}
+.check-label{font-size:12.5px;color:var(--ink);}
+.check-actual{display:flex;align-items:baseline;justify-content:flex-end;gap:6px;
+  font-family:var(--mono);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink-soft);}
+.check-row.ok .check-actual{color:var(--ink-strong);}
+.check-row.off .check-actual{color:var(--red);}
+.check-row.off .tape-input{border-bottom-color:var(--red);}
+.check-tick{width:9px;height:5px;border-left:2px solid var(--green-soft);border-bottom:2px solid var(--green-soft);transform:rotate(-45deg);align-self:center;}
+.check-flag{width:7px;height:7px;border-radius:50%;background:var(--red-bg);align-self:center;}
+.check-note{font-size:11px;line-height:1.35;color:var(--red);padding:1px 0 6px;}
+
+/* ---------------------------------------------------------
    THE MONTH STRIP
 
    Picking a month is the first thing anybody does on this screen, so it is
