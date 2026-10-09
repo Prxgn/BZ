@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { DaySheet } from "./DaySheet";
+import { FuelDeliveryPanel } from "./FuelDelivery";
 
 export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState("sale");
@@ -34,29 +35,7 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
       {tab === "expense" && (
         <ExpensePanel date={date} onToast={onToast} />
       )}
-      {tab === "fuel" && (
-        <CrudPanel
-          title="Fuel purchases"
-          endpoint={`/api/daily/fuel-purchases?date=${date}`}
-          onToast={onToast}
-          emptyText="No fuel deliveries recorded for this day."
-          defaults={{ date }}
-          fields={[
-            { key: "invoiceNo", label: "Invoice #" },
-            { key: "grossGallons", label: "Gross gallons", type: "number" },
-            { key: "netGallons", label: "Net gallons", type: "number" },
-            { key: "amount", label: "Amount", type: "money" },
-            { key: "taxes", label: "Taxes", type: "money" },
-            { key: "freight", label: "Freight", type: "money" },
-          ]}
-          columns={[
-            { key: "invoiceNo", label: "Invoice" },
-            { key: "netGallons", label: "Net gal" },
-            { key: "amount", label: "Amount", format: (r) => money(Number(r.amount)) },
-            { key: "taxes", label: "Taxes", format: (r) => money(Number(r.taxes)) },
-          ]}
-        />
-      )}
+      {tab === "fuel" && <FuelDeliveryPanel date={date} onToast={onToast} />}
     </>
   );
 }

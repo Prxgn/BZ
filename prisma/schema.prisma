@@ -403,8 +403,9 @@ model Vendor {
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
 
-  purchases Purchase[]
-  invoices  VendorInvoice[]
+  purchases     Purchase[]
+  invoices      VendorInvoice[]
+  fuelDeliveries FuelPurchase[]
 
   @@index([storeId])
 }
@@ -505,20 +506,69 @@ model Expense {
 }
 
 model FuelPurchase {
-  id           String   @id @default(cuid())
-  storeId      String
-  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  date         String
-  invoiceNo    String   @default("")
-  grossGallons Float    @default(0)
-  netGallons   Float    @default(0)
-  amount       Float    @default(0)
-  taxes        Float    @default(0)
-  freight      Float    @default(0)
-  notes        String   @default("")
-  createdAt    DateTime @default(now())
+  id        String @id @default(cuid())
+  storeId   String
+  store     Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date      String
+  invoiceNo String @default("")
+
+  // Who brought it, and when the truck was on the forecourt. The jobber
+  // matters because the price per gallon is theirs, and the time matters
+  // because two drops on one day are two different prices.
+  vendorId    String?
+  vendor      Vendor? @relation(fields: [vendorId], references: [id])
+  deliveredAt String  @default("")
+
+  // The whole load, rolled up from the lines below. Kept on the header so
+  // every report that already totals fuel keeps working untouched, and
+  // recomputed on every save so the two can never drift.
+  grossGallons Float @default(0)
+  netGallons   Float @default(0)
+  amount       Float @default(0)
+  taxes        Float @default(0)
+  freight      Float @default(0)
+
+  // How it was settled. One payment covers the overwhelming majority of
+  // drops; a load paid in two goes in as two deliveries rather than earning
+  // a whole table nobody would fill in.
+  paymentMethod String  @default("")
+  paymentDate   String?
+  paymentAmount Float   @default(0)
+
+  notes     String           @default("")
+  createdAt DateTime         @default(now())
+  lines     FuelPurchaseLine[]
 
   @@index([storeId, date])
+}
+
+/**
+ * One grade on one delivery.
+ *
+ * A tanker drops more than one product and the bill of lading prices each
+ * separately, so a delivery with no grade on it can tell you what the load
+ * cost but never what a gallon of regular cost — which is the figure every
+ * fuel margin in the app is missing without this.
+ */
+model FuelPurchaseLine {
+  id         String       @id @default(cuid())
+  purchaseId String
+  purchase   FuelPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  grade String // REG | MID | PRE | DSL
+
+  // Gross is what came off the truck, net is the same fuel corrected to 60
+  // degrees. The bill prices the net, and the gap between them is worth
+  // seeing rather than hiding.
+  grossGallons Float @default(0)
+  netGallons   Float @default(0)
+
+  /** The fuel itself, before anything is added to it. */
+  amount     Float @default(0)
+  /** Taxes, freight and whatever else the jobber put on this grade's line. */
+  taxFreight Float @default(0)
+
+  @@index([purchaseId])
 }
 
 // The end-of-day close-out. One per store per day, mirroring the paper

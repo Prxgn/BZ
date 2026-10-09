@@ -25,7 +25,11 @@ export async function GET(request: Request) {
       include: { tank: true },
       orderBy: { date: "asc" },
     }),
-    prisma.fuelPurchase.findMany({ where: { storeId, date: { gte: start, lte: end } }, orderBy: { date: "asc" } }),
+    prisma.fuelPurchase.findMany({
+      where: { storeId, date: { gte: start, lte: end } },
+      include: { lines: true },
+      orderBy: { date: "asc" },
+    }),
   ]);
 
   // The latest reading each tank has, whenever it was taken — a tank stuck
@@ -39,13 +43,28 @@ export async function GET(request: Request) {
   const latestByTank = new Map<string, (typeof latest)[number]>();
   for (const r of latest) if (!latestByTank.has(r.tankId)) latestByTank.set(r.tankId, r);
 
-  // Delivery cost has no grade on it — a fuel invoice covers a drop that may
-  // fill more than one tank. Rather than invent a split, the cost per gallon
-  // for the window is applied to each grade's delivered gallons, and the
-  // response says that is what happened.
+  // Delivery cost now carries a grade, because the bill of lading does.
+  // What the load cost in total is still the header roll-up; what a gallon
+  // of regular cost comes off the line.
   const deliveredCost = purchases.reduce((s, x) => s + x.amount + x.taxes + x.freight, 0);
   const deliveredGallonsInvoiced = purchases.reduce((s, x) => s + x.netGallons, 0);
   const costPerGallon = deliveredGallonsInvoiced > 0 ? deliveredCost / deliveredGallonsInvoiced : null;
+
+  // Cost and invoiced gallons per grade, from the delivery lines.
+  const buyByGrade = new Map<string, { gallons: number; cost: number }>();
+  for (const p of purchases) {
+    for (const l of p.lines) {
+      const cur = buyByGrade.get(l.grade) ?? { gallons: 0, cost: 0 };
+      cur.gallons += l.netGallons;
+      cur.cost += l.amount + l.taxFreight;
+      buyByGrade.set(l.grade, cur);
+    }
+  }
+  // Whether every delivery in the window was broken out by grade. A month
+  // that is half itemised would give half the grades a cost and leave the
+  // rest at nothing, which reads as a margin rather than a gap.
+  const invoicedGallons = [...buyByGrade.values()].reduce((t, g) => t + g.gallons, 0);
+  const itemised = deliveredGallonsInvoiced === 0 || invoicedGallons >= deliveredGallonsInvoiced - 0.5;
 
   const grades = new Map<
     string,
@@ -58,6 +77,12 @@ export async function GET(request: Request) {
       sold: number;
       actual: number | null;
       variance: number;
+      /** Net gallons invoiced for this grade, and what they cost landed. */
+      boughtGallons: number;
+      boughtCost: number;
+      costPerGallon: number | null;
+      /** What the gallons that went out of the pump cost to buy. */
+      soldAtCost: number | null;
       days: { date: string; opening: number; delivered: number; sold: number; actual: number; variance: number }[];
     }
   >();
@@ -72,6 +97,10 @@ export async function GET(request: Request) {
       sold: 0,
       actual: null,
       variance: 0,
+      boughtGallons: 0,
+      boughtCost: 0,
+      costPerGallon: null,
+      soldAtCost: null,
       days: [],
     };
     g.tanks.push(t.tankNumber);
@@ -107,6 +136,18 @@ export async function GET(request: Request) {
     g.actual = g.days[g.days.length - 1]?.actual ?? null;
   }
 
+  // Cost per grade, and what the gallons sold cost to buy. Only where the
+  // deliveries were itemised — a grade with no line against it has no cost,
+  // and zero would read as free fuel.
+  for (const [grade, g] of grades) {
+    const buy = buyByGrade.get(grade);
+    if (!buy || buy.gallons <= 0) continue;
+    g.boughtGallons = buy.gallons;
+    g.boughtCost = buy.cost;
+    g.costPerGallon = buy.cost / buy.gallons;
+    g.soldAtCost = g.sold * g.costPerGallon;
+  }
+
   return NextResponse.json({
     range: { start, end },
     grades: [...grades.values()].sort((a, b) => a.grade.localeCompare(b.grade)),
@@ -129,9 +170,10 @@ export async function GET(request: Request) {
       cost: deliveredCost,
       gallons: deliveredGallonsInvoiced,
       costPerGallon,
-      // So the screen can say the per-grade cost is apportioned rather than
-      // invoiced, instead of presenting an estimate as a fact.
-      apportioned: true,
+      // Whether every drop in the window was broken out by grade. The screen
+      // says so rather than letting a half-itemised month look complete.
+      itemised,
+      invoicedGallons,
     },
   });
 }

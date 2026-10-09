@@ -13,6 +13,10 @@ interface GradeRow {
   sold: number;
   actual: number | null;
   variance: number;
+  boughtGallons: number;
+  boughtCost: number;
+  costPerGallon: number | null;
+  soldAtCost: number | null;
   days: { date: string; opening: number; delivered: number; sold: number; actual: number; variance: number }[];
 }
 
@@ -30,7 +34,7 @@ interface Tank {
 interface Payload {
   grades: GradeRow[];
   tanks: Tank[];
-  purchases: { cost: number; gallons: number; costPerGallon: number | null; apportioned: boolean };
+  purchases: { cost: number; gallons: number; costPerGallon: number | null; itemised: boolean; invoicedGallons: number };
 }
 
 const GRADE_NAMES: Record<string, string> = {
@@ -167,6 +171,8 @@ export function MonthlyFuelPanel({
                   <th>Delivered</th>
                   <th>Sold</th>
                   <th>In ground</th>
+                  <th>Cost / gal</th>
+                  <th>Sold at cost</th>
                   <th>Variance</th>
                 </tr>
               </thead>
@@ -180,6 +186,8 @@ export function MonthlyFuelPanel({
                     <td>{g.delivered ? gal(g.delivered) : "—"}</td>
                     <td>{g.sold ? gal(g.sold) : "—"}</td>
                     <td>{g.actual !== null ? gal(g.actual) : "—"}</td>
+                    <td>{g.costPerGallon !== null ? `$${g.costPerGallon.toFixed(4)}` : "—"}</td>
+                    <td>{g.soldAtCost !== null ? money(g.soldAtCost) : "—"}</td>
                     <td className={Math.abs(g.variance) > 0.5 ? "warn" : ""}>
                       {g.days.length ? gal(g.variance) : "—"}
                     </td>
@@ -195,6 +203,8 @@ export function MonthlyFuelPanel({
                   <td>{gal(totalDelivered)}</td>
                   <td>{gal(totalSold)}</td>
                   <td />
+                  <td />
+                  <td>{money(d.grades.reduce((t, g) => t + (g.soldAtCost ?? 0), 0))}</td>
                   <td>{gal(totalVariance)}</td>
                 </tr>
               </tfoot>
@@ -203,8 +213,8 @@ export function MonthlyFuelPanel({
           <p className="helper-inline">
             Gallons are the tank readings, not the register. Variance is what the tank actually held against opening
             plus delivered less sold — the figure that finds a leak, a miscalibrated pump or a reading entered wrong.
-            {d.purchases.gallons > 0 && d.purchases.apportioned
-              ? " Delivery cost is invoiced for the whole drop; a fuel invoice carries no grade, so it is not split per grade here rather than being split on a guess."
+            {d.purchases.gallons > 0 && !d.purchases.itemised
+              ? " Cost per grade is missing for part of this window: some deliveries were recorded without being broken out by grade, so those gallons have no price against them. Record a drop under Daily \u2192 Fuel and each grade gets its own."
               : ""}
           </p>
         </div>

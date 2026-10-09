@@ -1904,6 +1904,47 @@ tr.row-soldout .book-cell{opacity:.75;}
 .check-note{font-size:11px;line-height:1.35;color:var(--red);padding:1px 0 6px;}
 
 /* ---------------------------------------------------------
+   A BILL OF LADING
+
+   A tanker drops more than one product and the bill prices each separately,
+   so the card is a priced table rather than a row of totals. The landed cost
+   sits in the header because it is the figure a manager checks against the
+   paper and then against the pump.
+--------------------------------------------------------- */
+.bol{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px;overflow:hidden;}
+.bol-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px 9px;border-bottom:1px solid var(--line);}
+.bol-head h3{margin:0;font-size:13px;font-weight:800;letter-spacing:-.2px;color:var(--ink-strong);}
+.bol-meta{display:block;font-size:10.5px;color:var(--ink-soft);margin-top:1px;}
+.bol-landed{text-align:right;flex:none;}
+.bol-landed .k{display:block;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);}
+.bol-landed .v{font-family:var(--mono);font-size:17px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
+
+table.bol-table{min-width:0;}
+table.bol-table td.shrink{color:var(--ink-soft);}
+table.bol-table tr.idle td{opacity:.45;}
+table.bol-table tr.idle td:first-child{opacity:.7;}
+table.bol-table td .hint{display:block;font-size:10px;font-weight:400;color:var(--ink-soft);margin-top:1px;white-space:normal;}
+table.bol-table .tape-input{font-size:12.5px;}
+
+.bol-ident{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.bol-ident select, .bol-ident input{padding:4px 8px;font-size:12px;border:1px solid var(--line);border-radius:6px;background:var(--sunken);color:var(--ink);}
+.bol-ident input{width:140px;}
+
+.bol-payrow{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:9px 14px;border-top:1px solid var(--line);}
+.bol-paylabel{font-size:11.5px;font-weight:700;color:var(--ink-strong);}
+.bol-payrow select, .bol-payrow input[type="date"]{padding:4px 8px;font-size:12px;border:1px solid var(--line);border-radius:6px;background:var(--sunken);color:var(--ink);}
+.bol-payrow .tape-input{width:110px;}
+
+.bol-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:var(--paper-dim);}
+.bol-pay{font-size:11.5px;color:var(--ink-soft);}
+.bol-pay strong{color:var(--ink-strong);}
+.bol-unpaid{color:var(--gold-ink);font-weight:700;}
+/* A delivery settled for the wrong figure is only ever found months later
+   against a jobber statement, so it is said on the day. */
+.bol-gap{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:9px;background:var(--red-soft);color:var(--red);font-size:10.5px;font-weight:800;}
+.bol-actions{display:flex;gap:6px;flex:none;}
+
+/* ---------------------------------------------------------
    THE MONTH STRIP
 
    Picking a month is the first thing anybody does on this screen, so it is

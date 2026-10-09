@@ -34,6 +34,7 @@ import {
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, type SheetLine } from "../lib/modules/daySheet";
+import { deliveryTotals, gradeName, lastCostPerGallon, lineFigures, paymentGap } from "../lib/modules/fuel";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -1953,6 +1954,121 @@ section("Stale answers");
     // answer for another one cannot be mistaken for the current figures.
     eq(`${f} records which window it is showing`, /setLoaded(Range|Date)?\(/.test(src), true);
   }
+}
+
+/* ---------------------------------------------------------
+   A fuel delivery, grade by grade.
+
+   The numbers below are a real bill of lading, keyed off the paper: 7,600
+   gross of regular correcting to 7,483 net at $29,072.95, and 1,000 gross
+   of diesel correcting to 989 net at $5,513.71 with $142.35 of tax and
+   freight on it. If the arithmetic here does not reproduce the figures the
+   jobber printed, it is wrong — whatever it looks like on screen.
+--------------------------------------------------------- */
+section("Fuel deliveries");
+
+{
+  const reg = { grade: "REG", grossGallons: 7600, netGallons: 7483, amount: 29072.95, taxFreight: 0 };
+  const dsl = { grade: "DSL", grossGallons: 1000, netGallons: 989, amount: 5513.71, taxFreight: 142.35 };
+
+  const r = lineFigures(reg);
+  const d = lineFigures(dsl);
+  const to6 = (n: number | null) => (n === null ? null : Math.round(n * 1_000_000) / 1_000_000);
+
+  eq("regular prices to the bill's per-gallon", to6(r.perGallon), 3.8852);
+  eq("and carries nothing on top of it", r.taxFreight, 0);
+  eq("so its landed cost is the same figure", to6(r.totalPerGallon), 3.8852);
+
+  eq("diesel's fuel alone prices to the bill", to6(d.perGallon), 5.575035);
+  eq("the tax and freight on it price out too", to6(d.taxPerGallon), 0.143933);
+  eq("and the landed gallon is the two together", to6(d.totalPerGallon), 5.718969);
+  eq("diesel totals what the bill says", Math.round(d.total * 100) / 100, 5656.06);
+
+  /* -----------------------------------------------------
+     Per NET, never per gross.
+
+     The jobber prices temperature-corrected gallons and bills for those.
+     Dividing by gross would understate the cost of every gallon the store
+     actually paid for — on this diesel line, by a cent and a half.
+  ----------------------------------------------------- */
+  eq("gross less net is the temperature correction", d.shrink, 11);
+  eq("dividing by gross would read lower", 5513.71 / 1000 < (d.perGallon ?? 0), true);
+
+  const load = deliveryTotals([reg, dsl]);
+  eq("the load's gross is both lines", load.grossGallons, 8600);
+  eq("its net is both lines", load.netGallons, 8472);
+  eq("and it totals what the bill totals", Math.round(load.total * 100) / 100, 34729.01);
+  eq("the load's landed cost is its total over its net", to6(load.perGallon), to6(34729.01 / 8472));
+
+  // Nothing to divide by is not a gallon that cost nothing.
+  const empty = lineFigures({ grade: "REG", grossGallons: 0, netGallons: 0, amount: 0, taxFreight: 0 });
+  eq("a line with no gallons has no price per gallon", empty.perGallon, null);
+  eq("rather than a price of zero", empty.perGallon === 0, false);
+  eq("and an empty load has none either", deliveryTotals([]).perGallon, null);
+
+  // A payment that does not cover the load is only ever found months later
+  // against a jobber statement, so it is said on the day.
+  eq("a payment that matches leaves no gap", paymentGap(34729.01, 34729.01), 0);
+  eq("a rounding difference is not a gap", paymentGap(34729.01, 34729.014), 0);
+  eq("underpaying shows as short", Math.round(paymentGap(34729.01, 30000) * 100) / 100, -4729.01);
+  eq("overpaying shows as over", Math.round(paymentGap(100, 120) * 100) / 100, 20);
+
+  /* -----------------------------------------------------
+     What the last gallon in cost.
+
+     The latest delivery of that grade, not an average of the tank: an
+     average needs an opening cost this app has never had, and inventing one
+     would be inventing the most important figure on the screen.
+  ----------------------------------------------------- */
+  const history = [
+    { date: "2026-09-10", lines: [{ grade: "REG", grossGallons: 5000, netGallons: 5000, amount: 19000, taxFreight: 0 }] },
+    { date: "2026-09-30", lines: [reg, dsl] },
+    { date: "2026-09-20", lines: [{ grade: "REG", grossGallons: 4000, netGallons: 4000, amount: 15000, taxFreight: 0 }] },
+  ];
+  eq("the newest drop sets the cost, whatever order the rows arrive in",
+     to6(lastCostPerGallon(history, "REG")?.perGallon ?? null), 3.8852);
+  eq("and it says which day that was", lastCostPerGallon(history, "REG")?.date, "2026-09-30");
+  eq("diesel reads off its own line", to6(lastCostPerGallon(history, "DSL")?.perGallon ?? null), 5.718969);
+  eq("a grade that has never been delivered has no cost", lastCostPerGallon(history, "MID"), null);
+
+  // Two compartments of one grade on one truck is one price, not two.
+  const split = [
+    { date: "2026-09-30", lines: [
+      { grade: "REG", grossGallons: 4000, netGallons: 4000, amount: 16000, taxFreight: 0 },
+      { grade: "REG", grossGallons: 2000, netGallons: 2000, amount: 9000, taxFreight: 0 },
+    ] },
+  ];
+  eq("two compartments of a grade average into one landed cost",
+     to6(lastCostPerGallon(split, "REG")?.perGallon ?? null), to6(25000 / 6000));
+
+  // A delivery with no gallons of that grade is not the latest delivery of it.
+  const zero = [
+    { date: "2026-09-30", lines: [{ grade: "REG", grossGallons: 0, netGallons: 0, amount: 0, taxFreight: 0 }] },
+    { date: "2026-09-10", lines: [{ grade: "REG", grossGallons: 5000, netGallons: 5000, amount: 19000, taxFreight: 0 }] },
+  ];
+  eq("an empty line does not become the latest price", lastCostPerGallon(zero, "REG")?.date, "2026-09-10");
+
+  /* -----------------------------------------------------
+     The header roll-up is derived, never accepted.
+
+     Every report in the app already totals fuel off the FuelPurchase
+     header. If the route took those totals from the request instead of
+     recomputing them from the lines, a delivery could be saved whose
+     header said one thing and whose lines said another — and the two
+     screens reading them would disagree with no way to tell which was
+     right.
+  ----------------------------------------------------- */
+  const fuelRoute = readFileSync("app/api/daily/fuel-purchases/route.ts", "utf8");
+  eq("the route derives the header from the lines", /\.\.\.header\(lines\)/.test(fuelRoute), true);
+  for (const f of ["grossGallons", "netGallons", "amount"]) {
+    eq(`and never takes ${f} off the request`, new RegExp(`${f}:\\s*num\\(b\\.`).test(fuelRoute), false);
+  }
+  // Writes are scoped to the session's store, so an id from elsewhere finds
+  // nothing rather than being edited.
+  eq("edits are scoped to the store", (fuelRoute.match(/storeId: session\.storeId/g) ?? []).length >= 4, true);
+
+  eq("a grade's name is spelled out", gradeName("DSL"), "Diesel");
+  eq("and one nobody mapped is left as it came", gradeName("E85"), "E85");
 }
 
 /* ---------------------------------------------------------
