@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useLottery } from "./context";
 import {
+  returnedBooks,
   computeWeekTotals,
   counterBooks,
   freeBooks,
@@ -253,6 +254,7 @@ const REPORT_TABS = [
   ["active", "Active"],
   ["top", "Top Selling — 30 Days"],
   ["settled", "Settled (On Counter)"],
+  ["returned", "Returned"],
 ] as const;
 
 export function ReportsPanel() {
@@ -411,6 +413,8 @@ export function ReportsPanel() {
       </div>
       {tab === "monthly" ? (
         <MonthlyLottery />
+      ) : tab === "returned" ? (
+        <ReturnedBooks />
       ) : (
       <div className="card">
         <div className="card-body tight">
@@ -430,6 +434,107 @@ export function ReportsPanel() {
       </div>
       )}
     </section>
+  );
+}
+
+/* ---------------------------------------------------------
+   What went back
+--------------------------------------------------------- */
+
+// A returned book leaves the inventory walk and used to leave the screen
+// with it — findable only behind a "show all" checkbox on another panel. A
+// book that went back to the lottery is not a book that stopped existing.
+function ReturnedBooks() {
+  const { data } = useLottery();
+  const rows = useMemo(() => returnedBooks(data), [data]);
+
+  if (rows.length === 0) {
+    return (
+      <div className="empty-state">
+        <span className="glyph">&#8617;</span>
+        <p>Nothing has gone back to the lottery yet.</p>
+        <p className="footer-note">Returned books stay here once they do, with what was still in them.</p>
+      </div>
+    );
+  }
+
+  const credit = rows.reduce((t, r) => t + r.credit, 0);
+  const soldValue = rows.reduce((t, r) => t + r.soldValue, 0);
+  const full = rows.filter((r) => r.full).length;
+
+  return (
+    <>
+      <div className="lm-figs">
+        <Fig k="Books returned" v={String(rows.length)} hero />
+        <Fig k="In full" v={String(full)} />
+        <Fig k="In part" v={String(rows.length - full)} />
+        <Fig k="Sold before going back" v={lottoMoney(soldValue)} />
+        <Fig k="Value returned" v={lottoMoney(credit)} hero />
+      </div>
+
+      <div className="card">
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Returned</th>
+                  <th>Book #</th>
+                  <th>Game</th>
+                  <th>Price</th>
+                  <th>Type</th>
+                  <th>Sold</th>
+                  <th>Sold $</th>
+                  <th>Back $</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.bookNumber}>
+                    <td>
+                      {r.dateReturned ? (
+                        fmtDate(r.dateReturned)
+                      ) : (
+                        /* Marked returned with no date. Shown rather than
+                           hidden: a row somebody can fix beats a row that
+                           silently is not there. */
+                        <span className="rflag">no date</span>
+                      )}
+                    </td>
+                    <td>{r.bookNumber}</td>
+                    <td title={r.gameNumber ? `Game #${r.gameNumber}` : undefined}>{r.gameName}</td>
+                    <td>
+                      <span className={`flag ${tierClass(r.price)}`}>${r.price}</span>
+                    </td>
+                    <td>{r.full ? "Whole" : "Part"}</td>
+                    <td>
+                      {r.sold}/{r.ticketCount}
+                    </td>
+                    <td>{lottoMoney(r.soldValue)}</td>
+                    <td>{lottoMoney(r.credit)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td colSpan={4}>
+                    {rows.length} book{rows.length === 1 ? "" : "s"}
+                  </td>
+                  <td />
+                  <td>{lottoMoney(soldValue)}</td>
+                  <td>{lottoMoney(credit)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="helper-inline">
+            A returned book comes off the shelf value on the day it goes back, which is why the inventory drops. It is
+            not money owed either way — this store settles on what it sold, and tickets that went back were never sold.
+          </p>
+        </div>
+      </div>
+    </>
   );
 }
 

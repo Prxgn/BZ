@@ -25,6 +25,7 @@ import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeR
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
+import { returnedBooks } from "../lib/lottery/logic";
 import {
   lotteryMonthReport,
   lotteryMonths,
@@ -1954,6 +1955,93 @@ section("Stale answers");
     // answer for another one cannot be mistaken for the current figures.
     eq(`${f} records which window it is showing`, /setLoaded(Range|Date)?\(/.test(src), true);
   }
+}
+
+/* ---------------------------------------------------------
+   A book that went back is still a book.
+
+   A returned book leaves the inventory walk, and it used to leave the
+   screen with it: every list filtered it out and the only way to see one
+   was a "show all" checkbox on another panel. Nothing was lost from the
+   database — it was lost from view, which to the person looking for it is
+   the same thing.
+--------------------------------------------------------- */
+section("Returned books");
+
+{
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "B1", gameNumber: "3001", gameName: "Alpha", price: 10, ticketCount: 60,
+      totalValue: 600, status: "counter", vendingMachine: null, slot: 1,
+      dateReceived: "2026-08-01", dateActivated: "2026-08-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, returnType: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const data = {
+    commissionRate: 0.05,
+    books: [
+      // Part-sold, then what was left went back: 20 of 60 at $10 sold, $400 back.
+      bk({ bookNumber: "P1", status: "returned", returnType: "partial", returnValue: 400,
+           dateReturned: "2026-09-20", readings: { "2026-09-10": 20 } }),
+      // Never activated, whole book back.
+      bk({ bookNumber: "F1", gameNumber: "3002", gameName: "Bravo", price: 20, ticketCount: 30, totalValue: 600,
+           status: "returned", returnType: "full", returnValue: null, dateActivated: null,
+           dateReturned: "2026-09-25" }),
+      // Still selling. Must not appear.
+      bk({ bookNumber: "A1", readings: { "2026-09-15": 5 } }),
+      // Sold out. Gone, but not returned.
+      bk({ bookNumber: "S1", status: "sold", dateSoldOut: "2026-09-18" }),
+    ],
+    reportsByDate: {},
+    settlements: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  const rows = returnedBooks(data);
+  eq("only the books that went back are listed", rows.length, 2);
+  eq("newest first", rows[0].bookNumber, "F1");
+  eq("a book still selling is not a return", rows.some((r) => r.bookNumber === "A1"), false);
+  eq("and neither is one that sold out", rows.some((r) => r.bookNumber === "S1"), false);
+
+  const part = rows.find((r) => r.bookNumber === "P1")!;
+  eq("a part return says it was partial", part.full, false);
+  eq("it keeps what sold before it went", part.sold, 20);
+  eq("and what that came to", part.soldValue, 200);
+  eq("the credit is what was counted back", part.credit, 400);
+  // Sold plus returned is the whole book, which is the arithmetic a manager
+  // checks the paperwork against.
+  eq("sold and returned account for the book", part.soldValue + part.credit, part.totalValue);
+
+  const whole = rows.find((r) => r.bookNumber === "F1")!;
+  eq("a whole-book return says so", whole.full, true);
+  eq("nothing sold out of it", whole.sold, 0);
+  // Nobody typed a credit, so the whole book is what went back — not zero,
+  // which would read as a book that vanished for nothing.
+  eq("an unstated credit is the whole book", whole.credit, 600);
+
+  /* -----------------------------------------------------
+     A book marked returned with no date still shows.
+
+     A row with a missing date is a problem somebody can fix. A row that is
+     silently not there is a book nobody can account for, which is exactly
+     the complaint this screen exists to answer.
+  ----------------------------------------------------- */
+  const undated = {
+    ...data,
+    books: [bk({ bookNumber: "U1", status: "returned", returnType: "full", dateReturned: null })],
+  } as unknown as LotteryData;
+  eq("a return with no date is still listed", returnedBooks(undated).length, 1);
+  eq("with its date left blank rather than guessed", returnedBooks(undated)[0].dateReturned, "");
+
+  // And the other way: a date but no status is still a return.
+  const datedOnly = {
+    ...data,
+    books: [bk({ bookNumber: "D1", status: "counter", dateReturned: "2026-09-01" })],
+  } as unknown as LotteryData;
+  eq("a date without the status is still a return", returnedBooks(datedOnly).length, 1);
+
+  eq("no books at all is an empty list, not a crash",
+     returnedBooks({ ...data, books: [] } as unknown as LotteryData).length, 0);
 }
 
 /* ---------------------------------------------------------

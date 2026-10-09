@@ -653,6 +653,70 @@ export function activatedTodayCount(data: LotteryData, date: string): number {
 // full face value), and "partial" if some tickets had already sold before
 // it came back — same credit formula either way (remaining tickets ×
 // price), just filed under a different bucket.
+/* ---------------------------------------------------------
+   WHAT WENT BACK
+
+   A returned book leaves the inventory walk and then leaves the screen with
+   it: every list filters it out, and the only way to see one was a "show
+   all" checkbox on another panel. A book that went back to the lottery is
+   not a book that stopped existing — somebody has to be able to point at it
+   and say when it went and what was still in it.
+--------------------------------------------------------- */
+export interface ReturnedBook {
+  bookNumber: string;
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+  dateReceived: string | null;
+  dateActivated: string | null;
+  dateReturned: string;
+  /** Whether the whole book went back, or what was left of a part-sold one. */
+  full: boolean;
+  /** Tickets that sold before it went back, and what they came to. */
+  sold: number;
+  soldValue: number;
+  /** Face value of what went back. */
+  credit: number;
+  totalValue: number;
+}
+
+/**
+ * Every book that has gone back, newest first.
+ *
+ * Keyed off the return date rather than the status, so a book marked
+ * returned with no date still appears — a row with a missing date is a
+ * problem somebody can fix, and a row that silently is not there is not.
+ */
+export function returnedBooks(data: LotteryData): ReturnedBook[] {
+  return data.books
+    .filter((b) => b.status === "returned" || b.dateReturned)
+    .map((b) => {
+      const sold = currentPosition(b);
+      const price = Number(b.price) || 0;
+      const total = Number(b.totalValue) || 0;
+      const full = isFullReturn(b);
+      return {
+        bookNumber: b.bookNumber,
+        gameNumber: b.gameNumber || "",
+        gameName: b.gameName || "Untitled Game",
+        price,
+        ticketCount: Number(b.ticketCount) || 0,
+        dateReceived: b.dateReceived ?? null,
+        dateActivated: b.dateActivated ?? null,
+        dateReturned: b.dateReturned ?? "",
+        full,
+        sold,
+        soldValue: sold * price,
+        // A full return credits the whole book when nobody said otherwise; a
+        // partial credits only what was counted back.
+        credit: Number(b.returnValue != null ? b.returnValue : full ? total : 0),
+        totalValue: total,
+      };
+    })
+    .sort((a, b) => (b.dateReturned || "").localeCompare(a.dateReturned || ""));
+}
+
 export function isFullReturn(b: LotteryBook): boolean {
   return (b.returnType || "full") === "full";
 }
