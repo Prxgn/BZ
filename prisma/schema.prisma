@@ -1195,16 +1195,28 @@ model DaySheet {
   coin5   Int @default(0)
   coin1   Int @default(0)
 
-  // The check drawer, which runs as a balance rather than a daily figure:
-  // what was in it yesterday, what went out today, what is left for tomorrow.
-  // The opening is carried from the day before, so only the first day — or a
-  // day somebody recounts — needs a figure typed into it.
+  /*
+   * The check drawer, which runs as a balance rather than a daily figure.
+   *
+   * It holds CHECKS, not cash. Cashing one for a customer puts a check in
+   * the drawer; banking them takes checks out. Both directions are recorded
+   * because both happen, and a drawer with only one of them can only ever
+   * go one way — the first cut subtracted the checks taken in, which drove
+   * a real store's drawer to minus six thousand dollars in two days.
+   *
+   * The opening is carried from the day before, so only the first day, or a
+   * day somebody counts the drawer, needs a figure typed into it.
+   */
   checkOpeningOverride Float?
-  checksToday          Float  @default(0)
-  // What the store earned on those checks. Income, not a movement of the
-  // drawer: the balance falls by the face value of the checks, and the fee is
-  // the store's to keep.
+  /** Face value of checks cashed for customers today. Goes IN. */
+  checksIn             Float  @default(0)
+  /** Face value of checks taken to the bank today. Comes OUT. */
+  checksBanked         Float  @default(0)
+  /** The fee the store earned on the checks it cashed. Income, and not a
+      movement of the drawer: the paper in the drawer is the face value. */
   checkCommission      Float  @default(0)
+  /** Superseded by checksIn. Kept so nothing already entered is lost. */
+  checksToday          Float  @default(0)
 
   @@unique([storeId, date])
   @@index([storeId])

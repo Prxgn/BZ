@@ -196,30 +196,36 @@ export interface CheckDay {
   /** What the drawer really held at the start of this day, when somebody
       counted it. Null on an ordinary day, which carries yesterday forward. */
   checkOpeningOverride: number | null;
-  /** Face value of the checks that left the drawer today. */
-  checksToday: number;
-  /** What the store earned on them. Income, not a movement of the drawer. */
+  /** Face value of checks cashed for customers today. Goes in. */
+  checksIn: number;
+  /** Face value of checks taken to the bank today. Comes out. */
+  checksBanked: number;
+  /** The fee earned on the checks cashed. Income, not a movement. */
   checkCommission: number;
 }
 
 export interface CheckDrawer {
   opening: number;
-  checksToday: number;
+  checksIn: number;
+  checksBanked: number;
   commission: number;
   remaining: number;
   /** True when the opening was carried from an earlier day rather than typed
       on this one, so the screen can say where the figure came from. */
   carried: boolean;
+  /**
+   * A drawer cannot hold less than no checks.
+   *
+   * The first cut of this subtracted the checks CASHED, which is backwards —
+   * cashing a check puts paper in the drawer. On a real store it read minus
+   * six thousand dollars after two days, which is the only reason anybody
+   * noticed. Whatever the figures say, a negative balance means something
+   * was entered the wrong way round, and the screen says so rather than
+   * printing an impossible number.
+   */
+  impossible: boolean;
 }
 
-/**
- * Where the check drawer stands on `date`, given every day up to it.
- *
- * The commission does not move the balance. A store cashing $10,000 of
- * checks for a $500 fee is down $10,000 in the drawer and up $500 in
- * earnings — netting the fee against the balance would lose the earnings and
- * misstate what is left.
- */
 export function checkDrawer(days: CheckDay[], date: string): CheckDrawer {
   const ordered = days.filter((d) => d.date <= date).sort((a, b) => a.date.localeCompare(b.date));
 
@@ -236,7 +242,9 @@ export function checkDrawer(days: CheckDay[], date: string): CheckDrawer {
       carried = d.checkOpeningOverride === null || d.checkOpeningOverride === undefined;
       today = d;
     }
-    closing = startedFrom - (d.checksToday || 0);
+    // Checks cashed go in, checks banked come out. The fee is not in here:
+    // what sits in the drawer is the paper, at its face value.
+    closing = startedFrom + (d.checksIn || 0) - (d.checksBanked || 0);
   }
 
   // No sheet for this date yet: it opens on whatever the last day left.
@@ -245,11 +253,17 @@ export function checkDrawer(days: CheckDay[], date: string): CheckDrawer {
     carried = ordered.length > 0;
   }
 
+  const checksIn = today?.checksIn ?? 0;
+  const checksBanked = today?.checksBanked ?? 0;
+  const remaining = opening + checksIn - checksBanked;
+
   return {
     opening,
-    checksToday: today?.checksToday ?? 0,
+    checksIn,
+    checksBanked,
     commission: today?.checkCommission ?? 0,
-    remaining: opening - (today?.checksToday ?? 0),
+    remaining,
     carried,
+    impossible: remaining < -0.005,
   };
 }

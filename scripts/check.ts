@@ -2079,6 +2079,25 @@ section("Returned books");
   // Returns are the same shape of thing, so they follow the same rule.
   eq("a returned book lists on a day it sold", counterBooks(data, "2026-09-10").some((b) => b.bookNumber === "P1"), true);
 
+  /* -----------------------------------------------------
+     Searching finds every book, whatever happened to it.
+
+     The lists are deliberately scoped to a day; search must not be. Being
+     told "not found" about a book sitting in the database is the worst
+     possible answer, and it is the one somebody gets precisely when they
+     are trying to work out where a book went.
+  ----------------------------------------------------- */
+  const panel = readFileSync("components/lottery/DailyPanels.tsx", "utf8");
+  // Only the `?` arm — the `:` arm is the day's own list and is supposed to
+  // be narrowed by location.
+  const from = panel.indexOf("let b = searching");
+  const searchBranch = panel.slice(from, panel.indexOf(": view ===", from));
+  eq("the search branch was found to check", searchBranch.length > 40, true);
+  eq("search reads every book", searchBranch.includes("data.books"), true);
+  for (const scoped of ["counterBooks(", "vendingBooks(", "safeBooks("]) {
+    eq(`and is not narrowed by ${scoped})`, searchBranch.includes(scoped), false);
+  }
+
   const rows = returnedBooks(data);
   eq("only the books that went back are listed", rows.length, 2);
   eq("newest first", rows[0].bookNumber, "F1");
@@ -2317,60 +2336,84 @@ section("What the store is holding");
   eq("and a coin count is not a bill count", billTotal({ coin25: 40 }), 0);
 
   /* -----------------------------------------------------
-     The check drawer, which runs as a balance.
+     The check drawer holds CHECKS, not cash.
 
-     What was in it yesterday is what it opens with today. Only the first
-     day needs a figure typed, or a day somebody recounts it.
+     Cashing a check for a customer puts paper IN the drawer; taking them
+     to the bank takes paper OUT. The first cut recorded only one direction
+     and subtracted it, so the balance could only ever fall — on a real
+     store's own figures (6,428 counted, then 2,413 and 10,394 cashed) it
+     read MINUS $6,379 after two days, and nothing in the code complained.
+     The numbers below are those figures.
   ----------------------------------------------------- */
-  const cd = (date: string, checksToday: number, override: number | null = null, checkCommission = 0) =>
-    ({ date, checkOpeningOverride: override, checksToday, checkCommission });
+  const cd = (
+    date: string,
+    checksIn: number,
+    checksBanked = 0,
+    override: number | null = null,
+    checkCommission = 0
+  ) => ({ date, checkOpeningOverride: override, checksIn, checksBanked, checkCommission });
 
-  const days = [
-    cd("2026-09-01", 10_000, 50_000, 500),
-    cd("2026-09-02", 4_000),
-    cd("2026-09-03", 0),
+  const real = [
+    cd("2026-09-28", 0, 0, 6428),
+    cd("2026-09-30", 2413, 0, null, 81),
+    cd("2026-10-01", 10394, 0, null, 365),
   ];
 
-  const first = checkDrawer(days, "2026-09-01");
-  eq("the first day opens on what was counted", first.opening, 50_000);
-  eq("and it is not carried from anywhere", first.carried, false);
-  eq("checks come off the balance", first.remaining, 40_000);
-  // The store's own example: $50k in the drawer, $10k of checks, $40k left.
-  eq("the commission is carried but does not move it", first.commission, 500);
-  eq("so the remaining is the face value, not the face value plus the fee", first.remaining, 50_000 - 10_000);
+  eq("the first day opens on what was counted", checkDrawer(real, "2026-09-28").opening, 6428);
+  eq("and is not carried from anywhere", checkDrawer(real, "2026-09-28").carried, false);
+  eq("cashing a check puts it in the drawer", checkDrawer(real, "2026-09-30").remaining, 6428 + 2413);
+  eq("the next day opens on that", checkDrawer(real, "2026-10-01").opening, 8841);
+  eq("and it keeps filling", checkDrawer(real, "2026-10-01").remaining, 8841 + 10394);
+  eq("which is never a negative drawer", checkDrawer(real, "2026-10-01").impossible, false);
 
-  const second = checkDrawer(days, "2026-09-02");
-  eq("the next day opens on what the last one left", second.opening, 40_000);
-  eq("and says the figure was carried", second.carried, true);
-  eq("and closes lower again", second.remaining, 36_000);
+  // The fee is income. The paper in the drawer is worth its face value, so
+  // netting the fee off the balance would understate what is in it.
+  eq("the fee is carried", checkDrawer(real, "2026-10-01").commission, 365);
+  eq("but it does not move the drawer", checkDrawer(real, "2026-10-01").remaining, 19235);
 
-  const third = checkDrawer(days, "2026-09-03");
-  eq("a day with no checks leaves the balance alone", third.remaining, 36_000);
+  // Banking them is the other direction, and the only thing that empties it.
+  const banked = [...real, cd("2026-10-02", 0, 19235)];
+  eq("banking the checks takes them out", checkDrawer(banked, "2026-10-02").remaining, 0);
+  eq("and a part deposit leaves the rest",
+     checkDrawer([...real, cd("2026-10-02", 0, 9235)], "2026-10-02").remaining, 10000);
+  eq("a day can cash some and bank some", checkDrawer([cd("2026-10-01", 500, 200, 1000)], "2026-10-01").remaining, 1300);
 
-  // A day nobody has opened yet still knows what it inherits, so the screen
-  // can show tomorrow's opening before anyone types anything into it.
-  const unopened = checkDrawer(days, "2026-09-10");
-  eq("a day with no sheet yet still opens on the last balance", unopened.opening, 36_000);
-  eq("with nothing against it", unopened.checksToday, 0);
-  eq("and nothing taken from it", unopened.remaining, 36_000);
+  /* -----------------------------------------------------
+     A drawer cannot hold less than no checks.
 
-  // A recount mid-stream takes over from the carried figure, and everything
-  // after it follows the new balance rather than the old one.
-  const recounted = [...days, cd("2026-09-04", 1_000, 30_000)];
-  eq("a recount overrides what was carried", checkDrawer(recounted, "2026-09-04").opening, 30_000);
-  eq("and is not marked as carried", checkDrawer(recounted, "2026-09-04").carried, false);
-  eq("and the days after it follow the new balance", checkDrawer([...recounted, cd("2026-09-05", 0)], "2026-09-05").opening, 29_000);
+     Whatever the figures say, a negative balance means something went in
+     the wrong box — worth saying on the screen rather than printing an
+     impossible number, which is how the original fault survived until
+     somebody happened to look at it.
+  ----------------------------------------------------- */
+  const overBanked = [cd("2026-10-01", 100, 900, 0)];
+  eq("banking more than the drawer holds is flagged", checkDrawer(overBanked, "2026-10-01").impossible, true);
+  eq("and the figure is still shown rather than hidden", checkDrawer(overBanked, "2026-10-01").remaining, -800);
+  eq("an ordinary day is not flagged", checkDrawer(real, "2026-09-30").impossible, false);
+  eq("and neither is an exactly empty one", checkDrawer(banked, "2026-10-02").impossible, false);
 
-  // Days out of order in the database must not change the answer.
+  // A day with no sheet yet still knows what it inherits.
+  const unopened = checkDrawer(real, "2026-10-09");
+  eq("a day with no sheet opens on the last balance", unopened.opening, 19235);
+  eq("with nothing against it", unopened.checksIn, 0);
+  eq("and nothing taken out", unopened.checksBanked, 0);
+  eq("and says the figure was carried", unopened.carried, true);
+
+  // A recount mid-stream takes over, and the days after it follow.
+  const recounted = [...real, cd("2026-10-02", 0, 0, 20000)];
+  eq("a recount overrides what was carried", checkDrawer(recounted, "2026-10-02").opening, 20000);
+  eq("and is not marked as carried", checkDrawer(recounted, "2026-10-02").carried, false);
+  eq("the days after it follow the new balance",
+     checkDrawer([...recounted, cd("2026-10-03", 500)], "2026-10-03").opening, 20000);
+
+  // Rows out of order in the database must not change the answer, and
+  // tomorrow cannot reach back into today.
   eq("the walk sorts by date rather than trusting the row order",
-     checkDrawer([...days].reverse(), "2026-09-02").opening, 40_000);
+     checkDrawer([...real].reverse(), "2026-10-01").opening, 8841);
+  eq("tomorrow does not affect today", checkDrawer(real, "2026-09-30").remaining, 8841);
 
-  // Later days cannot reach back and change an earlier one.
-  eq("tomorrow does not affect today", checkDrawer(days, "2026-09-01").remaining, 40_000);
-
-  // Nothing at all is zero rather than an error.
-  eq("an empty drawer history opens on nothing", checkDrawer([], "2026-09-01").opening, 0);
-  eq("and is not carried from anywhere", checkDrawer([], "2026-09-01").carried, false);
+  eq("an empty drawer history opens on nothing", checkDrawer([], "2026-10-01").opening, 0);
+  eq("and is not carried from anywhere", checkDrawer([], "2026-10-01").carried, false);
 }
 
 /* ---------------------------------------------------------

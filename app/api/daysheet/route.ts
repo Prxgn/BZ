@@ -77,7 +77,7 @@ export async function GET(request: Request) {
     // the day before it closed with. Only the four fields the walk needs.
     prisma.daySheet.findMany({
       where: { storeId: session.storeId, date: { lte: date } },
-      select: { date: true, checkOpeningOverride: true, checksToday: true, checkCommission: true },
+      select: { date: true, checkOpeningOverride: true, checksIn: true, checksBanked: true, checkCommission: true },
     }),
     // What the lottery took today. Sourced rather than typed: the store has
     // already counted these tickets on the Lottery screen, and asking for the
@@ -115,7 +115,7 @@ export async function GET(request: Request) {
 // barcode landing in a money field once put $458 trillion into a store's
 // opening figure.
 const MAX_AMOUNT = 10_000_000;
-const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney", "checksToday", "checkCommission"] as const;
+const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney", "checksIn", "checksBanked", "checkCommission"] as const;
 
 // Denomination counts. Whole notes and coins, so they round rather than
 // storing a third of a five-dollar bill, and bounded well below the money

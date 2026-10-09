@@ -15,7 +15,8 @@ export interface MoneyDay {
   change: number;
   drawerOpen: number;
   drawerClose: number;
-  checksToday: number;
+  checksIn: number;
+  checksBanked: number;
   checkCommission: number;
   checkRemaining: number;
   customerCount: number;

@@ -836,13 +836,14 @@ export function CounterPanel({
     // "not on this tab" is the least useful possible answer — the whole reason
     // you're searching is that you don't know which location it's in. Each row
     // says where it lives, so the answer arrives with the match.
+    // Searching looks at EVERY book, whatever happened to it — including
+    // the ones that sold out or went back to the lottery. Being told "not
+    // found" about a book that is sitting in the database is the worst
+    // possible answer, and it is the one somebody gets precisely when they
+    // are trying to work out where a book went. Each row says where it
+    // lives, so the answer arrives with the match.
     let b = searching
-      ? dedupe([
-          ...counterBooks(data, selectedDate),
-          ...vendingBooks(data, undefined, selectedDate),
-          ...freeBooks(data),
-          ...safeBooks(data, selectedDate),
-        ])
+      ? dedupe([...data.books].sort((x, y) => x.bookNumber.localeCompare(y.bookNumber)))
       : view === "counter"
         ? counterBooks(data, selectedDate)
         : view === "free"
@@ -1031,7 +1032,7 @@ export function CounterPanel({
         <div className="list-toolbar">
           <input
             className="search-input"
-            placeholder="Search book, game # or name — looks in every location"
+            placeholder="Search book, game # or name — finds every book, returned and sold out included"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

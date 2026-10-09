@@ -123,7 +123,8 @@ export async function GET(request: Request) {
   const checkDays = sheets.map((x) => ({
     date: x.date,
     checkOpeningOverride: x.checkOpeningOverride,
-    checksToday: x.checksToday,
+    checksIn: x.checksIn,
+    checksBanked: x.checksBanked,
     checkCommission: x.checkCommission,
   }));
 
@@ -148,7 +149,8 @@ export async function GET(request: Request) {
       change: meta ? coinTotal(meta as unknown as Record<string, number>) : 0,
       drawerOpen: meta?.openingMoney ?? 0,
       drawerClose: meta?.closingMoney ?? 0,
-      checksToday: drawer.checksToday,
+      checksIn: drawer.checksIn,
+      checksBanked: drawer.checksBanked,
       checkCommission: drawer.commission,
       checkRemaining: drawer.remaining,
       customerCount: meta?.customerCount ?? 0,
@@ -160,7 +162,7 @@ export async function GET(request: Request) {
     .filter(
       (r) =>
         r.sales || r.otherIncome || r.lottery || r.accountedFor || r.paidOut ||
-        r.safe || r.change || r.drawerOpen || r.drawerClose || r.checksToday || r.checkCommission
+        r.safe || r.change || r.drawerOpen || r.drawerClose || r.checksIn || r.checksBanked || r.checkCommission
     );
 
   const vendorMap = new Map<string, { name: string; cost: number; retail: number; invoices: number }>();

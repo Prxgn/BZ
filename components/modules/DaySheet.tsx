@@ -44,7 +44,8 @@ interface Sheet {
   openingMoney: number;
   closingMoney: number;
   notes: string;
-  checksToday: number;
+  checksIn: number;
+  checksBanked: number;
   checkCommission: number;
   checkOpeningOverride: number | null;
   [denomination: string]: number | string | null;
@@ -58,7 +59,8 @@ const BLANK: Sheet = {
   openingMoney: 0,
   closingMoney: 0,
   notes: "",
-  checksToday: 0,
+  checksIn: 0,
+  checksBanked: 0,
   checkCommission: 0,
   checkOpeningOverride: null,
   ...Object.fromEntries([...BILLS, ...COINS].map(([k]) => [k, 0])),
@@ -66,10 +68,12 @@ const BLANK: Sheet = {
 
 interface Checks {
   opening: number;
-  checksToday: number;
+  checksIn: number;
+  checksBanked: number;
   commission: number;
   remaining: number;
   carried: boolean;
+  impossible: boolean;
 }
 
 interface Lottery {
@@ -91,7 +95,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const [lines, setLines] = useState<Line[]>([]);
   const [amounts, setAmounts] = useState<Record<string, number>>({});
   const [sheet, setSheet] = useState<Sheet>(BLANK);
-  const [checks, setChecks] = useState<Checks>({ opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+  const [checks, setChecks] = useState<Checks>({ opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
   const [lottery, setLottery] = useState<Lottery>({ instant: 0, online: 0, total: 0 });
   // Which date the figures on screen belong to. Loading is derived from it
   // rather than held separately, so there is no state to set while the
@@ -111,7 +115,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
-        setChecks(body.checks ?? { opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+        setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setLoadedDate(d);
       } catch {
@@ -134,7 +138,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
-        setChecks(body.checks ?? { opening: 0, checksToday: 0, commission: 0, remaining: 0, carried: false });
+        setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setLoadedDate(date);
         // First time this store has opened a close-out. Asking for the
@@ -192,7 +196,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     }
     // The check drawer's remaining is what tomorrow opens on, so a change to
     // today has to be re-read rather than guessed at on screen.
-    if (field === "checksToday" || field === "checkOpeningOverride") void load(date);
+    if (field === "checksIn" || field === "checksBanked" || field === "checkOpeningOverride") void load(date);
   }
 
   async function addLine(section: Section) {
@@ -419,16 +423,39 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               </label>
               <span className="row-value">{money(checks.opening)}</span>
             </div>
-            <NumRow label="Checks today" value={sheet.checksToday} onSave={(v) => saveField("checksToday", v)} />
+            {/* Two directions, because both happen. Cashing a check for a
+                customer puts paper in the drawer; taking them to the bank
+                takes paper out. With only one of them the balance could
+                only ever fall, and on a real store it reached minus six
+                thousand dollars. */}
+            <NumRow
+              label="Cashed in today"
+              value={sheet.checksIn}
+              onSave={(v) => saveField("checksIn", v)}
+            />
+            <NumRow
+              label="Taken to the bank"
+              value={sheet.checksBanked}
+              onSave={(v) => saveField("checksBanked", v)}
+            />
             <div className="field-row readonly">
               <label>
-                Remaining
+                In the drawer
                 <span className="hint">tomorrow&apos;s opening</span>
               </label>
-              <span className="row-value">{money(checks.remaining)}</span>
+              <span className={`row-value${checks.impossible ? " negative" : ""}`}>{money(checks.remaining)}</span>
             </div>
-            <NumRow label="Commission" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} />
-            <p className="footer-note">Yours to keep — it doesn&apos;t move the balance.</p>
+            {checks.impossible && (
+              <p className="footer-note cs-warn">
+                A drawer can&apos;t hold less than no checks. More has been banked than was ever cashed in — check
+                which box the figures went into.
+              </p>
+            )}
+            <NumRow label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} />
+            <p className="footer-note">
+              The fee is yours to keep and doesn&apos;t move the drawer — what sits in there is the checks, at face
+              value.
+            </p>
             <RecountRow
               carried={checks.carried}
               opening={checks.opening}

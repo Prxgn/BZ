@@ -2367,6 +2367,11 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    value sits hard against the right edge at any card width — the row reads
    the same in a narrow column as it does across a full-width panel, which is
    the whole point of letting people choose the arrangement. */
+/* A figure that cannot be true. Said plainly, because the original fault
+   printed an impossible balance for days and nothing objected. */
+.cs-warn{color:var(--red);font-weight:600;}
+.cs-extras .row-value.negative{color:var(--red);}
+
 .cs-denom{display:grid;grid-template-columns:44px 96px 1fr;align-items:center;gap:8px;padding:2px 0;}
 .cs-denom label{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink-soft);}
 .cs-denom input.no-spin{width:100%;padding:3px 7px;font-size:12.5px;text-align:right;}
