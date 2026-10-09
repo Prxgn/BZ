@@ -461,9 +461,11 @@ export function getReport(data: LotteryData, date: string): DailyReportRow {
   return data.reportsByDate[date] || emptyReport(date);
 }
 
-export function safeBooks(data: LotteryData): LotteryBook[] {
+export function safeBooks(data: LotteryData, on?: string): LotteryBook[] {
   return data.books
-    .filter((b) => b.status === "safe")
+    // A book sent back straight out of the safe never reached a counter, so
+    // this is the only list its last day could appear in.
+    .filter((b) => b.status === "safe" || (goneButSellingOn(b, on) && placeOf(b) === "safe"))
     .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
 }
 // A book that sold out is off the counter from the next day — but on the day
@@ -474,12 +476,47 @@ export function safeBooks(data: LotteryData): LotteryBook[] {
 // A sold-out book still belongs to the place it sold out in, which is what
 // vendingMachine records. Without that test it matched both lists at once and
 // a search across locations returned the same book twice.
-function soldOutOnDate(b: LotteryBook, soldOutOn?: string): boolean {
-  return b.status === "sold" && !!soldOutOn && b.dateSoldOut === soldOutOn;
+/**
+ * A book that has left the shelf, on a day it was still on it.
+ *
+ * Sold out and returned are both "gone from today onward" — but a book that
+ * sold tickets on the 6th and was not marked gone until the 8th was dropped
+ * from the 6th's list while those same sales still counted on the Report
+ * panel. The two screens then disagreed about one day's money, by $221 on a
+ * single real day.
+ *
+ * So the rule is not "the day it left" but "any day it was selling": a
+ * reading on that date, or the date it left. That is what the list is for —
+ * the row is where a day's count and dollars are shown, and a day's sales
+ * cannot be shown by a row that is not there.
+ */
+function goneButSellingOn(b: LotteryBook, on?: string): boolean {
+  if (!on || (b.status !== "sold" && b.status !== "returned")) return false;
+  return readingOn(b, on) !== null || b.dateSoldOut === on || b.dateReturned === on;
 }
-export function counterBooks(data: LotteryData, soldOutOn?: string): LotteryBook[] {
+
+/**
+ * Which list a book that has left belongs to.
+ *
+ * Nothing records where it went from, so it is derived — and it has to come
+ * out as exactly one place, or the same book shows twice on one screen and
+ * twice in any total built from them. A machine number means that machine;
+ * otherwise the counter if anybody ever activated it, and the safe if
+ * nobody did.
+ */
+export function placeOf(b: LotteryBook): "counter" | "vending" | "safe" {
+  if (b.vendingMachine !== null && b.vendingMachine !== undefined) return "vending";
+  return b.dateActivated ? "counter" : "safe";
+}
+
+/** Kept for the screens that ask the question directly. */
+export function returnedOnDate(b: LotteryBook, on?: string): boolean {
+  return b.status === "returned" && !!on && b.dateReturned === on;
+}
+
+export function counterBooks(data: LotteryData, on?: string): LotteryBook[] {
   return data.books
-    .filter((b) => b.status === "counter" || (soldOutOnDate(b, soldOutOn) && b.vendingMachine === null))
+    .filter((b) => b.status === "counter" || (goneButSellingOn(b, on) && placeOf(b) === "counter"))
     .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
 }
 // Books that are out and selling but not settled for in cash.
@@ -490,7 +527,7 @@ export function freeBooks(data: LotteryData): LotteryBook[] {
 }
 export function vendingBooks(data: LotteryData, machine?: number, soldOutOn?: string): LotteryBook[] {
   return data.books
-    .filter((b) => b.status === "vending" || (soldOutOnDate(b, soldOutOn) && b.vendingMachine !== null))
+    .filter((b) => b.status === "vending" || (goneButSellingOn(b, soldOutOn) && placeOf(b) === "vending"))
     // Machine 1 absorbs anything with no machine recorded — books activated
     // before the store had more than one, which would otherwise disappear
     // from every tab.

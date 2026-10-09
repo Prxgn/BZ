@@ -1509,6 +1509,15 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
   font-size:9px;font-weight:800;letter-spacing:.04em;vertical-align:middle;
 }
 
+/* A book that went back to the lottery. Spelled out rather than lettered:
+   "R" already means "received today" on the same row, so a returned book
+   was wearing the badge for the opposite thing happening to it. */
+.badge-returned{
+  margin-left:5px;padding:1px 5px;border-radius:4px;
+  background:var(--red-soft);color:var(--red);
+  font-size:9px;font-weight:800;letter-spacing:.04em;vertical-align:middle;white-space:nowrap;
+}
+
 /* What happened to this book on the day you're looking at. */
 .badge-day{
   display:inline-flex;align-items:center;justify-content:center;

@@ -16,7 +16,7 @@ import { emailProblem, normalizeEmail, parseRole, passwordProblem } from "../lib
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
 import { judge, stripPrefix, MAX_GAP_MS, MIN_SCAN_LENGTH } from "../components/lottery/useScannerCapture";
-import { instantSalesTodayTotal, startFor, vendingBooks } from "../lib/lottery/logic";
+import { instantSalesTodayTotal, startFor, totalDollarsForBooks, vendingBooks } from "../lib/lottery/logic";
 import { parseGameRows } from "../components/lottery/OfficePanels";
 import { PA_GAMES, lookupPaGame } from "../lib/lottery/scan/paGames";
 import { clampToToday, isFutureDate, isTooFarAhead, maxAcceptableDate } from "../lib/lottery/dates";
@@ -25,7 +25,7 @@ import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeR
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
-import { returnedBooks } from "../lib/lottery/logic";
+import { returnedBooks, safeBooks } from "../lib/lottery/logic";
 import {
   lotteryMonthReport,
   lotteryMonths,
@@ -1996,6 +1996,88 @@ section("Returned books");
     settlements: [],
     settlementWeeks: {},
   } as unknown as LotteryData;
+
+  /* -----------------------------------------------------
+     A returned book belongs to the day it went back.
+
+     Same rule the sold-out books already follow: from the next day it is
+     off the shelf and has no business in the list, but on the day itself
+     it is the row that explains why the inventory dropped. Without it the
+     book simply stopped appearing and the only account of where it went
+     was a figure in the Return Part line with nothing attached to it.
+  ----------------------------------------------------- */
+  const onCounter = counterBooks(data, "2026-09-20").map((b) => b.bookNumber);
+  eq("the book that went back today is in today's list", onCounter.includes("P1"), true);
+  eq("beside the ones still selling", onCounter.includes("A1"), true);
+  const nextDay = counterBooks(data, "2026-09-21").map((b) => b.bookNumber);
+  eq("and is gone again the next day", nextDay.includes("P1"), false);
+  eq("while the live book stays", nextDay.includes("A1"), true);
+
+  // One list, not two. A returned book keeps the place it was returned
+  // from, the same way a sold-out one does.
+  /* -----------------------------------------------------
+     Exactly one list, never two.
+
+     Nothing records where a book was returned FROM, so it is derived — and
+     on real data the first attempt put one book on the counter AND in the
+     safe on the same day, which is the same book counted twice on one
+     screen and twice in any total built from them.
+  ----------------------------------------------------- */
+  const placesFor = (d: LotteryData, book: string, on: string) =>
+    [
+      counterBooks(d, on).some((b) => b.bookNumber === book) && "counter",
+      vendingBooks(d, undefined, on).some((b) => b.bookNumber === book) && "vending",
+      safeBooks(d, on).some((b) => b.bookNumber === book) && "safe",
+    ].filter(Boolean);
+
+  eq("a book that was selling goes back from the counter", placesFor(data, "P1", "2026-09-20"), ["counter"]);
+  eq("and appears in nothing else", placesFor(data, "P1", "2026-09-20").length, 1);
+
+  const fromMachine = {
+    ...data,
+    books: [bk({ bookNumber: "V1", status: "returned", returnType: "full", vendingMachine: 2,
+                 dateReturned: "2026-09-22" })],
+  } as unknown as LotteryData;
+  eq("a book out of a machine goes back from vending", placesFor(fromMachine, "V1", "2026-09-22"), ["vending"]);
+
+  // A book sent back straight out of the safe never reached a counter, so
+  // the safe list is the only place its last day could appear.
+  const fromSafe = {
+    ...data,
+    books: [bk({ bookNumber: "SF1", status: "returned", returnType: "full", dateActivated: null,
+                 dateReturned: "2026-09-25" })],
+  } as unknown as LotteryData;
+  eq("a book never activated goes back from the safe", placesFor(fromSafe, "SF1", "2026-09-25"), ["safe"]);
+  eq("and not on another day", safeBooks(fromSafe, "2026-09-26").length, 0);
+  eq("asked without a date, the safe holds only what is in it", safeBooks(fromSafe).length, 0);
+
+  /* -----------------------------------------------------
+     Any day it was selling, not only the day it left.
+
+     The old rule was "the day it was marked gone", which covered the last
+     day and lost every other one: a book read on the 6th but not marked
+     sold out until the 8th fell out of the 6th's list while those same
+     sales still counted on the Report panel. Two screens, one day, two
+     answers. On the real store that was $221 missing from one day's
+     counter total, across four days of a single month.
+  ----------------------------------------------------- */
+  const lateMarked = {
+    ...data,
+    books: [bk({ bookNumber: "LM1", status: "sold", dateSoldOut: "2026-09-08",
+                 readings: { "2026-09-06": 10, "2026-09-07": 25 } })],
+  } as unknown as LotteryData;
+  eq("a day it sold on lists it", counterBooks(lateMarked, "2026-09-06").length, 1);
+  eq("so does the next one", counterBooks(lateMarked, "2026-09-07").length, 1);
+  eq("and the day it was marked gone", counterBooks(lateMarked, "2026-09-08").length, 1);
+  eq("a day it did nothing does not", counterBooks(lateMarked, "2026-09-09").length, 0);
+  // The whole point: the list's total now equals what the Report panel says
+  // about the same day, which is what it had stopped doing.
+  eq("the list's takings equal the day's instant sales",
+     totalDollarsForBooks(counterBooks(lateMarked, "2026-09-07"), "2026-09-07"),
+     instantSalesTodayTotal(lateMarked, "2026-09-07"));
+
+  // Returns are the same shape of thing, so they follow the same rule.
+  eq("a returned book lists on a day it sold", counterBooks(data, "2026-09-10").some((b) => b.bookNumber === "P1"), true);
 
   const rows = returnedBooks(data);
   eq("only the books that went back are listed", rows.length, 2);

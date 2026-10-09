@@ -27,6 +27,7 @@ import {
   totalDollarsForBooks,
   digitsOnly,
   lottoMoney,
+  isFullReturn,
   reportAmountProblem,
   partialReturnTodayCount,
   partialReturnTodayValue,
@@ -662,7 +663,21 @@ function TicketTableRows({
                 <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
                 {bookLabel(b)}
                 {b.settled && <span className="badge-settled">SET</span>}
-                {b.status === "returned" && <span className="rflag">R</span>}
+                {/* Spelled out, not a letter. "R" already meant "received
+                    today" two lines down, so a returned book was wearing the
+                    badge for the opposite thing happening to it. */}
+                {b.status === "returned" && (
+                  <span
+                    className="badge-returned"
+                    title={
+                      b.dateReturned === selectedDate
+                        ? `Went back to the lottery today${b.returnValue ? ` — ${lottoMoney(b.returnValue)} returned` : ""}`
+                        : `Went back to the lottery on ${b.dateReturned ?? "an unrecorded date"}`
+                    }
+                  >
+                    {isFullReturn(b) ? "RETURNED" : "PART RTN"}
+                  </span>
+                )}
                 {b.status === "free" && <span className="badge-free" title="Free book — no cash settled">FREE</span>}
                 {/* Marks for what happened to this book on the day you're
                     looking at, so a glance answers "is this new today?" */}
@@ -826,7 +841,7 @@ export function CounterPanel({
           ...counterBooks(data, selectedDate),
           ...vendingBooks(data, undefined, selectedDate),
           ...freeBooks(data),
-          ...safeBooks(data),
+          ...safeBooks(data, selectedDate),
         ])
       : view === "counter"
         ? counterBooks(data, selectedDate)
@@ -1099,7 +1114,7 @@ export function CounterPanel({
 
 export function ReceivePanel({ active, onReceive, onActivate }: { active: boolean; onReceive: () => void; onActivate: () => void }) {
   const { data, selectedDate, openBookActions } = useLottery();
-  const safe = safeBooks(data);
+  const safe = safeBooks(data, selectedDate);
 
   return (
     <section className={`panel${active ? " active" : ""}`} id="panel-receive">
