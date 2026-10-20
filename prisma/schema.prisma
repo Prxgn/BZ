@@ -420,6 +420,15 @@ model Department {
   // A boolean can't tell prepared food from grocery food, and that difference
   // is most of what a c-store sells. STANDARD | FOOD | FUEL | EXEMPT.
   taxClass  String  @default("STANDARD")
+  /**
+   * What this department is expected to make, as a fraction of RETAIL.
+   *
+   * Margin, not markup. Cost $299.98 at 30% gives a shelf price of $428.54
+   * — cost divided by 0.70 — where a 30% markup would say $389.97. The
+   * trade quotes margin, the two are different by a fifth, and getting it
+   * backwards would misprice every shelf in the store.
+   */
+  margin    Float   @default(0)
   sortOrder Int     @default(0)
   active    Boolean @default(true)
 
@@ -470,7 +479,18 @@ model Purchase {
   invoiceNo String   @default("")
   paidBy    String   @default("account") // account | cash | check | card
   notes     String   @default("")
+  dueDate   String?
   createdAt DateTime @default(now())
+
+  // How it was settled. An invoice is routinely part cash and part check,
+  // so this is four figures rather than one choice — and they have to add
+  // up to the invoice, which is the whole reason to record them separately.
+  paidCash  Float   @default(0)
+  paidCard  Float   @default(0)
+  paidCheck Float   @default(0)
+  checkNo   String  @default("")
+  paidEft   Float   @default(0)
+  eftDate   String?
 
   lines PurchaseLine[]
 

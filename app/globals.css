@@ -1254,8 +1254,33 @@ table.data-table td .flag{margin-right:5px;}
 .check-row input{width:16px;height:16px;accent-color:var(--gold);}
 
 .line-head, .line-row{
-  display:grid;grid-template-columns:1fr 110px 110px 32px;gap:8px;align-items:center;
+  display:grid;grid-template-columns:1fr 110px 110px 58px 32px;gap:8px;align-items:center;
 }
+/* What the line makes, once cost and shelf price are both known. Shown
+   rather than hidden, because the margin is the reason the shelf price was
+   worth filling in automatically in the first place. */
+.line-margin{font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-soft);}
+.line-head{display:grid;grid-template-columns:1fr 110px 110px 58px 32px;gap:8px;}
+.line-head span:not(:first-child){text-align:right;}
+
+/* How an invoice was settled. Part cash and part check is routine, so it is
+   four figures rather than one choice — and the invoice total is one click
+   away in each, because re-keying a number the form already knows is how
+   invoices end up settled for the wrong amount. */
+.pay-block{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);}
+.pay-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:6px;}
+.pay-head span:first-child{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--ink-soft);}
+.pay-total{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
+.pay-owed{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:9px;
+  background:var(--gold-bg);color:var(--gold-ink);font-style:normal;font-size:10.5px;font-weight:800;}
+.pay-row{display:grid;grid-template-columns:60px 110px 44px 1fr;gap:8px;align-items:center;padding:2px 0;}
+.pay-row label{font-size:12px;color:var(--ink);}
+.pay-row input{padding:4px 8px;font-size:12.5px;text-align:right;}
+.pay-ref{text-align:left !important;}
+.pay-fill{padding:3px 0;border:1px solid var(--line);border-radius:6px;background:var(--sunken);
+  font-size:10.5px;font-weight:700;color:var(--gold-ink);cursor:pointer;}
+.pay-fill:hover:not(:disabled){background:var(--gold-bg);}
+.pay-fill:disabled{opacity:.4;cursor:default;}
 .line-head{
   font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;
   color:var(--ink-soft);margin-bottom:6px;

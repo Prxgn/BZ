@@ -36,6 +36,8 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { deliveryTotals, gradeName, lastCostPerGallon, lineFigures, paymentGap } from "../lib/modules/fuel";
+import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
+const round2 = (n: number) => Math.round(n * 100) / 100;
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
   reportAmountProblem, MAX_REPORT_AMOUNT } from "../lib/lottery/logic";
@@ -2197,6 +2199,72 @@ section("Returned books");
 
   eq("no books at all is an empty list, not a crash",
      returnedBooks({ ...data, books: [] } as unknown as LotteryData).length, 0);
+}
+
+/* ---------------------------------------------------------
+   Keying an invoice.
+
+   Almost nothing on a purchase form should have to be typed twice: cost and
+   the department's margin give the shelf price, the lines give the invoice
+   total, and the total gives the payment. The figures below are a real
+   invoice — $299.98 of taxable stock at 30%, settled $125 cash and $174.98
+   by check.
+--------------------------------------------------------- */
+section("Invoices");
+
+{
+  /* -----------------------------------------------------
+     Margin, not markup.
+
+     The trade quotes the share of the SELLING price it keeps, so cost is
+     divided by what is left rather than multiplied by the margin. Getting
+     it backwards misprices every shelf in the store by a fifth, and both
+     answers look plausible on their own.
+  ----------------------------------------------------- */
+  eq("cost at a margin gives the shelf price", retailFromCost(299.98, 0.3), 428.54);
+  eq("which is not the markup answer", retailFromCost(299.98, 0.3) === round2(299.98 * 1.3), false);
+  eq("no margin is no mark-on", retailFromCost(299.98, 0), 299.98);
+  eq("nothing bought has no shelf price", retailFromCost(0, 0.3), 0);
+  // A margin of 1 would be a divide by zero; 99% is as far as it goes.
+  eq("an impossible margin does not divide by zero", Number.isFinite(retailFromCost(100, 1)), true);
+
+  // And back the other way, for a line somebody prices by hand.
+  const m = marginFromRetail(299.98, 428.54);
+  eq("a hand-priced line reports its own margin", m !== null && Math.round(m * 1000) / 1000, 0.3);
+  eq("selling at cost is no margin", marginFromRetail(100, 100), 0);
+  // A shelf price under cost is a loss, and is reported as one rather than
+  // clamped to zero — that is a figure somebody needs to see.
+  eq("selling under cost reports a loss", marginFromRetail(100, 80), -0.25);
+  eq("and nothing to sell has no margin at all", marginFromRetail(100, 0), null);
+
+  // The invoice adds up, and reports what the whole of it makes.
+  const lines = [
+    { cost: 299.98, retail: 428.54 },
+    { cost: 100, retail: 125 },
+  ];
+  const t = purchaseTotals(lines);
+  eq("the invoice totals its lines at cost", t.cost, 399.98);
+  eq("and at retail", t.retail, 553.54);
+  eq("with a blended margin across the lot",
+     t.margin !== null && Math.round(t.margin * 10000) / 10000, Math.round(((553.54 - 399.98) / 553.54) * 10000) / 10000);
+
+  /* -----------------------------------------------------
+     What is still owed.
+
+     An invoice is routinely part cash and part check. Nothing is refused
+     on the strength of the figure — leaving it on account is a real thing
+     — but an invoice quietly settled for the wrong amount only surfaces
+     against a vendor statement months later.
+  ----------------------------------------------------- */
+  const none = { paidCash: 0, paidCard: 0, paidCheck: 0, paidEft: 0 };
+  eq("the whole invoice in cash settles it", owing(299.98, { ...none, paidCash: 299.98 }), 0);
+  eq("split two ways it still settles", owing(299.98, { ...none, paidCash: 125, paidCheck: 174.98 }), 0);
+  eq("and the split adds to the invoice", paidTotal({ ...none, paidCash: 125, paidCheck: 174.98 }), 299.98);
+  eq("left on account, the whole of it is owed", owing(299.98, none), 299.98);
+  eq("part paid leaves the rest owed", owing(299.98, { ...none, paidCash: 100 }), 199.98);
+  eq("overpaying reads as negative", owing(100, { ...none, paidCard: 120 }), -20);
+  eq("a rounding difference is not a debt", owing(299.98, { ...none, paidCash: 299.984 }), 0);
+  eq("all four tenders count", paidTotal({ paidCash: 1, paidCard: 2, paidCheck: 3, paidEft: 4 }), 10);
 }
 
 /* ---------------------------------------------------------

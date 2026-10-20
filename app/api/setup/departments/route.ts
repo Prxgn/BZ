@@ -1,7 +1,8 @@
 import { crudHandlers } from "@/lib/modules/crud";
 const h = crudHandlers({
   model: "department",
-  fields: ["name", "taxable", "taxClass", "sortOrder", "active"],
+  fields: ["name", "taxable", "taxClass", "margin", "sortOrder", "active"],
+  numericFields: ["margin"],
   booleanFields: ["taxable", "active"],
   intFields: ["sortOrder"],
   orderBy: { sortOrder: "asc" },

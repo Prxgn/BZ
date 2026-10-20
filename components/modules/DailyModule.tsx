@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { DaySheet } from "./DaySheet";
+import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 
 export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
@@ -93,6 +94,12 @@ interface Line {
   retail: string;
 }
 
+/** What a line actually makes, once cost and shelf price are both known. */
+function lineMargin(l: { cost: string; retail: string }): string {
+  const m = marginFromRetail(Number(l.cost) || 0, Number(l.retail) || 0);
+  return m === null ? "\u2014" : `${(m * 100).toFixed(1)}%`;
+}
+
 function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
   const { rows, loading, create, remove } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
   const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
@@ -101,9 +108,58 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
   const [vendorId, setVendorId] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
   const [lines, setLines] = useState<Line[]>([{ departmentId: "", cost: "", retail: "" }]);
+  const [pay, setPay] = useState({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
   const [busy, setBusy] = useState(false);
 
-  const draftTotal = useMemo(() => lines.reduce((s, l) => s + (Number(l.cost) || 0), 0), [lines]);
+  const marginOf = useCallback(
+    (departmentId: string) => Number(departments.find((d) => d.id === departmentId)?.margin) || 0,
+    [departments]
+  );
+
+  /* -------------------------------------------------------
+     Typing a cost fills in the shelf price.
+
+     Margin, not markup: cost is divided by what is left of the selling
+     price rather than multiplied by the margin. $299.98 at 30% is $428.54,
+     where a markup would say $389.97 — a fifth of the price apart, on
+     every line of every invoice.
+
+     Only ever a starting point. Overtype the retail and the line keeps what
+     was typed, and reports the margin that actually implies.
+  ------------------------------------------------------- */
+  const setLine = useCallback(
+    (i: number, patch: Partial<Line>, autofillRetail = false) => {
+      setLines((ls) => {
+        const next = [...ls];
+        const merged = { ...next[i], ...patch };
+        if (autofillRetail) {
+          const m = marginOf(merged.departmentId);
+          const c = Number(merged.cost) || 0;
+          if (m > 0 && c > 0) merged.retail = String(retailFromCost(c, m));
+        }
+        next[i] = merged;
+        return next;
+      });
+    },
+    [marginOf]
+  );
+
+  const totals = useMemo(
+    () => purchaseTotals(lines.map((l) => ({ cost: Number(l.cost) || 0, retail: Number(l.retail) || 0 }))),
+    [lines]
+  );
+  const payNums = useMemo(
+    () => ({
+      paidCash: Number(pay.paidCash) || 0,
+      paidCard: Number(pay.paidCard) || 0,
+      paidCheck: Number(pay.paidCheck) || 0,
+      paidEft: Number(pay.paidEft) || 0,
+    }),
+    [pay]
+  );
+  const stillOwed = owing(totals.cost, payNums);
+
+  const draftTotal = totals.cost;
   const dayTotal = useMemo(
     () =>
       rows.reduce(
@@ -119,12 +175,13 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       return;
     }
     setBusy(true);
-    const okSaved = await create({ date, vendorId, invoiceNo, lines });
+    const okSaved = await create({ date, vendorId, invoiceNo, lines, ...pay, ...payNums });
     setBusy(false);
     if (okSaved) {
       setVendorId("");
       setInvoiceNo("");
       setLines([{ departmentId: "", cost: "", retail: "" }]);
+      setPay({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
       onToast("Purchase saved");
     }
   }
@@ -201,17 +258,14 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             <span>Department</span>
             <span>Cost</span>
             <span>Retail</span>
+            <span>Margin</span>
             <span />
           </div>
           {lines.map((l, i) => (
             <div className="line-row" key={i}>
               <select
                 value={l.departmentId}
-                onChange={(e) => {
-                  const next = [...lines];
-                  next[i] = { ...l, departmentId: e.target.value };
-                  setLines(next);
-                }}
+                onChange={(e) => setLine(i, { departmentId: e.target.value }, true)}
               >
                 <option value="">—</option>
                 {departments.map((d) => (
@@ -224,22 +278,18 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                 type="number"
                 step="0.01"
                 value={l.cost}
-                onChange={(e) => {
-                  const next = [...lines];
-                  next[i] = { ...l, cost: e.target.value };
-                  setLines(next);
-                }}
+                onChange={(e) => setLine(i, { cost: e.target.value }, true)}
               />
               <input
                 type="number"
                 step="0.01"
                 value={l.retail}
-                onChange={(e) => {
-                  const next = [...lines];
-                  next[i] = { ...l, retail: e.target.value };
-                  setLines(next);
-                }}
+                placeholder={marginOf(l.departmentId) > 0 ? "fills in" : "0.00"}
+                onChange={(e) => setLine(i, { retail: e.target.value })}
               />
+              {/* What this line actually makes, which is the margin only
+                  until somebody overtypes the shelf price. */}
+              <span className="line-margin">{lineMargin(l)}</span>
               <button
                 className="rowbtn"
                 onClick={() => setLines(lines.length === 1 ? [{ departmentId: "", cost: "", retail: "" }] : lines.filter((_, j) => j !== i))}
@@ -250,12 +300,83 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             </div>
           ))}
 
+          {/* How it was settled. The invoice total is one click away in each
+              box — an invoice paid in full is the common case and nobody
+              should have to re-key a figure the form already knows. */}
+          <div className="pay-block">
+            <div className="pay-head">
+              <span>Settled by</span>
+              <span className="pay-total">
+                {money(paidTotal(payNums))} of {money(totals.cost)}
+                {stillOwed > 0 && <em className="pay-owed">{money(stillOwed)} still owed</em>}
+                {stillOwed < 0 && <em className="pay-owed">{money(-stillOwed)} over</em>}
+              </span>
+            </div>
+            {(
+              [
+                ["paidCash", "Cash"],
+                ["paidCard", "Card"],
+                ["paidCheck", "Check"],
+                ["paidEft", "EFT"],
+              ] as const
+            ).map(([key, label]) => (
+              <div className="pay-row" key={key}>
+                <label>{label}</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  className="no-spin"
+                  value={pay[key]}
+                  placeholder="0.00"
+                  onChange={(e) => setPay((x) => ({ ...x, [key]: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  className="pay-fill"
+                  title={`Put the rest of the invoice on ${label.toLowerCase()}`}
+                  disabled={totals.cost <= 0}
+                  onClick={() =>
+                    setPay((x) => ({
+                      ...x,
+                      // The REST of it, not the whole invoice: on a second
+                      // line that is what is actually left to settle.
+                      [key]: String(Math.max(0, Math.round((totals.cost - paidTotal(payNums) + (Number(x[key]) || 0)) * 100) / 100)),
+                    }))
+                  }
+                >
+                  rest
+                </button>
+                {key === "paidCheck" && (
+                  <input
+                    className="pay-ref"
+                    value={pay.checkNo}
+                    placeholder="Check #"
+                    onChange={(e) => setPay((x) => ({ ...x, checkNo: e.target.value }))}
+                  />
+                )}
+                {key === "paidEft" && (
+                  <input
+                    className="pay-ref"
+                    type="date"
+                    value={pay.eftDate}
+                    onChange={(e) => setPay((x) => ({ ...x, eftDate: e.target.value }))}
+                  />
+                )}
+              </div>
+            ))}
+            <p className="footer-note">
+              Nothing has to be settled today — an invoice left on account just shows what is owed.
+            </p>
+          </div>
+
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
             <button className="btn btn-ghost btn-sm" onClick={() => setLines([...lines, { departmentId: "", cost: "", retail: "" }])}>
               Add line
             </button>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : `Save ${money(draftTotal)}`}
+              {busy ? "Saving\u2026" : `Save ${money(draftTotal)}${totals.margin !== null ? ` \u00b7 ${(totals.margin * 100).toFixed(1)}%` : ""}`}
             </button>
           </div>
           {departments.length === 0 && (

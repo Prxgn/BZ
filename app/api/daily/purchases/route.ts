@@ -24,6 +24,27 @@ function cleanLines(raw: unknown): { departmentId: string | null; cost: number; 
     .filter((l) => l.departmentId || l.cost || l.retail);
 }
 
+const MAX_AMOUNT = 10_000_000;
+
+/** How the invoice was settled. Bounded the same way every money field in
+    the app is — a scanner typing into whatever box has focus once put a
+    barcode into a store's opening figure. */
+function payments(b: Record<string, unknown> | null) {
+  const n = (k: string) => {
+    const v = Number(b?.[k]) || 0;
+    return Math.min(Math.max(v, 0), MAX_AMOUNT);
+  };
+  return {
+    paidCash: n("paidCash"),
+    paidCard: n("paidCard"),
+    paidCheck: n("paidCheck"),
+    paidEft: n("paidEft"),
+    checkNo: String(b?.checkNo ?? "").slice(0, 40),
+    eftDate: typeof b?.eftDate === "string" && b.eftDate ? b.eftDate : null,
+    dueDate: typeof b?.dueDate === "string" && b.dueDate ? b.dueDate : null,
+  };
+}
+
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
@@ -56,6 +77,7 @@ export async function POST(request: Request) {
       invoiceNo: String(body?.invoiceNo ?? "").trim(),
       paidBy: String(body?.paidBy ?? "account"),
       notes: String(body?.notes ?? "").trim(),
+      ...payments(body),
       lines: { create: cleanLines(body?.lines) },
     },
     include: { vendor: true, lines: { include: { department: true } } },
@@ -87,6 +109,7 @@ export async function PATCH(request: Request) {
         invoiceNo: String(body?.invoiceNo ?? "").trim(),
         paidBy: String(body?.paidBy ?? "account"),
         notes: String(body?.notes ?? "").trim(),
+        ...payments(body),
         lines: { create: lines },
       },
       include: { vendor: true, lines: { include: { department: true } } },

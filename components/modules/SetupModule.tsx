@@ -44,6 +44,12 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
           fields={[
             { key: "name", label: "Name", placeholder: "Tobacco" },
             {
+              key: "margin",
+              label: "Margin",
+              type: "number",
+              hint: "Share of the SELLING price this keeps. Retail fills in from cost at this rate — 0.30 turns a $299.98 case into a $428.54 shelf price.",
+            },
+            {
               key: "taxClass",
               label: "Tax class",
               type: "select",
