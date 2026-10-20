@@ -8,8 +8,12 @@ import {
   billTotal,
   coinTotal,
   daySheetTotals,
+  fuelPricePerGallon,
+  fuelSaleTotal,
   type DaySheetSection,
+  type FuelSale,
 } from "@/lib/modules/daySheet";
+import { FUEL_GRADES, gradeName } from "@/lib/modules/fuel";
 
 // Closing out a day.
 //
@@ -117,6 +121,10 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   ------------------------------------------------------- */
   const [typed, setTyped] = useState<Record<string, string>>({});
 
+  // What the pumps took, by grade. Same typed-then-saved split as the lines.
+  const [fuel, setFuel] = useState<Record<string, FuelSale>>({});
+  const [fuelTyped, setFuelTyped] = useState<Record<string, string>>({});
+
   // Used to put the screen back in step after a save is refused. The effect
   // below owns the normal path.
   const load = useCallback(
@@ -128,6 +136,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setTyped({});
+        setFuelTyped({});
+        setFuel(
+          Object.fromEntries(
+            (body.fuel ?? []).map((f: FuelSale) => [f.grade, { grade: f.grade, gallons: f.gallons, amount: f.amount }])
+          )
+        );
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
@@ -152,6 +166,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
         setTyped({});
+        setFuelTyped({});
+        setFuel(
+          Object.fromEntries(
+            (body.fuel ?? []).map((f: FuelSale) => [f.grade, { grade: f.grade, gallons: f.gallons, amount: f.amount }])
+          )
+        );
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
@@ -196,6 +216,27 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ date, lineId, amount }),
+    });
+    if (!res.ok) {
+      onToast((await res.json().catch(() => ({})))?.error ?? "That figure didn't save");
+      void load(date);
+    }
+  }
+
+  async function saveFuel(grade: string) {
+    const g = Number(fuelTyped[`${grade}-g`] ?? fuel[grade]?.gallons ?? 0) || 0;
+    const a = Number(fuelTyped[`${grade}-a`] ?? fuel[grade]?.amount ?? 0) || 0;
+    setFuel((f) => ({ ...f, [grade]: { grade, gallons: g, amount: a } }));
+    setFuelTyped((x) => {
+      const next = { ...x };
+      delete next[`${grade}-g`];
+      delete next[`${grade}-a`];
+      return next;
+    });
+    const res = await fetch("/api/daysheet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date, fuelGrade: grade, gallons: g, amount: a }),
     });
     if (!res.ok) {
       onToast((await res.json().catch(() => ({})))?.error ?? "That figure didn't save");
@@ -262,6 +303,19 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
 
   // Saved figures, overlaid with whatever is being typed right now.
+  // Gallons and price as they stand in the boxes right now.
+  const liveFuel = useMemo(() => {
+    const out: FuelSale[] = [];
+    for (const [grade] of FUEL_GRADES) {
+      const saved = fuel[grade];
+      const g = fuelTyped[`${grade}-g`] ?? (saved?.gallons ? String(saved.gallons) : "");
+      const a = fuelTyped[`${grade}-a`] ?? (saved?.amount ? String(saved.amount) : "");
+      if (!g && !a) continue;
+      out.push({ grade, gallons: Number(g) || 0, amount: Number(a) || 0 });
+    }
+    return out;
+  }, [fuel, fuelTyped]);
+
   const live = useMemo(() => {
     const out: Record<string, number> = { ...amounts };
     for (const [id, raw] of Object.entries(typed)) out[id] = Number(raw) || 0;
@@ -269,7 +323,10 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   }, [amounts, typed]);
   // Summed by the same helper Monthly, Report and Tax read, so what the
   // closing manager sees and what the month reports cannot drift apart.
-  const t = useMemo(() => daySheetTotals(shown, live, { lottery: lottery.total }), [shown, live, lottery.total]);
+  const t = useMemo(
+    () => daySheetTotals(shown, live, { lottery: lottery.total, fuel: fuelSaleTotal(liveFuel) }),
+    [shown, live, lottery.total, liveFuel]
+  );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
   const totalIn = t.cameIn;
@@ -290,7 +347,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       {/* The answer, before anything that produces it. */}
       <div className={`cs-verdict ${state}`}>
         <div className="cs-gap">
-          <span className="k">{balanced ? "Balanced" : state === "over" ? "Over by" : "Short by"}</span>
+          <span className="k">{balanced ? "Balanced" : state === "over" ? "Over" : "Short"}</span>
           <span className="v">{money(balanced ? 0 : Math.abs(diff))}</span>
           <span className="s">
             {balanced
@@ -302,11 +359,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         </div>
         <div className="cs-sides">
           <div className="cs-side">
-            <span className="k">Came in</span>
+            <span className="k">Total in</span>
             <span className="v">{money(totalIn)}</span>
           </div>
           <div className="cs-side">
-            <span className="k">Went out</span>
+            <span className="k">Total out</span>
             <span className="v">{money(totalOut)}</span>
           </div>
         </div>
@@ -326,7 +383,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       <div className="cs-flow">
         <section className="cs-col">
           <h2 className="cs-colhead">
-            What came in <span>{money(totalIn)}</span>
+            Total in <span>{money(totalIn)}</span>
           </h2>
           {CAME_IN.map((sec) => (
             <Group
@@ -369,11 +426,65 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               <p className="footer-note">Nothing entered on the Lottery screen for this day yet.</p>
             )}
           </div>
+
+          {/* Gallons and price off the pump report. The amount is arithmetic
+              — gallons and price already determine it, and a third box is a
+              third thing that can be keyed wrong on a sheet whose whole job
+              is to reconcile. */}
+          <div className="cs-group">
+            <div className="cs-grouphead">
+              <span className="t">Fuel</span>
+              <span className="a">{money(fuelSaleTotal(liveFuel))}</span>
+            </div>
+            <p className="cs-blurb">Gallons and dollars off the pump report</p>
+            <div className="cs-fuelhead">
+              <span />
+              <span>Gallons</span>
+              <span>Amount</span>
+              <span>Per gal</span>
+            </div>
+            {FUEL_GRADES.map(([grade]) => {
+              const f = liveFuel.find((x) => x.grade === grade);
+              return (
+                <div className="field-row cs-fuel" key={grade}>
+                  <label>{gradeName(grade)}</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    inputMode="decimal"
+                    className="no-spin"
+                    value={fuelTyped[`${grade}-g`] ?? (fuel[grade]?.gallons ? String(fuel[grade].gallons) : "")}
+                    placeholder="0"
+                    onChange={(e) => setFuelTyped((x) => ({ ...x, [`${grade}-g`]: e.target.value }))}
+                    onBlur={() => saveFuel(grade)}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    className="no-spin"
+                    value={fuelTyped[`${grade}-a`] ?? (fuel[grade]?.amount ? String(fuel[grade].amount) : "")}
+                    placeholder="0.00"
+                    onChange={(e) => setFuelTyped((x) => ({ ...x, [`${grade}-a`]: e.target.value }))}
+                    onBlur={() => saveFuel(grade)}
+                  />
+                  {/* Derived. The printed per-gallon price is gallons and
+                      dollars divided and rounded; keying it back the other
+                      way loses cents. */}
+                  <span className="cs-fuelamt">
+                    {f && fuelPricePerGallon(f) !== null ? `$${fuelPricePerGallon(f)!.toFixed(3)}` : "\u2014"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </section>
 
         <section className="cs-col">
           <h2 className="cs-colhead">
-            Where it went <span>{money(totalOut)}</span>
+            Total out <span>{money(totalOut)}</span>
           </h2>
           {WENT_OUT.map((sec) => (
             <Group

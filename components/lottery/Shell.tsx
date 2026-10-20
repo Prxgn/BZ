@@ -181,11 +181,16 @@ export function OfficeTabs({ activeTab, onChange }: { activeTab: string; onChang
 }
 
 export function DayLanding({
+  started,
   onStart,
   onStartManual,
   onReceive,
   onReturn,
 }: {
+  /** Whether this day has already been opened. Reaching this screen used to
+      mean it hadn't; now it is also where Back goes, so it has to tell the
+      truth about which. */
+  started: boolean;
   onStart: () => void;
   onStartManual: () => void;
   onReceive: () => void;
@@ -200,17 +205,23 @@ export function DayLanding({
       <div className="day-landing-card">
         <span className="glyph">&#127915;</span>
         <h2>{label}</h2>
-        <p>This day hasn&apos;t been started yet. Choose how you&apos;ll enter today&apos;s sales — receive or return books any time either way.</p>
+        <p>
+          {started
+            ? "This day is already open. Pick up where you left off, or receive and return books without touching the count."
+            : "This day hasn't been started yet. Choose how you'll enter today's sales — receive or return books any time either way."}
+        </p>
         <div className="day-landing-actions">
           <button className="btn btn-primary btn-block" onClick={onStart}>
-            Start End of Day &#8594;
+            {started ? "Carry on with the day \u2192" : "Start End of Day \u2192"}
           </button>
           {/* The app has always worked by typing — but when the scanner dies
               mid-shift nobody knows that, and a scanner that does nothing
               reads as an app that does nothing. This says it out loud. */}
-          <button className="btn btn-ghost btn-block" onClick={onStartManual}>
-            &#9998; Enter by hand (no scanner)
-          </button>
+          {!started && (
+            <button className="btn btn-ghost btn-block" onClick={onStartManual}>
+              &#9998; Enter by hand (no scanner)
+            </button>
+          )}
           <button className="btn btn-ghost btn-block" onClick={onReceive}>
             + Receive Books
           </button>

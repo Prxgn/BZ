@@ -150,6 +150,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
 
       {appMode === "daily" && !started && (
         <DayLanding
+          started={isDayStarted(data, selectedDate)}
           onStart={() => {
             setManualMode(false);
             actions.startDay(selectedDate);
@@ -164,7 +165,9 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         />
       )}
 
-      {appMode === "daily" && started && <DailySpreadToggle value={spread} onChange={changeSpread} />}
+      {appMode === "daily" && started && (
+        <DailySpreadToggle value={spread} onChange={changeSpread} onBack={() => setForceLanding(true)} />
+      )}
 
       {appMode === "daily" && started && (
         // All four panels stay mounted (not just the active tab): the desktop
@@ -385,9 +388,25 @@ const SPREAD_KEY = "tl.daily.spread";
 // is worse than a shorter row — but forcing everything side by side is a
 // legitimate preference when you want the whole day in one glance, so it's
 // offered rather than decided.
-function DailySpreadToggle({ value, onChange }: { value: SpreadMode; onChange: (m: SpreadMode) => void }) {
+function DailySpreadToggle({
+  value,
+  onChange,
+  onBack,
+}: {
+  value: SpreadMode;
+  onChange: (m: SpreadMode) => void;
+  onBack: () => void;
+}) {
   return (
     <div className="spread-toggle">
+      {/* The way out.
+
+          There has always been one, in the tab row — and the tab row is
+          display:none above 1100px, which is every desktop. So on the screen
+          everybody actually uses, starting a day was a one-way door. */}
+      <button className="spread-back" onClick={onBack} title="Back to the day's starting screen">
+        &#8592; Back
+      </button>
       <span className="spread-label">View</span>
       <button className={value === "fit" ? "active" : ""} onClick={() => onChange("fit")} title="Reflow panels so nothing is cropped">
         Fit to screen

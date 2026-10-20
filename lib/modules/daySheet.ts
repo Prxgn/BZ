@@ -37,6 +37,8 @@ export interface SheetTotals {
   otherIncome: number;
   /** What the lottery took, from the Lottery module. Part of what came in. */
   lottery: number;
+  /** What the pumps took. Part of what came in. */
+  fuel: number;
   /** Where the takings ended up: tenders, deposits. */
   accountedFor: number;
   /** Cash that left the drawer. A destination, so it adds. */
@@ -58,6 +60,39 @@ export interface SheetTotals {
 /** Half a cent. Below this the two columns are the same number. */
 const EPSILON = 0.005;
 
+export interface FuelSale {
+  grade: string;
+  gallons: number;
+  /** What the pumps took for this grade, in money. */
+  amount: number;
+}
+
+/**
+ * Price per gallon, derived — not keyed.
+ *
+ * The pump report prints gallons and dollars; the per-gallon figure on it is
+ * those two divided and rounded for display. Keying the rounded price and
+ * multiplying back gives the wrong money: 1,019.334 gallons at the printed
+ * $4.399 comes to $4,484.05, where the report itself says $4,484.26. Twenty
+ * one cents, from three decimal places.
+ *
+ * So the money is the figure that gets typed, and the price is what falls
+ * out of it. Null rather than zero with no gallons, because "this gallon
+ * cost nothing" and "nobody has said yet" are different statements.
+ */
+export function fuelPricePerGallon(f: FuelSale): number | null {
+  const g = Number(f.gallons) || 0;
+  return g > 0 ? (Number(f.amount) || 0) / g : null;
+}
+
+export function fuelSaleAmount(f: FuelSale): number {
+  return Number(f.amount) || 0;
+}
+
+export function fuelSaleTotal(rows: FuelSale[]): number {
+  return rows.reduce((t, f) => t + fuelSaleAmount(f), 0);
+}
+
 export interface SheetExtras {
   /**
    * What the lottery took today, from the Lottery module rather than typed.
@@ -68,6 +103,10 @@ export interface SheetExtras {
    * read as over by exactly the lottery total.
    */
   lottery?: number;
+  /** What the pumps took. On the came-in side for the same reason lottery
+      is: the money is in the same drawer and the tenders already include
+      it, so leaving it out reads as short by the whole forecourt. */
+  fuel?: number;
 }
 
 export function daySheetTotals(
@@ -101,7 +140,8 @@ export function daySheetTotals(
   const accountedFor = bySection.MONEY_IN;
   const paidOut = bySection.PAYOUT;
   const lottery = extras.lottery ?? 0;
-  const cameIn = sales + otherIncome + lottery;
+  const fuel = extras.fuel ?? 0;
+  const cameIn = sales + otherIncome + lottery + fuel;
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
 
@@ -111,6 +151,7 @@ export function daySheetTotals(
     nonTaxableSales,
     otherIncome,
     lottery,
+    fuel,
     accountedFor,
     paidOut,
     cameIn,
@@ -120,7 +161,7 @@ export function daySheetTotals(
     bySection,
     filled,
     lineCount: shown.length,
-    empty: filled === 0 && lottery === 0,
+    empty: filled === 0 && lottery === 0 && fuel === 0,
   };
 }
 

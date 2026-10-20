@@ -1321,6 +1321,16 @@ table.data-table td .flag{margin-right:5px;}
     display:flex;align-items:center;gap:6px;
     max-width:1900px;padding:10px 20px 0;
   }
+  /* The way out of a started day. It lives here rather than in the tab row
+     because that row is hidden at this width, which is how starting a day
+     became a one-way door on every desktop. */
+  .spread-back{
+    display:inline-flex;align-items:center;gap:4px;
+    padding:3px 10px;margin-right:10px;
+    background:var(--card);border:1px solid var(--line);border-radius:14px;
+    font-size:11.5px;font-weight:700;color:var(--ink-strong);cursor:pointer;
+  }
+  .spread-back:hover{background:var(--paper-dim);}
   .spread-label{
     font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;
     color:var(--ink-soft);margin-right:2px;
@@ -2308,6 +2318,14 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-group .field-row .hint{font-size:10px;margin-top:0;}
 .cs-group .field-row input{width:92px;padding:4px 7px;font-size:12.5px;}
 .cs-lineactions{display:flex;gap:5px;flex:none;}
+
+/* Gallons, price, amount — the shape of a pump report line. The amount
+   column is arithmetic, so it reads as a figure rather than a box. */
+.cs-fuelhead{display:grid;grid-template-columns:1fr 72px 62px 74px;gap:6px;padding:4px 0 2px;
+  font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);text-align:right;}
+.cs-fuel{display:grid;grid-template-columns:1fr 72px 62px 74px;gap:6px;align-items:center;padding:2px 0;}
+.cs-fuel input{width:100%;padding:3px 7px;font-size:12px;text-align:right;}
+.cs-fuelamt{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-strong);font-weight:700;}
 
 .cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:10px;align-items:start;}
 

@@ -111,6 +111,7 @@ model Store {
   lotteryDisplays LotteryDisplay[]
   daySheetLines   DaySheetLine[]
   daySheets       DaySheet[]
+  daySheetFuel    DaySheetFuel[]
   dailyReports    DailyReport[]
   adjustments     SettlementAdjustment[]
   weeklyStatus    SettlementWeek[]
@@ -1141,6 +1142,32 @@ model DaySheetLine {
   entries DaySheetEntry[]
 
   @@index([storeId, section])
+}
+
+/**
+ * Fuel sold on a day, by grade, keyed off the pump report.
+ *
+ * Not imported. The register feed is not something this app can rely on, so
+ * the figures are read off the printout the way every other figure on the
+ * close-out is — gallons and price per grade, with the amount derived rather
+ * than typed, because a third number is a third thing that can be keyed
+ * wrong and the first two already determine it.
+ */
+model DaySheetFuel {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  date    String
+  grade   String // REG | MID | PRE | DSL
+  gallons Float  @default(0)
+  /** What the pumps took, in money. Price per gallon is derived from this
+      and the gallons — the printed per-gallon figure is those two divided
+      and rounded, and multiplying it back gives the wrong money. */
+  amount  Float  @default(0)
+
+  @@unique([storeId, date, grade])
+  @@index([storeId, date])
 }
 
 model DaySheetEntry {

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { BILLS, COINS, checkDrawer } from "@/lib/modules/daySheet";
+import { FUEL_GRADES } from "@/lib/modules/fuel";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
 
 // One day's close-out: the store's own lines, the amounts entered against
@@ -69,7 +70,7 @@ export async function GET(request: Request) {
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [lines, entries, sheet, checkDays, books, lottoReports] = await Promise.all([
+  const [lines, entries, sheet, checkDays, books, lottoReports, fuel] = await Promise.all([
     linesFor(session.storeId),
     prisma.daySheetEntry.findMany({ where: { storeId: session.storeId, date } }),
     prisma.daySheet.findUnique({ where: { storeId_date: { storeId: session.storeId, date } } }),
@@ -87,6 +88,8 @@ export async function GET(request: Request) {
       include: { readings: { where: { date: { lte: date } }, orderBy: { date: "asc" } } },
     }),
     prisma.dailyReport.findMany({ where: { storeId: session.storeId, date } }),
+    // What the pumps took today, by grade.
+    prisma.daySheetFuel.findMany({ where: { storeId: session.storeId, date }, orderBy: { grade: "asc" } }),
   ]);
 
   const amounts: Record<string, number> = {};
@@ -102,6 +105,7 @@ export async function GET(request: Request) {
     sheet,
     needsSetup: lines.length === 0,
     checks: checkDrawer(checkDays, date),
+    fuel,
     lottery: {
       instant: lotto?.instant ?? 0,
       online: lotto?.online ?? 0,
@@ -140,6 +144,27 @@ export async function POST(request: Request) {
     await seedLines(session.storeId);
     const lines = await linesFor(session.storeId);
     return NextResponse.json({ lines });
+  }
+
+  // One grade's pump figures. Gallons and price are what gets keyed; the
+  // amount is arithmetic and is never accepted from the client.
+  if (typeof body?.fuelGrade === "string") {
+    const grade = body.fuelGrade;
+    if (!FUEL_GRADES.some(([g]) => g === grade)) {
+      return NextResponse.json({ error: `${grade || "(blank)"} is not a fuel grade.` }, { status: 400 });
+    }
+    const gallons = Number(body.gallons) || 0;
+    const amount = Number(body.amount) || 0;
+    if (gallons < 0 || amount < 0) return NextResponse.json({ error: "Fuel can't be a negative quantity." }, { status: 400 });
+    if (gallons > MAX_AMOUNT || amount > MAX_AMOUNT) {
+      return NextResponse.json({ error: "That figure is too large to be real." }, { status: 400 });
+    }
+    const row = await prisma.daySheetFuel.upsert({
+      where: { storeId_date_grade: { storeId: session.storeId, date, grade } },
+      create: { storeId: session.storeId, date, grade, gallons, amount },
+      update: { gallons, amount },
+    });
+    return NextResponse.json({ fuel: row });
   }
 
   // An amount against one of the store's own lines.

@@ -8,6 +8,7 @@ export interface MoneyDay {
   sales: number;
   otherIncome: number;
   lottery: number;
+  fuel: number;
   accountedFor: number;
   paidOut: number;
   gap: number;
@@ -65,7 +66,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
   return (
     <>
       <div className="tiles">
-        <Tile label="Came in" value={money(t((r) => r.sales + r.otherIncome + r.lottery))} hero sub={`${rows.length} days closed`} />
+        <Tile label="Came in" value={money(t((r) => r.sales + r.otherIncome + r.lottery + r.fuel))} hero sub={`${rows.length} days closed`} />
         <Tile label="Accounted for" value={money(t((r) => r.accountedFor))} />
         <Tile label="Paid out" value={money(t((r) => r.paidOut))} />
         <Tile
@@ -77,12 +78,13 @@ export function MoneyPanel({ d }: { d: Summary }) {
       </div>
 
       {rows.length > 1 && (
-        <GraphPanel title="What came in, by day" storageKey="monthly-money" summary={`${money(t((r) => r.sales + r.otherIncome + r.lottery))} over ${rows.length} days`}>
+        <GraphPanel title="What came in, by day" storageKey="monthly-money" summary={`${money(t((r) => r.sales + r.otherIncome + r.lottery + r.fuel))} over ${rows.length} days`}>
           <DayBars
             labels={rows.map((r) => dayLabel(r.date))}
             series={[
               { label: "Sales", values: rows.map((r) => r.sales), colour: "var(--chart-1)" },
               { label: "Lottery", values: rows.map((r) => r.lottery), colour: "var(--chart-2)" },
+              { label: "Fuel", values: rows.map((r) => r.fuel), colour: "var(--chart-3)" },
               { label: "Other", values: rows.map((r) => r.otherIncome), colour: "var(--chart-4)" },
             ]}
             format={money}
@@ -101,7 +103,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
               <thead>
                 <tr className="group-row">
                   <th />
-                  <th colSpan={3}>Came in</th>
+                  <th colSpan={4}>Came in</th>
                   <th colSpan={3}>Where it went</th>
                   <th colSpan={3}>Held</th>
                 </tr>
@@ -109,6 +111,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                   <th>Date</th>
                   <th>Sales</th>
                   <th>Lottery</th>
+                  <th>Fuel</th>
                   <th>Other</th>
                   <th>Accounted</th>
                   <th>Paid out</th>
@@ -124,6 +127,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                     <td>{dayLabel(r.date)}</td>
                     <td>{cell(r.sales)}</td>
                     <td>{cell(r.lottery)}</td>
+                    <td>{cell(r.fuel)}</td>
                     <td>{cell(r.otherIncome)}</td>
                     <td>{cell(r.accountedFor)}</td>
                     <td>{cell(r.paidOut)}</td>
@@ -139,6 +143,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                   <td>Total</td>
                   <td>{money(t((r) => r.sales))}</td>
                   <td>{money(t((r) => r.lottery))}</td>
+                  <td>{money(t((r) => r.fuel))}</td>
                   <td>{money(t((r) => r.otherIncome))}</td>
                   <td>{money(t((r) => r.accountedFor))}</td>
                   <td>{money(t((r) => r.paidOut))}</td>

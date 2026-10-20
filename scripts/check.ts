@@ -34,7 +34,7 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, type SheetLine } from "../lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { deliveryTotals, gradeName, lastCostPerGallon, lineFigures, paymentGap } from "../lib/modules/fuel";
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
@@ -1841,6 +1841,60 @@ section("The close-out sheet");
   eq("and balances rather than erroring", daySheetTotals([], {}).balanced, true);
 
   /* -----------------------------------------------------
+     Fuel on the close-out.
+
+     Gallons and price are keyed off the pump report; the amount is
+     arithmetic. A third box would be a third thing that can be keyed wrong,
+     and on a sheet whose whole job is to reconcile, a figure that disagrees
+     with its own two inputs is the worst kind of wrong.
+  ----------------------------------------------------- */
+  const pump = [
+    { grade: "REG", gallons: 1019.334, amount: 4484.26 },
+    { grade: "MID", gallons: 9.832, amount: 47.18 },
+    { grade: "PRE", gallons: 40.157, amount: 208.78 },
+  ];
+  eq("the day's fuel is the grades added up", fuelSaleTotal(pump), 4484.26 + 47.18 + 208.78);
+  eq("nothing pumped is nothing taken", fuelSaleTotal([]), 0);
+
+  /* The printed per-gallon price is a rounded display, not an input.
+
+     Keying it and multiplying back loses money: 1,019.334 gallons at the
+     printed $4.399 comes to $4,484.05, where the report itself says
+     $4,484.26. Twenty-one cents, from three decimal places — found by
+     checking my own arithmetic against a real pump report rather than
+     trusting it. */
+  const to3 = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
+  eq("multiplying the printed price back is wrong", Math.round(1019.334 * 4.399 * 100) / 100, 4484.05);
+  eq("so the money is what gets typed", fuelSaleTotal([pump[0]]), 4484.26);
+  eq("and the price falls out of it", to3(fuelPricePerGallon(pump[0])), 4.399);
+  eq("to the same figure the report prints", to3(fuelPricePerGallon(pump[1])), 4.799);
+  eq("and the third as well", to3(fuelPricePerGallon(pump[2])), 5.199);
+
+  // No gallons is not a free gallon.
+  eq("money with no gallons has no price per gallon",
+     fuelPricePerGallon({ grade: "REG", gallons: 0, amount: 100 }), null);
+  eq("rather than a price of zero", fuelPricePerGallon({ grade: "REG", gallons: 0, amount: 100 }) === 0, false);
+
+  /* -----------------------------------------------------
+     Fuel counts as money the day took.
+
+     Same reason lottery does: it is rung on the same till and the cash is
+     in the same drawer, so the tenders already include it. Left out, a
+     forecourt's day reads as short by the whole of its fuel.
+  ----------------------------------------------------- */
+  const withFuel = daySheetTotals([sales, cash], { [sales.id]: 400, [cash.id]: 900 }, { fuel: 500 });
+  eq("fuel counts toward what the day took", withFuel.cameIn, 900);
+  eq("and a day whose drawer holds it balances", withFuel.balanced, true);
+  eq("but it is not an inside sale", withFuel.sales, 400);
+  eq("so it is never taxed as one", withFuel.taxableSales, 400);
+  eq("a day with nothing but fuel on it is not empty", daySheetTotals([sales], {}, { fuel: 20 }).empty, false);
+
+  // Both at once, which is most forecourts.
+  const both = daySheetTotals([sales, cash], { [sales.id]: 100, [cash.id]: 400 }, { fuel: 250, lottery: 50 });
+  eq("fuel and lottery both count in", both.cameIn, 400);
+  eq("and the day balances against the drawer", both.balanced, true);
+
+  /* -----------------------------------------------------
      The arithmetic above is only right if the seeded lines agree with it.
 
      The unit tests pass whatever DEFAULT_LINES says, which is exactly how
@@ -2143,6 +2197,39 @@ section("Returned books");
 
   eq("no books at all is an empty list, not a crash",
      returnedBooks({ ...data, books: [] } as unknown as LotteryData).length, 0);
+}
+
+/* ---------------------------------------------------------
+   The way out of a started day.
+
+   There has always been a back button — inside the tab row, which is
+   display:none above 1100px. So on every desktop, starting a day was a
+   one-way door, and the control that was supposed to prevent that was
+   sitting in markup nobody could see.
+--------------------------------------------------------- */
+section("Getting back out");
+
+{
+  const css = readFileSync("app/globals.css", "utf8");
+  const app = readFileSync("components/lottery/LotteryApp.tsx", "utf8");
+  const shell = readFileSync("components/lottery/Shell.tsx", "utf8");
+
+  // The narrow-screen one still exists.
+  eq("the tab row still carries a back button", shell.includes('className="tab-back-btn"'), true);
+  // And the wide screen has its own, outside the row that gets hidden.
+  eq("the desktop toolbar carries one too", shell.includes("spread-back") || app.includes("spread-back"), true);
+  eq("and the stylesheet knows about it", css.includes(".spread-back"), true);
+
+  // Both have to actually do something. The flag was read in one place and
+  // set in another, and a grep that missed the capital letter nearly had me
+  // report it as dead.
+  eq("the back control sets the flag", (app.match(/setForceLanding\(true\)/g) ?? []).length >= 2, true);
+  eq("and the flag is what decides the view", app.includes("!forceLanding"), true);
+  // Changing day has to clear it, or every later day opens on the landing.
+  eq("picking another day clears it", app.includes("setForceLanding(false)"), true);
+
+  // Having gone back, the screen must not claim the day never started.
+  eq("the landing knows whether the day is open", shell.includes("started ?"), true);
 }
 
 /* ---------------------------------------------------------
