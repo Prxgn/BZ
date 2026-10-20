@@ -104,6 +104,19 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const [editing, setEditing] = useState(false);
   const loading = loadedDate !== date;
 
+  /* -------------------------------------------------------
+     What the boxes currently say, as typed.
+
+     `amounts` is what the server has; this is what is in front of the
+     person right now. The page totals off this, so the figures move while
+     they type rather than when they leave the box — which is the whole
+     feel of a sheet that calculates.
+
+     Held as strings on purpose: turning every keystroke into a number
+     means "17." becomes 17 and the decimal point can never be typed.
+  ------------------------------------------------------- */
+  const [typed, setTyped] = useState<Record<string, string>>({});
+
   // Used to put the screen back in step after a save is refused. The effect
   // below owns the normal path.
   const load = useCallback(
@@ -114,6 +127,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         const body = await res.json();
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
+        setTyped({});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
@@ -137,6 +151,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         if (!body) return;
         setLines(body.lines ?? []);
         setAmounts(body.amounts ?? {});
+        setTyped({});
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
@@ -169,6 +184,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   // half-typed "17" as 1.
   async function saveAmount(lineId: string, raw: string) {
     const amount = Number(raw) || 0;
+    // The typed layer has done its job once the figure is settled.
+    setTyped((t) => {
+      const next = { ...t };
+      delete next[lineId];
+      return next;
+    });
     if (amounts[lineId] === amount) return;
     setAmounts((a) => ({ ...a, [lineId]: amount }));
     const res = await fetch("/api/daysheet", {
@@ -239,9 +260,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   }
 
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
+
+  // Saved figures, overlaid with whatever is being typed right now.
+  const live = useMemo(() => {
+    const out: Record<string, number> = { ...amounts };
+    for (const [id, raw] of Object.entries(typed)) out[id] = Number(raw) || 0;
+    return out;
+  }, [amounts, typed]);
   // Summed by the same helper Monthly, Report and Tax read, so what the
   // closing manager sees and what the month reports cannot drift apart.
-  const t = useMemo(() => daySheetTotals(shown, amounts, { lottery: lottery.total }), [shown, amounts, lottery.total]);
+  const t = useMemo(() => daySheetTotals(shown, live, { lottery: lottery.total }), [shown, live, lottery.total]);
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
   const totalIn = t.cameIn;
@@ -307,8 +335,10 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               lines={shown.filter((l) => l.section === sec.id)}
               total={sumOf(sec.id)}
               amounts={amounts}
+              typed={typed}
               date={date}
               editing={editing}
+              onType={(id, v) => setTyped((x) => ({ ...x, [id]: v }))}
               onSave={saveAmount}
               onRename={renameLine}
               onRemove={removeLine}
@@ -352,8 +382,10 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               lines={shown.filter((l) => l.section === sec.id)}
               total={sumOf(sec.id)}
               amounts={amounts}
+              typed={typed}
               date={date}
               editing={editing}
+              onType={(id, v) => setTyped((x) => ({ ...x, [id]: v }))}
               onSave={saveAmount}
               onRename={renameLine}
               onRemove={removeLine}
@@ -429,14 +461,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 only ever fall, and on a real store it reached minus six
                 thousand dollars. */}
             <NumRow
+              key={date}
               label="Cashed in today"
               value={sheet.checksIn}
-              onSave={(v) => saveField("checksIn", v)}
+              onSave={(v) => saveField("checksIn", v)} onLive={(v) => setSheet((x) => ({ ...x, checksIn: v }))}
             />
             <NumRow
+              key={date}
               label="Taken to the bank"
               value={sheet.checksBanked}
-              onSave={(v) => saveField("checksBanked", v)}
+              onSave={(v) => saveField("checksBanked", v)} onLive={(v) => setSheet((x) => ({ ...x, checksBanked: v }))}
             />
             <div className="field-row readonly">
               <label>
@@ -451,7 +485,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 which box the figures went into.
               </p>
             )}
-            <NumRow label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} />
+            <NumRow key={date} label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} onLive={(v) => setSheet((x) => ({ ...x, checkCommission: v }))} />
             <p className="footer-note">
               The fee is yours to keep and doesn&apos;t move the drawer — what sits in there is the checks, at face
               value.
@@ -470,16 +504,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(ringUp)}</span>
           </div>
           <div className="card-body">
-            <NumRow label="Totalizer begin" value={sheet.totalizerBegin} onSave={(v) => saveField("totalizerBegin", v)} />
-            <NumRow label="Totalizer end" value={sheet.totalizerEnd} onSave={(v) => saveField("totalizerEnd", v)} />
+            <NumRow key={date} label="Totalizer begin" value={sheet.totalizerBegin} onSave={(v) => saveField("totalizerBegin", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerBegin: v }))} />
+            <NumRow key={date} label="Totalizer end" value={sheet.totalizerEnd} onSave={(v) => saveField("totalizerEnd", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerEnd: v }))} />
             <div className="field-row readonly">
               <label>
                 Rang up<span className="hint">End less begin</span>
               </label>
               <input type="text" value={money(ringUp)} disabled />
             </div>
-            <NumRow label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} />
-            <NumRow label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} whole />
+            <NumRow key={date} label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} onLive={(v) => setSheet((x) => ({ ...x, voids: v }))} />
+            <NumRow key={date} label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} onLive={(v) => setSheet((x) => ({ ...x, customerCount: v }))} whole />
           </div>
         </div>
 
@@ -489,8 +523,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(sheet.closingMoney - sheet.openingMoney)}</span>
           </div>
           <div className="card-body">
-            <NumRow label="Opening money" value={sheet.openingMoney} onSave={(v) => saveField("openingMoney", v)} />
-            <NumRow label="Closing money" value={sheet.closingMoney} onSave={(v) => saveField("closingMoney", v)} />
+            <NumRow key={date} label="Opening money" value={sheet.openingMoney} onSave={(v) => saveField("openingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, openingMoney: v }))} />
+            <NumRow key={date} label="Closing money" value={sheet.closingMoney} onSave={(v) => saveField("closingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, closingMoney: v }))} />
           </div>
         </div>
 
@@ -524,8 +558,10 @@ function Group({
   lines,
   total,
   amounts,
+  typed,
   date,
   editing,
+  onType,
   onSave,
   onRename,
   onRemove,
@@ -535,8 +571,10 @@ function Group({
   lines: Line[];
   total: number;
   amounts: Record<string, number>;
+  typed: Record<string, string>;
   date: string;
   editing: boolean;
+  onType: (lineId: string, raw: string) => void;
   onSave: (lineId: string, raw: string) => void;
   onRename: (l: Line) => void;
   onRemove: (l: Line) => void;
@@ -572,9 +610,12 @@ function Group({
               min="0"
               inputMode="decimal"
               className="no-spin"
-              defaultValue={amounts[l.id] || ""}
+              /* Controlled off the typed layer, so the totals above move
+                 with the keystroke. Saving still waits for blur — writing
+                 every keystroke would store a half-typed "17" as 1. */
+              value={typed[l.id] ?? (amounts[l.id] ? String(amounts[l.id]) : "")}
               placeholder="0.00"
-              key={`${l.id}-${date}-${amounts[l.id] ?? ""}`}
+              onChange={(e) => onType(l.id, e.target.value)}
               onBlur={(e) => onSave(l.id, e.target.value)}
             />
           )}
@@ -593,13 +634,23 @@ function NumRow({
   label,
   value,
   onSave,
+  onLive,
   whole,
 }: {
   label: string;
   value: number;
   onSave: (v: number) => void;
+  /** Fired on every keystroke, so readouts built on this figure — Rang up,
+      the drawer movement — move with it instead of waiting for blur. */
+  onLive?: (v: number) => void;
   whole?: boolean;
 }) {
+  // The box owns what is in it while it is being typed into. Re-seeding it
+  // from the prop on every change would fight the person mid-number; the
+  // call site re-mounts it when the day changes, which is the only time it
+  // should be reset from outside.
+  const [raw, setRaw] = useState(value ? String(value) : "");
+
   return (
     <div className="field-row">
       <label>{label}</label>
@@ -609,15 +660,17 @@ function NumRow({
         min="0"
         inputMode={whole ? "numeric" : "decimal"}
         className="no-spin"
-        defaultValue={value || ""}
+        value={raw}
         placeholder={whole ? "0" : "0.00"}
-        key={`${label}-${value}`}
+        onChange={(e) => {
+          setRaw(e.target.value);
+          onLive?.(whole ? Math.round(Number(e.target.value) || 0) : Number(e.target.value) || 0);
+        }}
         onBlur={(e) => onSave(whole ? Math.round(Number(e.target.value) || 0) : Number(e.target.value) || 0)}
       />
     </div>
   );
 }
-
 /* ---------------------------------------------------------
    One denomination, counted.
 --------------------------------------------------------- */
