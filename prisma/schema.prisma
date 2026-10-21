@@ -1265,6 +1265,19 @@ model DaySheet {
   /** Superseded by checksIn. Kept so nothing already entered is lost. */
   checksToday          Float  @default(0)
 
+  /**
+   * The lottery figure, typed.
+   *
+   * Normally it comes off the Lottery screen, which is the right answer
+   * when that screen has been done and the data is to hand. It is not the
+   * right answer at a counter with no wifi, or on a night nobody got to the
+   * lottery first — and a close-out that cannot be finished because one
+   * figure will not load is a close-out that gets done on paper instead.
+   *
+   * Null means "use what the Lottery screen says". A figure here wins.
+   */
+  lotteryOverride      Float?
+
   @@unique([storeId, date])
   @@index([storeId])
 }

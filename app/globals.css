@@ -1862,6 +1862,50 @@ tr.row-soldout .book-cell{opacity:.75;}
 .module-menu-list button.active{background:var(--gold-bg);color:var(--ink-strong);font-weight:700;}
 
 /* ---------------------------------------------------------
+   THE CLOSE-OUT SEQUENCE
+
+   One job at a time, in order, ending on a check. The rail is not
+   decoration — it is the answer to "am I done", which a screen full of
+   panels could never give on its own.
+--------------------------------------------------------- */
+.steps{display:flex;align-items:stretch;gap:2px;overflow-x:auto;padding:8px 20px 0;max-width:1900px;margin:0 auto;}
+.steps-back{flex:none;background:none;border:none;padding:0 10px;font-size:17px;color:var(--ink-soft);cursor:pointer;}
+.steps-back:hover{color:var(--ink-strong);}
+.step{flex:none;display:flex;align-items:center;gap:7px;padding:6px 13px;background:none;border:none;
+  border-bottom:2px solid transparent;cursor:pointer;font:inherit;color:var(--ink-soft);white-space:nowrap;}
+.step:hover{color:var(--ink-strong);}
+.step-n{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;border-radius:50%;
+  background:var(--sunken);border:1px solid var(--line);font-size:10.5px;font-weight:800;}
+.step-l{font-size:12.5px;font-weight:700;}
+.step.done .step-n{background:var(--green-soft);border-color:var(--green-soft);color:#FFFFFF;}
+.step.on{color:var(--ink-strong);border-bottom-color:var(--gold);}
+.step.on .step-n{background:var(--gold);border-color:var(--gold);color:var(--green);}
+.steps-of{margin-left:auto;align-self:center;font-size:10.5px;color:var(--ink-soft);white-space:nowrap;padding-left:12px;}
+
+/* What this step wants, and the way on. */
+.stepbar{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  max-width:1900px;margin:0 auto;padding:8px 20px 0;}
+.stepbar-say{font-size:12.5px;font-weight:700;color:var(--gold-ink);}
+.stepbar-go{display:flex;gap:7px;flex:none;}
+
+/* When the sequence is driving, one panel at a time — including on the wide
+   screens where every panel is otherwise a column. */
+#dailyMain.guided{display:block;}
+#dailyMain.guided .panel{display:none;}
+#dailyMain.guided .panel.active{display:block;}
+
+/* The finish line. */
+.close-step{max-width:620px;margin:0 auto;}
+.close-verdict{background:var(--green);border-left:4px solid var(--red-bg);border-radius:var(--radius);
+  padding:13px 16px;margin-bottom:12px;color:var(--gold-soft);}
+.close-verdict.clean{border-left-color:var(--gold);}
+.close-verdict .k{display:block;font-size:11px;letter-spacing:.05em;text-transform:uppercase;opacity:.8;}
+.close-verdict .v{display:block;font-family:var(--mono);font-size:27px;font-weight:800;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:#FFFFFF;margin:2px 0 1px;}
+.close-verdict .s{display:block;font-size:11px;opacity:.75;}
+.close-step .row-value.warn{color:var(--red);font-weight:800;}
+
+/* ---------------------------------------------------------
    THE TAPE
 
    The online lottery report is six figures copied off a printed terminal

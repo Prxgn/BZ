@@ -805,8 +805,13 @@ export function CounterPanel({
   queuedScan,
   onQueuedScanHandled,
   onScan,
+  forceView,
 }: {
   active: boolean;
+  /** When the close-out sequence is driving, counter and vending are two
+      separate steps — so which one shows is the sequence's call, not this
+      panel's. Left out, the panel keeps its own tabs as before. */
+  forceView?: "counter" | "vending";
   onActivate: (target: "counter" | "vending" | "free", machine?: number) => void;
   queuedScan?: string | null;
   onQueuedScanHandled?: () => void;
@@ -819,7 +824,8 @@ export function CounterPanel({
   // Vending used to be a separate column. It's the same job on the same books
   // — count what's left — so it's a tab here instead, which also gives the
   // ticket table the width it was being cropped out of.
-  const [view, setView] = useState<"counter" | "vending" | "free">("counter");
+  const [ownView, setView] = useState<"counter" | "vending" | "free">("counter");
+  const view = forceView ?? ownView;
   const [machine, setMachine] = useState(1);
   const [pendingScan, setPendingScan] = useState<PendingScan | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});

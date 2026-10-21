@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LotteryBook, LotteryData } from "@/lib/lottery/types";
 import { useLotteryStore } from "@/lib/lottery/store";
 import { isDayStarted, todayStr } from "@/lib/lottery/logic";
@@ -13,7 +13,9 @@ import { ManageBooksPanel, ReportsPanel, SettlementPanel } from "./OfficePanels"
 import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
 import { ConfirmModal, Overlay, Toast } from "./primitives";
-import { booksMissingReading, bookLabel, counterBooks, freeBooks, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
+import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTodayTotal, onlineNetForDate, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
+import { closeDayCheck, stepsFor, type StepId } from "@/lib/lottery/closeDay";
+import { CloseStep, StepBar, StepRail } from "./CloseSteps";
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
@@ -21,6 +23,20 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [activeTab, setActiveTab] = useState("report");
   const [officeTab, setOfficeTab] = useState("settlement");
   const [forceLanding, setForceLanding] = useState(false);
+
+  /* -------------------------------------------------------
+     Closing the day as a sequence.
+
+     The panels have always been here; what was missing was an order, a way
+     to know what is next, and a finish line. "steps" walks them one at a
+     time; "all" is the old everything-at-once view, kept because somebody
+     who knows the job cold should not be made to click Next five times.
+  ------------------------------------------------------- */
+  const [dayMode, setDayMode] = useState<"steps" | "all">("steps");
+  const [stepId, setStepId] = useState<StepId>("report");
+  const [visited, setVisited] = useState<Set<StepId>>(() => new Set<StepId>(["report"]));
+  const [closing, setClosing] = useState(false);
+
   // How the day's panels are arranged on a wide screen. "fit" reflows so
   // nothing is ever cropped; "wide" forces all five into one row for anyone
   // who'd rather scan across than down, and accepts a scrollbar to do it.
@@ -70,6 +86,20 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [finishOpen, setFinishOpen] = useState(false);
 
   const { data, ...actions } = useLotteryStore(initialData, showToast);
+
+  // The steps this store actually has, and where in them we are.
+  const steps = useMemo(() => stepsFor(data), [data]);
+  const at = Math.max(0, steps.findIndex((x: { id: StepId }) => x.id === stepId));
+  const goToStep = useCallback((id: StepId) => {
+    setStepId(id);
+    setVisited((v) => new Set(v).add(id));
+  }, []);
+  /** Which panel is on screen. The sequence decides when it is driving;
+      otherwise the old tab state does, exactly as before. */
+  const shows = useCallback(
+    (id: StepId) => (dayMode === "steps" ? stepId === id : activeTab === id),
+    [dayMode, stepId, activeTab]
+  );
 
   const setSelectedDate = useCallback(
     (d: string) => {
@@ -165,8 +195,34 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         />
       )}
 
+      {appMode === "daily" && started && dayMode === "steps" && (
+        <StepRail
+          steps={steps}
+          current={stepId}
+          done={visited}
+          onPick={goToStep}
+          onBack={() => setForceLanding(true)}
+        />
+      )}
+
       {appMode === "daily" && started && (
-        <DailySpreadToggle value={spread} onChange={changeSpread} onBack={() => setForceLanding(true)} />
+        <DailySpreadToggle
+          value={spread}
+          onChange={changeSpread}
+          onBack={() => setForceLanding(true)}
+          dayMode={dayMode}
+          onDayMode={setDayMode}
+        />
+      )}
+
+      {appMode === "daily" && started && dayMode === "steps" && stepId !== "close" && (
+        <StepBar
+          step={steps[at]}
+          isLast={at === steps.length - 1}
+          canPrev={at > 0}
+          onNext={() => goToStep(steps[Math.min(at + 1, steps.length - 1)].id)}
+          onPrev={() => goToStep(steps[Math.max(at - 1, 0)].id)}
+        />
       )}
 
       {appMode === "daily" && started && (
@@ -174,10 +230,27 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         // media query (>=1100px) shows every panel at once as grid columns,
         // same as ticketledger_1.html — only the mobile CSS actually hides
         // the inactive ones via .panel/.panel.active.
-        <main id="dailyMain" className={spread === "wide" ? "spread-wide" : ""}>
-          <ReportPanel active={activeTab === "report"} />
+        <main
+          id="dailyMain"
+          className={`${spread === "wide" ? "spread-wide" : ""}${dayMode === "steps" ? " guided" : ""}`}
+        >
+          {dayMode === "steps" && stepId === "close" && (
+            <CloseStep
+              check={closeDayCheck(data, selectedDate)}
+              cashBalance={onlineNetForDate(data, selectedDate) + instantSalesTodayTotal(data, selectedDate)}
+              onGoTo={goToStep}
+              closing={closing}
+              onClose={() => {
+                setClosing(true);
+                setFinishOpen(true);
+                setClosing(false);
+              }}
+            />
+          )}
+          <ReportPanel active={shows("report")} />
           <CounterPanel
-            active={activeTab === "counter" || activeTab === "vending"}
+            forceView={dayMode === "steps" ? (stepId === "vending" ? "vending" : "counter") : undefined}
+            active={shows("counter") || shows("vending")}
             queuedScan={queuedScan}
             onQueuedScanHandled={() => setQueuedScan(null)}
             onScan={showSelling}
@@ -186,12 +259,12 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
               setActivateTarget(target);
             }}
           />
-          <ReceivePanel active={activeTab === "receive"} onReceive={() => setReceiveOpen(true)} onActivate={() => setActivateTarget("counter")} />
-          <ReturnPanel active={activeTab === "return"} onReturn={() => setReturnOpen(true)} />
+          <ReceivePanel active={shows("receive")} onReceive={() => setReceiveOpen(true)} onActivate={() => setActivateTarget("counter")} />
+          <ReturnPanel active={shows("return")} onReturn={() => setReturnOpen(true)} />
         </main>
       )}
 
-      {appMode === "daily" && started && (
+      {appMode === "daily" && started && dayMode === "all" && (
         <div className="finish-bar">
           {manualMode && (
             <span className="manual-chip" title="Every total still calculates the same way">
@@ -392,10 +465,14 @@ function DailySpreadToggle({
   value,
   onChange,
   onBack,
+  dayMode,
+  onDayMode,
 }: {
   value: SpreadMode;
   onChange: (m: SpreadMode) => void;
   onBack: () => void;
+  dayMode: "steps" | "all";
+  onDayMode: (m: "steps" | "all") => void;
 }) {
   return (
     <div className="spread-toggle">
@@ -408,12 +485,32 @@ function DailySpreadToggle({
         &#8592; Back
       </button>
       <span className="spread-label">View</span>
-      <button className={value === "fit" ? "active" : ""} onClick={() => onChange("fit")} title="Reflow panels so nothing is cropped">
-        Fit to screen
+      {/* The sequence, or everything at once. Somebody who knows the job
+          cold should not be made to click Next five times. */}
+      <button
+        className={dayMode === "steps" ? "active" : ""}
+        onClick={() => onDayMode("steps")}
+        title="One step at a time, in order, ending on a check"
+      >
+        Step by step
       </button>
-      <button className={value === "wide" ? "active" : ""} onClick={() => onChange("wide")} title="All five panels in one row, scrolling sideways if needed">
-        Side by side
+      <button
+        className={dayMode === "all" ? "active" : ""}
+        onClick={() => onDayMode("all")}
+        title="Every panel on screen together"
+      >
+        All at once
       </button>
+      {dayMode === "all" && (
+        <>
+          <button className={value === "fit" ? "active" : ""} onClick={() => onChange("fit")} title="Reflow panels so nothing is cropped">
+            Fit to screen
+          </button>
+          <button className={value === "wide" ? "active" : ""} onClick={() => onChange("wide")} title="All five panels in one row, scrolling sideways if needed">
+            Side by side
+          </button>
+        </>
+      )}
     </div>
   );
 }

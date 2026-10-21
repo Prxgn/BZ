@@ -52,6 +52,7 @@ interface Sheet {
   checksBanked: number;
   checkCommission: number;
   checkOpeningOverride: number | null;
+  lotteryOverride: number | null;
   [denomination: string]: number | string | null;
 }
 
@@ -67,6 +68,7 @@ const BLANK: Sheet = {
   checksBanked: 0,
   checkCommission: 0,
   checkOpeningOverride: null,
+  lotteryOverride: null,
   ...Object.fromEntries([...BILLS, ...COINS].map(([k]) => [k, 0])),
 };
 
@@ -323,9 +325,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   }, [amounts, typed]);
   // Summed by the same helper Monthly, Report and Tax read, so what the
   // closing manager sees and what the month reports cannot drift apart.
+  // Typed wins. The Lottery screen is the right answer when it has been
+  // done and the data is to hand; it is not the right answer at a counter
+  // with no wifi, and a close-out that cannot be finished because one
+  // figure will not load gets done on paper instead.
+  const lotteryTyped = sheet.lotteryOverride !== null && sheet.lotteryOverride !== undefined;
+  const lotteryUsed = lotteryTyped ? Number(sheet.lotteryOverride) : lottery.total;
+
   const t = useMemo(
-    () => daySheetTotals(shown, live, { lottery: lottery.total, fuel: fuelSaleTotal(liveFuel) }),
-    [shown, live, lottery.total, liveFuel]
+    () => daySheetTotals(shown, live, { lottery: lotteryUsed, fuel: fuelSaleTotal(liveFuel) }),
+    [shown, live, lotteryUsed, liveFuel]
   );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
@@ -411,9 +420,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           <div className="cs-group">
             <div className="cs-grouphead">
               <span className="t">Lottery</span>
-              <span className="a">{money(lottery.total)}</span>
+              <span className="a">{money(lotteryUsed)}</span>
             </div>
-            <p className="cs-blurb">Taken from the Lottery screen</p>
+            <p className="cs-blurb">
+              {lotteryTyped ? "Typed in \u2014 the Lottery screen is being ignored" : "Taken from the Lottery screen"}
+            </p>
             <div className="field-row readonly">
               <label>Instant<span className="hint">net of prizes paid</span></label>
               <span className="row-value">{money(lottery.instant)}</span>
@@ -422,8 +433,28 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               <label>Online<span className="hint">net of prizes paid</span></label>
               <span className="row-value">{money(lottery.online)}</span>
             </div>
-            {lottery.total === 0 && (
-              <p className="footer-note">Nothing entered on the Lottery screen for this day yet.</p>
+            {/* A box you can always type into, so the day totals whether or
+                not the Lottery screen has been done or can be reached. */}
+            <NumRow
+              key={`${date}-lotteryOverride`}
+              label="Or type the figure"
+              value={lotteryTyped ? Number(sheet.lotteryOverride) : 0}
+              onSave={(v) => saveField("lotteryOverride", v || null)}
+              onLive={(v) => setSheet((x) => ({ ...x, lotteryOverride: v || null }))}
+            />
+            {lotteryTyped ? (
+              <button
+                className="btn btn-sm btn-ghost btn-block"
+                onClick={() => saveField("lotteryOverride", null)}
+              >
+                Go back to the Lottery screen&apos;s figure
+              </button>
+            ) : (
+              lottery.total === 0 && (
+                <p className="footer-note">
+                  Nothing on the Lottery screen for this day yet \u2014 type the figure above and the day still totals.
+                </p>
+              )
             )}
           </div>
 

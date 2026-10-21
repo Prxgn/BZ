@@ -206,6 +206,21 @@ export async function POST(request: Request) {
     }
   }
 
+  // Null clears the typed lottery figure and puts the day back on whatever
+  // the Lottery screen says.
+  if ("lotteryOverride" in body) {
+    const raw = body.lotteryOverride;
+    if (raw === null || raw === "") {
+      data.lotteryOverride = null as unknown as number;
+    } else {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < -MAX_AMOUNT || n > MAX_AMOUNT) {
+        return NextResponse.json({ error: "That figure is too large to be real." }, { status: 400 });
+      }
+      data.lotteryOverride = n;
+    }
+  }
+
   // Null clears a recount and puts the day back on the carried balance.
   if ("checkOpeningOverride" in body) {
     const raw = body.checkOpeningOverride;

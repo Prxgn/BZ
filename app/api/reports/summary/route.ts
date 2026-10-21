@@ -148,7 +148,10 @@ export async function GET(request: Request) {
       date,
       sales: t?.sales ?? 0,
       otherIncome: t?.otherIncome ?? 0,
-      lottery: (lotto?.instant ?? 0) + (lotto?.online ?? 0),
+      // A typed lottery figure wins here for the same reason it wins on the
+      // sheet: somebody looked at it. A day that read one way on the
+      // close-out and another on the month would be worse than either.
+      lottery: sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0),
       fuel: sheetFuelByDate.get(date) ?? 0,
       accountedFor: t?.accountedFor ?? 0,
       paidOut: t?.paidOut ?? 0,
@@ -159,8 +162,7 @@ export async function GET(request: Request) {
         (t?.paidOut ?? 0) -
         ((t?.sales ?? 0) +
           (t?.otherIncome ?? 0) +
-          (lotto?.instant ?? 0) +
-          (lotto?.online ?? 0) +
+          (sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0)) +
           (sheetFuelByDate.get(date) ?? 0)),
       safe: meta ? billTotal(meta as unknown as Record<string, number>) : 0,
       change: meta ? coinTotal(meta as unknown as Record<string, number>) : 0,

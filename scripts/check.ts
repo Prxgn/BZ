@@ -26,6 +26,7 @@ import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
+import { CLOSE_STEPS, closeDayCheck, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
   lotteryMonthReport,
   lotteryMonths,
@@ -2199,6 +2200,113 @@ section("Returned books");
 
   eq("no books at all is an empty list, not a crash",
      returnedBooks({ ...data, books: [] } as unknown as LotteryData).length, 0);
+}
+
+/* ---------------------------------------------------------
+   Closing a day, as a sequence.
+
+   Every piece of this existed already, as panels you could wander between
+   in any order with nothing to say what was next or when you were done. A
+   close-out is a procedure, not a dashboard.
+--------------------------------------------------------- */
+section("The close-out procedure");
+
+{
+  const bk = (over: Partial<LotteryBook>): LotteryBook =>
+    ({
+      bookNumber: "C1", gameNumber: "4001", gameName: "Alpha", price: 10, ticketCount: 60,
+      totalValue: 600, status: "counter", vendingMachine: null, slot: 1,
+      dateReceived: "2026-10-01", dateActivated: "2026-10-01", dateReturned: null,
+      dateSoldOut: null, returnValue: null, returnType: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+
+  const rep = (date: string, over: Record<string, number | null> = {}) =>
+    ({ date, grossSales: 0, cancels: 0, debits: 0, paysOnline: 0, paysInstant: 0,
+       couponCash: 0, discounts: 0, beginOverride: null, dayStarted: true,
+       receivedReported: null, activatedReported: null,
+       partialReturnReported: null, fullReturnReported: null, ...over });
+
+  const base = {
+    commissionRate: 0.05,
+    vendingMachines: 1,
+    books: [bk({ readings: { "2026-10-20": 12 } })],
+    reportsByDate: { "2026-10-20": rep("2026-10-20") },
+    settlements: [],
+    settlementWeeks: {},
+  } as unknown as LotteryData;
+
+  /* -----------------------------------------------------
+     A shop with no vending machine should not be walked through a vending
+     step every night to confirm it still has no vending machine.
+  ----------------------------------------------------- */
+  eq("a counter-only store skips vending", stepsFor(base).map((s) => s.id).includes("vending"), false);
+  eq("and still gets the rest", stepsFor(base).length, 5);
+  eq("it starts at the report", stepsFor(base)[0].id, "report");
+  eq("and finishes on the close", stepsFor(base)[stepsFor(base).length - 1].id, "close");
+
+  const withMachine = { ...base, vendingMachines: 2 } as unknown as LotteryData;
+  eq("a second machine brings the step back", stepsFor(withMachine).map((s) => s.id).includes("vending"), true);
+  const withVendingBook = {
+    ...base,
+    books: [...base.books, bk({ bookNumber: "V1", status: "vending", vendingMachine: 1 })],
+  } as unknown as LotteryData;
+  eq("so does a book sitting in one", stepsFor(withVendingBook).map((s) => s.id).includes("vending"), true);
+
+  // Every step says what it wants. A step that does not is a step somebody
+  // has to work out, which is the thing the sequence exists to stop.
+  for (const s of CLOSE_STEPS) {
+    eq(`${s.id} says what to do`, s.instruction.length > 10, true);
+    eq(`${s.id} has a label`, s.label.length > 0, true);
+  }
+
+  // Asking for a step that isn't there lands somewhere real rather than -1.
+  eq("a dropped step resolves to the start", stepIndex(stepsFor(base), "vending"), 0);
+  eq("and a present one resolves to itself", stepIndex(stepsFor(base), "counter"), 3);
+
+  /* -----------------------------------------------------
+     What the close step has to say.
+
+     A book nobody counted is indistinguishable from a book that sold
+     nothing, and the difference is real money. That is the whole reason
+     this check exists.
+  ----------------------------------------------------- */
+  const counted = closeDayCheck(base, "2026-10-20");
+  eq("a counted day is clean", counted.clean, true);
+  eq("with nothing outstanding", counted.missingReadings.length, 0);
+
+  const uncounted = {
+    ...base,
+    books: [bk({ readings: {} })],
+  } as unknown as LotteryData;
+  eq("a book nobody counted is named", closeDayCheck(uncounted, "2026-10-20").missingReadings.length, 1);
+  eq("and the day is not clean", closeDayCheck(uncounted, "2026-10-20").clean, false);
+
+  /* -----------------------------------------------------
+     A blank box is not a disagreement.
+
+     Somebody who has not got to a figure yet is in a different position
+     from somebody whose figure disagrees with the scan, and dressing the
+     first up as the second is how a warning stops being worth reading.
+  ----------------------------------------------------- */
+  eq("an untyped count raises nothing", closeDayCheck(base, "2026-10-20").mismatches.length, 0);
+
+  const saysTwo = {
+    ...base,
+    reportsByDate: { "2026-10-20": rep("2026-10-20", { receivedReported: 2 }) },
+  } as unknown as LotteryData;
+  const m = closeDayCheck(saysTwo, "2026-10-20").mismatches;
+  eq("a figure that disagrees is raised", m.length, 1);
+  eq("naming what disagrees", m[0].what, "Books received");
+  eq("what the paper says", m[0].reported, 2);
+  eq("and what was actually scanned", m[0].counted, 0);
+
+  // Agreeing is not a mismatch, and zero typed against zero counted agrees.
+  const saysZero = {
+    ...base,
+    reportsByDate: { "2026-10-20": rep("2026-10-20", { receivedReported: 0 }) },
+  } as unknown as LotteryData;
+  eq("a typed zero against nothing scanned agrees", closeDayCheck(saysZero, "2026-10-20").mismatches.length, 0);
+  eq("so that day is clean", closeDayCheck(saysZero, "2026-10-20").clean, true);
 }
 
 /* ---------------------------------------------------------
