@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { money, useCollection, type Row } from "./common";
 import { TankGauge } from "./charts";
 import {
-  FUEL_GRADES,
+  TANK_GRADES,
   deliveryTotals,
   gradeName,
   lastCostPerGallon,
@@ -49,7 +49,9 @@ const gal = (n: number) => Math.round(n).toLocaleString();
 const perGal = (n: number | null) => (n === null ? "—" : `$${n.toFixed(4)}`);
 
 function blankLines(): Line[] {
-  return FUEL_GRADES.map(([grade]) => ({ grade, grossGallons: 0, netGallons: 0, amount: 0, taxFreight: 0 }));
+  // Tank grades only. A tanker drops what a tank can hold, and no tanker
+  // drops mid grade — the dispenser makes that out of the other two.
+  return TANK_GRADES.map(([grade]) => ({ grade, grossGallons: 0, netGallons: 0, amount: 0, taxFreight: 0 }));
 }
 
 /* ---------------------------------------------------------
@@ -96,7 +98,7 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
 
   const costByGrade = useMemo(() => {
     const m = new Map<string, { perGallon: number; date: string }>();
-    for (const [grade] of FUEL_GRADES) {
+    for (const [grade] of TANK_GRADES) {
       const c = lastCostPerGallon(history, grade);
       if (c) m.set(grade, c);
     }
@@ -313,7 +315,11 @@ function DeliveryForm({
     const base = blankLines();
     for (const l of existing?.lines ?? []) {
       const slot = base.find((b) => b.grade === l.grade);
+      // A grade the form no longer offers still gets a row of its own. Mid
+      // grade stopped being a delivery line here, and dropping a saved one
+      // on sight would quietly delete it the next time somebody pressed save.
       if (slot) Object.assign(slot, l);
+      else base.push({ ...l });
     }
     return base;
   });

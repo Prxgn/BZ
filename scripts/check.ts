@@ -36,7 +36,8 @@ import {
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
-import { deliveryTotals, gradeName, lastCostPerGallon, lineFigures, paymentGap } from "../lib/modules/fuel";
+import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
+  MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
@@ -2623,6 +2624,67 @@ section("Fuel deliveries");
     { date: "2026-09-10", lines: [{ grade: "REG", grossGallons: 5000, netGallons: 5000, amount: 19000, taxFreight: 0 }] },
   ];
   eq("an empty line does not become the latest price", lastCostPerGallon(zero, "REG")?.date, "2026-09-10");
+
+  /* -----------------------------------------------------
+     Mid grade comes out of a dispenser, not out of the ground.
+
+     It is blended at the pump from the regular and premium tanks, so a
+     forecourt selling three gasolines still holds two. Offering a mid-grade
+     tank to stick, or a mid-grade line on a bill of lading, is offering to
+     record a figure that cannot be true. The pump still sells it, which is
+     why only the buy side is cut back.
+  ----------------------------------------------------- */
+  eq("mid grade is still something you can sell", FUEL_GRADES.some(([g]) => g === "MID"), true);
+  eq("but never something you can stock", TANK_GRADES.some(([g]) => g === "MID"), false);
+  eq("the tanks are regular, premium and diesel", TANK_GRADES.map(([g]) => g), ["REG", "PRE", "DSL"]);
+
+  // 87 / 89 / 93 blends straight: (89 - 87) / (93 - 87).
+  eq("a mid gallon is a third premium", to6(MID_PREMIUM_SHARE), to6(1 / 3));
+  eq("so 300 mid gallons came out of regular", to6(midDraw(300).REG), 200);
+  eq("and out of premium", to6(midDraw(300).PRE), 100);
+  eq("and the two halves put the gallons back", to6(midDraw(417.5).REG + midDraw(417.5).PRE), 417.5);
+
+  // $3.00 regular and $3.60 premium make a $3.20 mid.
+  eq("a blended gallon costs what its parts cost", to6(midCostPerGallon(3, 3.6)), 3.2);
+  eq("half a blend priced is not a price", midCostPerGallon(3, null), null);
+  eq("either half", midCostPerGallon(null, 3.6), null);
+
+  /* -----------------------------------------------------
+     Gallons are not a cost.
+
+     Onestop's 8 Oct drop was keyed as 8,500 gallons with no dollars on it,
+     which is what happens while the bill of lading is still in the truck.
+     Dividing that out gave $0.00 a gallon — not "unknown", a real zero —
+     and $0.00 a gallon turned every dollar of fuel on the forecourt into
+     gross profit. $121,673.51 of it, on one store, in one month.
+  ----------------------------------------------------- */
+  eq("a priced delivery has a cost per gallon", to6(costPerGallonDelivered(34000, 8500)), 4);
+  eq("gallons with no dollars on them have none", costPerGallonDelivered(0, 8500), null);
+  eq("and neither do dollars with no gallons", costPerGallonDelivered(34000, 0), null);
+  eq("nor a credit note", costPerGallonDelivered(-100, 8500), null);
+
+  // The month costs the gallons it pumped, and a store with no register
+  // feed pumps them onto the close-out sheet.
+  {
+    const summary = readFileSync(join(findRoot(), "app/api/reports/summary/route.ts"), "utf8");
+    eq("fuel gallons sold count the close-out sheet, not just the register",
+       /fuelGallonsSold = sum\(daily\.map\(\(d\) => d\.fuelGallons\)\)/.test(summary), true);
+    eq("and the sheet's gallons win the same way its money does",
+       /entered\(sheetFuelGalByDate\.get\(date\), posGallons\)/.test(summary), true);
+    eq("the cost basis asks what the fuel cost, not whether it arrived",
+       /costPerGallonDelivered\(fuelCost, fuelGallonsIn\)/.test(summary), true);
+
+    const month = readFileSync(join(findRoot(), "app/api/reports/fuel-month/route.ts"), "utf8");
+    eq("a delivered grade with no tank still carries its cost",
+       /for \(const grade of buyByGrade\.keys\(\)\)/.test(month), true);
+
+    const form = readFileSync(join(findRoot(), "components/modules/FuelDelivery.tsx"), "utf8");
+    eq("the delivery form offers tank grades only", /TANK_GRADES\.map/.test(form), true);
+    eq("and keeps a saved grade it no longer offers", /else base\.push/.test(form), true);
+
+    const setup = readFileSync(join(findRoot(), "components/modules/ShiftModule.tsx"), "utf8");
+    eq("the tank picker offers tank grades only", /TANK_GRADES\.map/.test(setup), true);
+  }
 
   /* -----------------------------------------------------
      The header roll-up is derived, never accepted.

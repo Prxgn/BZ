@@ -16,6 +16,59 @@ export const FUEL_GRADES = [
 
 export type FuelGrade = (typeof FUEL_GRADES)[number][0];
 
+/**
+ * The grades that live in the ground.
+ *
+ * Mid grade is not one of them. It is blended at the dispenser out of the
+ * regular and premium tanks, so a forecourt selling three gasolines still
+ * holds two: a mid-grade tank and a mid-grade line on a bill of lading are
+ * both figures that cannot be true. The pump still SELLS mid, which is why
+ * the sale side keeps all four and only the buy side is cut back.
+ */
+export const TANK_GRADES = FUEL_GRADES.filter(([g]) => g !== "MID");
+
+/**
+ * The premium share of a blended mid-grade gallon.
+ *
+ * Octane blends straight, so the share follows from the three numbers on the
+ * island: at 87 / 89 / 93 it is (89 - 87) / (93 - 87) = one third premium to
+ * two thirds regular. A store posting 91 premium instead blends half and
+ * half, which is the one thing to change here if the island says 91.
+ */
+export const MID_PREMIUM_SHARE = (89 - 87) / (93 - 87);
+
+/**
+ * Cost per gallon delivered, or null when nobody has said what it cost.
+ *
+ * Gallons are not a cost. A drop keyed as 8,500 gallons with no dollars on
+ * it — which is how a delivery gets entered while the bill of lading is
+ * still in the truck — divides out to $0.00 a gallon, and $0.00 a gallon
+ * turns every dollar of fuel on the forecourt into profit. The question is
+ * never whether fuel arrived; it is whether anybody has said what it cost.
+ */
+export function costPerGallonDelivered(cost: number, gallons: number): number | null {
+  const c = Number(cost) || 0;
+  const g = Number(gallons) || 0;
+  if (g <= 0 || c <= 0) return null;
+  return c / g;
+}
+
+/** Which tanks a mid-grade gallon actually came out of. */
+export function midDraw(gallons: number): { REG: number; PRE: number } {
+  const g = Number(gallons) || 0;
+  const pre = g * MID_PREMIUM_SHARE;
+  return { REG: g - pre, PRE: pre };
+}
+
+/**
+ * What a blended gallon of mid grade cost, from what its two parts cost.
+ * Null unless both parts have a cost — half a blend priced is not a price.
+ */
+export function midCostPerGallon(reg: number | null, pre: number | null): number | null {
+  if (reg === null || pre === null) return null;
+  return reg * (1 - MID_PREMIUM_SHARE) + pre * MID_PREMIUM_SHARE;
+}
+
 export function gradeName(grade: string): string {
   return FUEL_GRADES.find(([g]) => g === grade)?.[1] ?? grade;
 }

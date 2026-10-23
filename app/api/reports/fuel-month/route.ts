@@ -87,25 +87,35 @@ export async function GET(request: Request) {
     }
   >();
 
+  const emptyGrade = (grade: string) => ({
+    grade,
+    tanks: [] as number[],
+    capacity: 0,
+    opening: 0,
+    delivered: 0,
+    sold: 0,
+    actual: null as number | null,
+    variance: 0,
+    boughtGallons: 0,
+    boughtCost: 0,
+    costPerGallon: null as number | null,
+    soldAtCost: null as number | null,
+    days: [] as { date: string; opening: number; delivered: number; sold: number; actual: number; variance: number }[],
+  });
+
   for (const t of tanks) {
-    const g = grades.get(t.grade) ?? {
-      grade: t.grade,
-      tanks: [],
-      capacity: 0,
-      opening: 0,
-      delivered: 0,
-      sold: 0,
-      actual: null,
-      variance: 0,
-      boughtGallons: 0,
-      boughtCost: 0,
-      costPerGallon: null,
-      soldAtCost: null,
-      days: [],
-    };
+    const g = grades.get(t.grade) ?? emptyGrade(t.grade);
     g.tanks.push(t.tankNumber);
     g.capacity += t.capacity;
     grades.set(t.grade, g);
+  }
+
+  // A grade that was delivered but has no tank behind it still cost money.
+  // Building this list out of the tanks alone is how an itemised month
+  // quietly loses a line: the header keeps counting the gallons and the
+  // cost attaches to nothing, so every other grade's margin reads wide.
+  for (const grade of buyByGrade.keys()) {
+    if (!grades.has(grade)) grades.set(grade, emptyGrade(grade));
   }
 
   const dayKey = new Map<string, Map<string, { date: string; opening: number; delivered: number; sold: number; actual: number; variance: number }>>();

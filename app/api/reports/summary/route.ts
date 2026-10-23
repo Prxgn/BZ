@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, type SheetLine } from "@/lib/modules/daySheet";
+import { costPerGallonDelivered } from "@/lib/modules/fuel";
 
 // Monthly, Report, and Inventory are all the same question asked over
 // different windows — "what happened between these two dates" — so they share
@@ -105,10 +106,14 @@ export async function GET(request: Request) {
   );
   const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
 
-  // Fuel keyed on the close-out, by day.
+  // Fuel keyed on the close-out, by day — money and gallons both. The
+  // gallons used to be thrown away here, which left every store that enters
+  // fuel by hand with nothing to cost its fuel against.
   const sheetFuelByDate = new Map<string, number>();
+  const sheetFuelGalByDate = new Map<string, number>();
   for (const f of sheetFuel) {
     sheetFuelByDate.set(f.date, (sheetFuelByDate.get(f.date) ?? 0) + fuelSaleTotal([f]));
+    sheetFuelGalByDate.set(f.date, (sheetFuelGalByDate.get(f.date) ?? 0) + (Number(f.gallons) || 0));
   }
 
   /* -------------------------------------------------------
@@ -249,6 +254,11 @@ export async function GET(request: Request) {
       // The close-out's own fuel wins, for the same reason its sales do:
       // somebody read it off the pump report and signed for it.
       const fuelSale = entered(sheetFuelByDate.get(date), entered(s?.fuelSales, posFuel));
+      // Gallons follow the money. Costing fuel needs both, and reading the
+      // sale off the close-out while reading the gallons off a register feed
+      // that isn't there is how a month of fuel ends up with no cost at all.
+      const posGallons = pos ? pos.fuel.reduce((a, f) => a + f.gallons, 0) : 0;
+      const fuelGallons = entered(sheetFuelGalByDate.get(date), posGallons);
       const tax = entered(s?.salesTax, pos?.taxTotal ?? 0);
       const customers = sheetMetaByDate.get(date)?.customerCount || s?.customerCount || pos?.customerCount || 0;
       const dayPurchase = sum(
@@ -259,6 +269,7 @@ export async function GET(request: Request) {
         date,
         insideSales: inside,
         fuelSales: fuelSale,
+        fuelGallons,
         salesTax: tax,
         customerCount: customers,
         purchaseCost: dayPurchase,
@@ -333,8 +344,8 @@ export async function GET(request: Request) {
   // Fuel is the same problem in gallons. Cost per gallon delivered, applied to
   // gallons actually pumped — not the whole cost of a 8,000-gallon drop landing
   // on the day it arrived.
-  const fuelGallonsSold = sum(posDays.flatMap((d) => d.fuel.map((f) => f.gallons)));
-  const fuelCostPerGallon = fuelGallonsIn > 0 ? fuelCost / fuelGallonsIn : null;
+  const fuelGallonsSold = sum(daily.map((d) => d.fuelGallons));
+  const fuelCostPerGallon = costPerGallonDelivered(fuelCost, fuelGallonsIn);
   const fuelCogs = fuelCostPerGallon !== null ? fuelGallonsSold * fuelCostPerGallon : 0;
   // With no delivery recorded there's no cost basis, and calling the whole of
   // fuel sales profit would be a lie in the store's favour. Report zero and

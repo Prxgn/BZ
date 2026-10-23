@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { TANK_GRADES } from "@/lib/modules/fuel";
 
 /* ---------------------------------------------------------
    Shifts — cash reconciliation per cashier, per shift.
@@ -328,12 +329,9 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
               key: "grade",
               label: "Grade",
               type: "select",
-              options: [
-                { value: "REG", label: "Regular" },
-                { value: "MID", label: "Mid grade" },
-                { value: "PRE", label: "Premium" },
-                { value: "DSL", label: "Diesel" },
-              ],
+              // No mid grade: it is blended at the dispenser from the
+              // regular and premium tanks, so there is no mid tank to stick.
+              options: TANK_GRADES.map(([value, label]) => ({ value, label })),
             },
             { key: "capacity", label: "Capacity (gal)", type: "number" },
           ]}
