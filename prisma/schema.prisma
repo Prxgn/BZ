@@ -271,6 +271,19 @@ model DailyReport {
 
   dayStarted Boolean @default(false)
 
+  /**
+   * When somebody went through this day and closed it.
+   *
+   * "Started" was the only thing recorded, so a finished day looked exactly
+   * like a day somebody opened and walked away from — and the screen went
+   * on offering to start a day that was done hours ago.
+   *
+   * Closing does not lock anything. The day stays editable; this only
+   * records that it was gone through, which is the difference between a
+   * day you still have to do and one you already did.
+   */
+  closedAt DateTime?
+
   @@unique([storeId, date])
 }
 

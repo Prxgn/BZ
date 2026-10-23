@@ -49,6 +49,9 @@ export interface DailyReportRow {
   fullReturnReported: number | null;
   partialReturnReported: number | null;
   dayStarted: boolean;
+  /** ISO timestamp of when the day was closed, or null if it has not been.
+      Closing locks nothing — it records that somebody went through it. */
+  closedAt?: string | null;
 }
 
 export interface SettlementAdjustmentRow {
@@ -119,5 +122,6 @@ export function emptyReport(date: string): DailyReportRow {
     fullReturnReported: null,
     partialReturnReported: null,
     dayStarted: false,
+    closedAt: null,
   };
 }

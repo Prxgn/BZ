@@ -67,6 +67,34 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     [guarded]
   );
 
+  /**
+   * Record that somebody went through this day.
+   *
+   * Nothing is locked by it — the day stays editable, and it can be
+   * re-opened. It is the difference between a day you still have to do and
+   * one you already did, which is a difference the screen could not make
+   * before because only "started" was ever written down.
+   */
+  const closeDay = useCallback(
+    (date: string, closed = true) =>
+      guarded(async () => {
+        await api.saveReport(date, {}, true, closed);
+        setData((d) => ({
+          ...d,
+          reportsByDate: {
+            ...d.reportsByDate,
+            [date]: {
+              ...(d.reportsByDate[date] || emptyReportLocal(date)),
+              dayStarted: true,
+              closedAt: closed ? new Date().toISOString() : null,
+            },
+          },
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
   const setReading = useCallback(
     (bookNumber: string, date: string, endCount: number | null) =>
       guarded(async () => {
@@ -366,6 +394,7 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     data,
     setReportField,
     startDay,
+    closeDay,
     setReading,
     receiveBook,
     learnScanLayout,

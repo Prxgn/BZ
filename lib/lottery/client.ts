@@ -27,9 +27,14 @@ export function fetchBootstrap() {
 export function saveReport(
   date: string,
   patch: Record<string, number | null>,
-  dayStarted?: boolean
+  dayStarted?: boolean,
+  /** true records the close, false re-opens a day closed by mistake. */
+  closed?: boolean
 ) {
-  return api("/api/lottery/report", { method: "POST", body: JSON.stringify({ date, patch, dayStarted }) });
+  return api("/api/lottery/report", {
+    method: "POST",
+    body: JSON.stringify({ date, patch, dayStarted, closed }),
+  });
 }
 
 export function receiveBook(input: {

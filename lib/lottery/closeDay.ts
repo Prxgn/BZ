@@ -76,6 +76,9 @@ export function dayHasWork(data: LotteryData, date: string): boolean {
   const rep = data.reportsByDate?.[date];
   if (rep) {
     if (rep.dayStarted) return true;
+    // A day somebody closed is the most finished a day gets. Offering to
+    // start it is the one thing the screen must never do.
+    if (rep.closedAt) return true;
     // Any figure typed off the terminal report.
     const money = [rep.grossSales, rep.cancels, rep.debits, rep.paysOnline, rep.couponCash, rep.discounts, rep.paysInstant];
     if (money.some((v) => (Number(v) || 0) !== 0)) return true;

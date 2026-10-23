@@ -71,6 +71,13 @@ export async function POST(request: Request) {
     }
   }
   if (body?.dayStarted === true) data.dayStarted = true;
+  // Closing records that somebody went through the day. It locks nothing,
+  // and it can be undone — a day closed by mistake has to be re-openable.
+  if (body?.closed === true) {
+    data.closedAt = new Date() as unknown as number;
+    data.dayStarted = true;
+  }
+  if (body?.closed === false) data.closedAt = null as unknown as number;
 
   const report = await prisma.dailyReport.upsert({
     where: { storeId_date: { storeId: session.storeId, date } },

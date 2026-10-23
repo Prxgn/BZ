@@ -2220,9 +2220,10 @@ section("The close-out procedure");
       dateSoldOut: null, returnValue: null, returnType: null, readings: {}, ...over,
     }) as unknown as LotteryBook;
 
-  const rep = (date: string, over: Record<string, number | boolean | null> = {}) =>
+  const rep = (date: string, over: Record<string, number | string | boolean | null> = {}) =>
     ({ date, grossSales: 0, cancels: 0, debits: 0, paysOnline: 0, paysInstant: 0,
        couponCash: 0, discounts: 0, beginOverride: null, dayStarted: false,
+       closedAt: null,
        receivedReported: null, activatedReported: null,
        partialReturnReported: null, fullReturnReported: null, ...over });
 
@@ -2311,6 +2312,40 @@ section("The close-out procedure");
     reportsByDate: { "2026-10-20": rep("2026-10-20", { dayStarted: true }) },
   } as unknown as LotteryData;
   eq("a day somebody opened and left is work", dayHasWork(opened, "2026-10-20"), true);
+
+  /* -----------------------------------------------------
+     A closed day is the most finished a day gets.
+
+     Offering to START it is the one thing the screen must never do, and
+     "started" alone could not tell: a day keyed, closed and reloaded came
+     back looking new unless the flag happened to be set.
+  ----------------------------------------------------- */
+  const shut = {
+    ...empty,
+    reportsByDate: { "2026-10-20": rep("2026-10-20", { closedAt: "2026-10-20T21:06:00.000Z" }) },
+  } as unknown as LotteryData;
+  eq("a closed day is never new", dayHasWork(shut, "2026-10-20"), true);
+  eq("closing one day does not touch the next", dayHasWork(shut, "2026-10-21"), false);
+
+  // The close has to survive the round trip, or the band never shows again.
+  {
+    const ser = readFileSync(join(findRoot(), "lib/lottery/serialize.ts"), "utf8");
+    eq("the report row carries closedAt out of the database",
+       /closedAt:\s*r\.closedAt/.test(ser), true);
+
+    const route = readFileSync(join(findRoot(), "app/api/lottery/report/route.ts"), "utf8");
+    eq("closing stamps a time", /closed === true/.test(route), true);
+    eq("and re-opening clears it", /closed === false/.test(route), true);
+
+    const store = readFileSync(join(findRoot(), "lib/lottery/store.ts"), "utf8");
+    eq("the store sends the close to the server", /saveReport\(date, \{\}, true, closed\)/.test(store), true);
+    eq("and hands closeDay to the screen", /\n    closeDay,/.test(store), true);
+
+    const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+    eq("the close step records the close rather than only toasting",
+       /actions\.closeDay\(selectedDate\)/.test(app), true);
+    eq("and a closed day says so", /day-closed/.test(app), true);
+  }
 
   /* -----------------------------------------------------
      What the close step has to say.

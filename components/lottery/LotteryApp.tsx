@@ -164,6 +164,14 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
    */
   const started = (isDayStarted(data, selectedDate) || dayHasWork(data, selectedDate)) && !forceLanding;
 
+  // When somebody went through this day. The clock, not the date: the date is
+  // already on the strip, and what you want to know is whether this was done
+  // tonight or left to the morning.
+  const closedAt = data.reportsByDate?.[selectedDate]?.closedAt ?? null;
+  const closedTime = closedAt
+    ? new Date(closedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+
   // A scan always belongs to the Selling rows, so bring them forward. On a
   // desktop every panel is visible at once and this changes nothing; on a
   // narrow screen it's the difference between seeing the result and not.
@@ -253,6 +261,16 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         />
       )}
 
+      {appMode === "daily" && started && dayMode === "all" && closedAt && (
+        <div className="day-closed">
+          <span className="k">Closed {closedTime}</span>
+          <span className="s">Nothing is locked — change anything on this page and it saves as normal.</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => actions.closeDay(selectedDate, false)}>
+            Re-open
+          </button>
+        </div>
+      )}
+
       {appMode === "daily" && started && dayMode === "steps" && stepId !== "close" && (
         <StepBar
           step={steps[at]}
@@ -278,10 +296,24 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
               cashBalance={onlineNetForDate(data, selectedDate) + instantSalesTodayTotal(data, selectedDate)}
               onGoTo={goToStep}
               closing={closing}
-              onClose={() => {
+              onClose={async () => {
                 setClosing(true);
-                setFinishOpen(true);
-                setClosing(false);
+                try {
+                  // Missing readings are the one thing worth settling before
+                  // the day is written down as done, so that question still
+                  // gets asked — but the close itself is recorded either way.
+                  if (closeDayCheck(data, selectedDate).missingReadings.length > 0) {
+                    setFinishOpen(true);
+                    return;
+                  }
+                  const ok = await actions.closeDay(selectedDate);
+                  if (ok) {
+                    setDayMode("all");
+                    showToast("Day closed");
+                  }
+                } finally {
+                  setClosing(false);
+                }
               }}
             />
           )}
@@ -323,9 +355,11 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           setFinishOpen(false);
           setActiveTab("counter");
         }}
-        onFinish={() => {
+        onFinish={async () => {
           setFinishOpen(false);
-          showToast("Day finished");
+          const ok = await actions.closeDay(selectedDate);
+          setDayMode("all");
+          if (ok) showToast("Day closed");
         }}
       />
 
