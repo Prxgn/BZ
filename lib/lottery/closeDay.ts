@@ -58,6 +58,45 @@ export function stepIndex(steps: Step[], id: StepId): number {
   return i < 0 ? 0 : i;
 }
 
+/**
+ * Has anything at all happened on this day?
+ *
+ * "Start End of Day" means a day with nothing on it. The flag alone was
+ * never enough to tell: a day can carry readings, typed report figures or
+ * books received without anybody having pressed the button, and offering to
+ * START a day that already has an afternoon's work in it reads as an app
+ * that has not been paying attention.
+ *
+ * Deliberately generous about what counts. The cost of treating a day with
+ * one stray figure as "in progress" is one extra click on Back; the cost of
+ * treating a day with real work on it as new is a screen that offers to
+ * begin something already half done.
+ */
+export function dayHasWork(data: LotteryData, date: string): boolean {
+  const rep = data.reportsByDate?.[date];
+  if (rep) {
+    if (rep.dayStarted) return true;
+    // Any figure typed off the terminal report.
+    const money = [rep.grossSales, rep.cancels, rep.debits, rep.paysOnline, rep.couponCash, rep.discounts, rep.paysInstant];
+    if (money.some((v) => (Number(v) || 0) !== 0)) return true;
+    // A begin that somebody counted, including a counted zero.
+    if (rep.beginOverride !== null && rep.beginOverride !== undefined) return true;
+    // Book counts off the paper, including a typed zero — typing 0 is still
+    // somebody saying "none", which is work.
+    const counts = [rep.receivedReported, rep.activatedReported, rep.partialReturnReported, rep.fullReturnReported];
+    if (counts.some((v) => v !== null && v !== undefined)) return true;
+  }
+
+  return data.books.some(
+    (b) =>
+      b.readings?.[date] !== undefined ||
+      b.dateReceived === date ||
+      b.dateActivated === date ||
+      b.dateReturned === date ||
+      b.dateSoldOut === date
+  );
+}
+
 /** One figure off the paper report against what the app counted. */
 export interface CountMismatch {
   what: string;

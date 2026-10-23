@@ -26,7 +26,7 @@ import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
-import { CLOSE_STEPS, closeDayCheck, stepIndex, stepsFor } from "../lib/lottery/closeDay";
+import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
   lotteryMonthReport,
   lotteryMonths,
@@ -2220,9 +2220,9 @@ section("The close-out procedure");
       dateSoldOut: null, returnValue: null, returnType: null, readings: {}, ...over,
     }) as unknown as LotteryBook;
 
-  const rep = (date: string, over: Record<string, number | null> = {}) =>
+  const rep = (date: string, over: Record<string, number | boolean | null> = {}) =>
     ({ date, grossSales: 0, cancels: 0, debits: 0, paysOnline: 0, paysInstant: 0,
-       couponCash: 0, discounts: 0, beginOverride: null, dayStarted: true,
+       couponCash: 0, discounts: 0, beginOverride: null, dayStarted: false,
        receivedReported: null, activatedReported: null,
        partialReturnReported: null, fullReturnReported: null, ...over });
 
@@ -2262,6 +2262,55 @@ section("The close-out procedure");
   // Asking for a step that isn't there lands somewhere real rather than -1.
   eq("a dropped step resolves to the start", stepIndex(stepsFor(base), "vending"), 0);
   eq("and a present one resolves to itself", stepIndex(stepsFor(base), "counter"), 3);
+
+  /* -----------------------------------------------------
+     "Start End of Day" means a day with nothing on it.
+
+     The flag alone was never enough to tell. A day can carry readings,
+     typed report figures or books received without anybody having pressed
+     the button, and offering to START a day with an afternoon's work in it
+     reads as an app that has not been paying attention.
+  ----------------------------------------------------- */
+  const empty = {
+    ...base,
+    books: [bk({ readings: {} })],
+    reportsByDate: {},
+  } as unknown as LotteryData;
+  eq("a day with nothing on it is new", dayHasWork(empty, "2026-10-20"), false);
+  eq("and so is one whose report row is all zeroes",
+     dayHasWork({ ...empty, reportsByDate: { "2026-10-20": rep("2026-10-20") } } as unknown as LotteryData, "2026-10-20"),
+     false);
+
+  // A reading is work.
+  eq("a reading filed that day is work", dayHasWork(base, "2026-10-20"), true);
+  eq("but not on a different day", dayHasWork(base, "2026-10-19"), false);
+
+  // So is anything typed off the terminal report.
+  const withFigure = { ...empty, reportsByDate: { "2026-10-20": rep("2026-10-20", { grossSales: 40 }) } } as unknown as LotteryData;
+  eq("a figure typed off the report is work", dayHasWork(withFigure, "2026-10-20"), true);
+
+  // A typed zero is somebody saying "none", which is still somebody having
+  // looked — different from a box nobody has touched.
+  const typedNone = { ...empty, reportsByDate: { "2026-10-20": rep("2026-10-20", { receivedReported: 0 }) } } as unknown as LotteryData;
+  eq("a typed zero count is work", dayHasWork(typedNone, "2026-10-20"), true);
+  const countedBegin = { ...empty, reportsByDate: { "2026-10-20": rep("2026-10-20", { beginOverride: 0 }) } } as unknown as LotteryData;
+  eq("and so is a counted begin of zero", dayHasWork(countedBegin, "2026-10-20"), true);
+
+  // And so is anything that happened to a book.
+  for (const field of ["dateReceived", "dateActivated", "dateReturned", "dateSoldOut"] as const) {
+    const moved = {
+      ...empty,
+      books: [bk({ readings: {}, dateReceived: null, dateActivated: null, [field]: "2026-10-20" } as unknown as Partial<LotteryBook>)],
+    } as unknown as LotteryData;
+    eq(`a book with ${field} on that day is work`, dayHasWork(moved, "2026-10-20"), true);
+  }
+
+  // The flag still counts on its own, for a day somebody opened and left.
+  const opened = {
+    ...empty,
+    reportsByDate: { "2026-10-20": rep("2026-10-20", { dayStarted: true }) },
+  } as unknown as LotteryData;
+  eq("a day somebody opened and left is work", dayHasWork(opened, "2026-10-20"), true);
 
   /* -----------------------------------------------------
      What the close step has to say.

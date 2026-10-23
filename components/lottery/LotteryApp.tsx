@@ -14,7 +14,7 @@ import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
 import { ConfirmModal, Overlay, Toast } from "./primitives";
 import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTodayTotal, onlineNetForDate, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
-import { closeDayCheck, stepsFor, type StepId } from "@/lib/lottery/closeDay";
+import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
@@ -155,7 +155,14 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
     openReturn: () => setReturnOpen(true),
   };
 
-  const started = isDayStarted(data, selectedDate) && !forceLanding;
+  /*
+   * A day only gets the "Start End of Day" screen when there is genuinely
+   * nothing on it. The flag alone was never enough: a day can carry
+   * readings, typed report figures or books received without anybody having
+   * pressed the button, and offering to START a day with an afternoon's
+   * work already in it reads as an app that has not been paying attention.
+   */
+  const started = (isDayStarted(data, selectedDate) || dayHasWork(data, selectedDate)) && !forceLanding;
 
   // A scan always belongs to the Selling rows, so bring them forward. On a
   // desktop every panel is visible at once and this changes nothing; on a
