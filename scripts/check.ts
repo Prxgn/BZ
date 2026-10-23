@@ -2310,6 +2310,46 @@ section("The close-out procedure");
 }
 
 /* ---------------------------------------------------------
+   The sequence belongs to closing a day, not to looking at one.
+
+   It shipped defaulting to the wizard with nothing resetting it on a date
+   change, so every started day opened as a close-out procedure — including
+   one from weeks ago somebody only wanted to read, parked on whichever
+   step they last touched. Three source facts, each of which on its own
+   brings that back.
+--------------------------------------------------------- */
+section("Sequence scope");
+
+{
+  const app = readFileSync("components/lottery/LotteryApp.tsx", "utf8");
+
+  // Review is the default. The wizard is something you enter on purpose.
+  eq("the day opens in review, not the wizard", /useState<"steps" \| "all">\("all"\)/.test(app), true);
+
+  // Changing the date drops out of it, and back to the first step — a
+  // half-walked close-out must not follow you to another day.
+  const dateChange = app.slice(app.indexOf("const setSelectedDate"), app.indexOf("const setSelectedDate") + 900);
+  eq("the date change was found to check", dateChange.length > 200, true);
+  eq("moving day leaves the sequence", dateChange.includes('setDayMode("all")'), true);
+  eq("and resets it to the first step", dateChange.includes('setStepId("report")'), true);
+
+  // Start End of Day is what enters it. If nothing calls this, the button
+  // stops meaning what it says.
+  eq("there is a way to enter the sequence", app.includes("const enterSequence"), true);
+  // Both ways into a day enter it — with a scanner, and by hand. If
+  // neither did, the button would stop meaning what it says.
+  const onStart = app.slice(app.indexOf("onStart={() =>"), app.indexOf("onReceive={() =>"));
+  eq("the start handlers were found to check", onStart.length > 100, true);
+  eq("starting the day enters the sequence", onStart.includes('enterSequence("report")'), true);
+  // Leaving the landing is part of entering. Without it, Back then "Carry
+  // on with the day" was a dead button on an already-started day, because
+  // startDay is a no-op there and nothing else moved.
+  const enter = app.slice(app.indexOf("const enterSequence"), app.indexOf("const goToStep"));
+  eq("entering the sequence leaves the landing", enter.includes("setForceLanding(false)"), true);
+  eq("and so does entering it by hand", onStart.includes('enterSequence("counter")'), true);
+}
+
+/* ---------------------------------------------------------
    Keying an invoice.
 
    Almost nothing on a purchase form should have to be typed twice: cost and

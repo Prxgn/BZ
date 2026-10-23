@@ -32,7 +32,16 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
      time; "all" is the old everything-at-once view, kept because somebody
      who knows the job cold should not be made to click Next five times.
   ------------------------------------------------------- */
-  const [dayMode, setDayMode] = useState<"steps" | "all">("steps");
+  /*
+   * Review by default, NOT the sequence.
+   *
+   * This defaulted to "steps" and nothing reset it when the date changed,
+   * so every started day opened as a close-out procedure — including one
+   * from three weeks ago somebody only wanted to look at, parked on
+   * whichever step they last touched. The sequence is the act of closing a
+   * day. Looking at a day is not closing it.
+   */
+  const [dayMode, setDayMode] = useState<"steps" | "all">("all");
   const [stepId, setStepId] = useState<StepId>("report");
   const [visited, setVisited] = useState<Set<StepId>>(() => new Set<StepId>(["report"]));
   const [closing, setClosing] = useState(false);
@@ -90,6 +99,19 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   // The steps this store actually has, and where in them we are.
   const steps = useMemo(() => stepsFor(data), [data]);
   const at = Math.max(0, steps.findIndex((x: { id: StepId }) => x.id === stepId));
+  /** Enter the close-out sequence at a given step. Pressing Start End of
+      Day is the only thing that does this — a scan or a date change leaves
+      you reviewing, which is what you were doing. */
+  const enterSequence = useCallback((id: StepId) => {
+    // Leaving the landing is part of entering the sequence. Without this,
+    // Back then "Carry on with the day" was a dead button: startDay is a
+    // no-op on a day already started, so nothing moved.
+    setForceLanding(false);
+    setDayMode("steps");
+    setStepId(id);
+    setVisited(new Set<StepId>([id]));
+  }, []);
+
   const goToStep = useCallback((id: StepId) => {
     setStepId(id);
     setVisited((v) => new Set(v).add(id));
@@ -110,6 +132,12 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
       if (capped !== d) showToast("That day hasn't happened yet");
       setSelectedDateRaw(capped);
       setForceLanding(false);
+      // Moving to another day leaves the sequence. Carrying a half-walked
+      // close-out across to a different date is how it ended up looking
+      // like every day was mid-close forever.
+      setDayMode("all");
+      setStepId("report");
+      setVisited(new Set<StepId>(["report"]));
     },
     [showToast]
   );
@@ -183,11 +211,14 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           started={isDayStarted(data, selectedDate)}
           onStart={() => {
             setManualMode(false);
+            enterSequence("report");
             actions.startDay(selectedDate);
           }}
           onStartManual={() => {
             setManualMode(true);
             setActiveTab("counter");
+            // No scanner means the counting is the job, so it starts there.
+            enterSequence("counter");
             actions.startDay(selectedDate);
           }}
           onReceive={() => setReceiveOpen(true)}
