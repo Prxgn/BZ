@@ -4528,6 +4528,15 @@ section("Reading a month");
   const money = readFileSync(join(findRoot(), "components/modules/monthly/panels.tsx"), "utf8");
   eq("the month grid carries an average row", /<tr className="avg">/.test(money), true);
   eq("and it divides by the days it actually has", /\/ rows\.length/.test(money), true);
+
+  // Day by day belongs to Report. It is the table somebody opens to answer
+  // "how did we do", so it gets the same treatment as the month grids.
+  const report = readFileSync(join(findRoot(), "components/modules/ReportModule.tsx"), "utf8");
+  eq("Report's day table is a ledger, not a list", /<table className="data-table grid-table">/.test(report), true);
+  eq("with its columns banded into sold and laid out", /<th colSpan=\{2\}>Laid out<\/th>/.test(report), true);
+  eq("and an average beneath the total", /<tr className="avg">/.test(report), true);
+  eq("divided by the days the report has, not the window",
+     /\/ data\.daily\.length/.test(report), true);
 }
 
 /* ---------------------------------------------------------

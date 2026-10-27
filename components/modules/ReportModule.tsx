@@ -367,8 +367,16 @@ export function ReportModule({
               </div>
               <div className="card-body tight">
                 <div className="table-scroll">
-                  <table className="data-table">
+                  <table className="data-table grid-table">
                     <thead>
+                      {/* Read across, the day splits in two: what the store
+                          sold and what it laid out. Banding the columns says
+                          so without a word of explanation. */}
+                      <tr className="group-row">
+                        <th />
+                        <th colSpan={hasLottery ? 3 : 2}>Sold</th>
+                        <th colSpan={2}>Laid out</th>
+                      </tr>
                       <tr>
                         <th>Date</th>
                         <th>Inside</th>
@@ -402,6 +410,21 @@ export function ReportModule({
                         <td>{money(t.purchaseCost)}</td>
                         <td>{money(t.expenses)}</td>
                       </tr>
+                      {/* Divided by the days the report actually has, not by
+                          the length of the window: a range that runs past
+                          today would quietly scale every average down. */}
+                      {data.daily.length > 1 && (
+                        <tr className="avg">
+                          <td>Average</td>
+                          <td>{money(t.insideSales / data.daily.length)}</td>
+                          <td>{money(t.fuelSales / data.daily.length)}</td>
+                          {hasLottery && (
+                            <td>{money((t.lotteryInstant + t.lotteryOnline) / data.daily.length)}</td>
+                          )}
+                          <td>{money(t.purchaseCost / data.daily.length)}</td>
+                          <td>{money(t.expenses / data.daily.length)}</td>
+                        </tr>
+                      )}
                     </tfoot>
                   </table>
                 </div>
