@@ -4480,6 +4480,47 @@ for (const r of routes) {
 /* ---------------------------------------------------------
    Summary
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   A window that isn't maximised is still a desktop.
+
+   The daily grid was already clever about space — container queries on the
+   area the panels actually get. The chrome around it was not: one viewport
+   number at 1100px decided whether you saw columns or a row of tabs to
+   click. A 1,000px window had room for two columns side by side and got the
+   phone layout instead, with the toolbar that carries the way out of a
+   started day hidden along with it.
+
+   Both now key off the same container measurement the grid uses, so the
+   tabs give way to columns exactly when there is somewhere to put them.
+--------------------------------------------------------- */
+section("Adapting to the window");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  // The switch itself.
+  const switchBlock = /@container mainarea \(min-width:760px\)\{\s*nav\.tabs\{display:none/;
+  eq("tabs give way to columns on the container, not the viewport", switchBlock.test(css), true);
+  eq("and the panels come back with them", /@container mainarea \(min-width:760px\)\{[^]*?#dailyMain \.panel\{display:block/.test(css), true);
+
+  // 760px is the grid's own two-column threshold. If these two numbers ever
+  // drift apart you get columns with no panels in them, or panels with no
+  // columns to sit in.
+  eq("the grid becomes two columns at the same width",
+     /@container mainarea \(min-width:760px\)\{\s*#dailyMain\{/.test(css), true);
+
+  // The way out of a started day travels with the columns. Hidden tabs plus
+  // a hidden toolbar is a one-way door, which is exactly the bug this
+  // stylesheet already carries a comment about.
+  eq("the toolbar that holds Back appears with the columns",
+     /@container mainarea \(min-width:760px\)\{\s*\.spread-toggle\{/.test(css), true);
+
+  // Nothing about the daily layout may go back to deciding on the viewport.
+  const viewportRules = (css.match(/@media \(min-width:1100px\)\{[^}]*?(nav\.tabs|\.spread-toggle|#dailyMain \.panel)/g) ?? []);
+  eq("no viewport rule decides the daily layout any more", viewportRules.length, 0);
+}
+
+
 console.log(
   failures === 0
     ? `\n\x1b[32m${checks} checks passed.\x1b[0m\n`

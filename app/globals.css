@@ -1056,12 +1056,20 @@ table.data-table td .flag{margin-right:5px;}
   .mobile-module-bar{display:none;}
 }
 
-@media (min-width:1100px){
+/* Tabs or columns is a question about the space the grid HAS, not about how
+   wide the monitor is. Keyed to the viewport at 1100px, a window that wasn't
+   maximised fell all the way back to one panel and a row of tabs to click —
+   on a 1,000px window with room for two columns side by side. This is the
+   same threshold the grid itself uses to become two columns, so the panels
+   appear exactly when there is somewhere to put them. */
+@container mainarea (min-width:760px){
   nav.tabs{display:none !important;}
   .col-title{display:block;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;color:var(--ink-soft);margin:2px 0 8px;}
-  #lastSavedBanner{max-width:1600px;}
   #dailyMain .panel{display:block;min-width:0;}
   #dailyMain .card{margin-bottom:14px;}
+}
+@media (min-width:1100px){
+  #lastSavedBanner{max-width:1600px;}
 }
 
 /* Five rigid columns needed ~1,740px once the sidebar was counted, so every
@@ -1341,7 +1349,7 @@ table.data-table td .flag{margin-right:5px;}
 
 /* ---------- Daily view: fit vs side-by-side ---------- */
 .spread-toggle{display:none;}
-@media (min-width:1100px){
+@container mainarea (min-width:760px){
   .spread-toggle{
     display:flex;align-items:center;gap:6px;
     max-width:1900px;padding:10px 20px 0;
@@ -1910,7 +1918,7 @@ tr.row-soldout .book-cell{opacity:.75;}
 .day-closed{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
   max-width:1900px;margin:8px 14px 0;padding:9px 14px;
   background:var(--card);border-left:3px solid var(--gold);border-radius:var(--radius);}
-@media (min-width:1100px){ .day-closed{margin:8px 20px 0;} }
+@container mainarea (min-width:760px){ .day-closed{margin:8px 20px 0;} }
 .day-closed .k{font-size:12px;font-weight:800;color:var(--gold-ink);letter-spacing:.01em;}
 .day-closed .s{flex:1;min-width:180px;font-size:11px;color:var(--muted);}
 
