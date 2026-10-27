@@ -4481,6 +4481,56 @@ for (const r of routes) {
    Summary
 --------------------------------------------------------- */
 /* ---------------------------------------------------------
+   The ledger.
+
+   A month is thirty rows of fifteen figures, read across and down. What
+   makes that readable is not decoration: the date and the column headings
+   have to stay on screen while you look, the rows need banding so the eye
+   does not slip a line, and the total has to be a different kind of row
+   from the days above it.
+
+   The two header rows were both pinned to top:0, so on every grouped table
+   in the app the column names sat on top of the band they belong under the
+   moment anybody scrolled.
+--------------------------------------------------------- */
+section("Reading a month");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  // Two header rows, two sticky positions, and the band is made to be the
+  // height the second row is offset by.
+  eq("the group band pins to the top", /thead tr\.group-row th\{top:0;z-index:3;height:21px/.test(css), true);
+  eq("and the column names pin below it, not on it", /thead tr\.group-row \+ tr th\{top:21px;box-shadow:0 -2px 0 var\(--table-head-bg\);\}/.test(css), true);
+
+  // The date travels with the figures. A month grid is wider than any
+  // screen, and a figure with no date against it is a figure you cannot use.
+  eq("the date column stays put while the figures scroll",
+     /table\.grid-table tbody td:first-child,\s*table\.grid-table tfoot td:first-child\{\s*position:sticky;left:0/.test(css), true);
+  for (const part of ["thead th:first-child{z-index:4", "tbody td:first-child{background:var(--card)"]) {
+    eq(`and it is opaque where it has to be (${part.split("{")[0]})`, css.includes(`table.grid-table ${part}`), true);
+  }
+
+  // Banded rows and a total that reads as an answer rather than a 31st day.
+  eq("the rows are banded", /table\.grid-table tbody tr:nth-child\(even\) td\{background/.test(css), true);
+  eq("the total carries its own rule", /tfoot tr:first-child td\{\s*border-top:2px solid/.test(css), true);
+  eq("and an average is quieter than a total", /tfoot tr\.avg td\{/.test(css), true);
+
+  // The groups have an edge between them.
+  eq("one band of columns is divided from the next", /\.group-row th \+ th\{border-left:1px solid/.test(css), true);
+
+  // Both themes define the rule it is drawn with, or dark mode draws it in
+  // whatever the browser falls back to.
+  eq("the strong rule is defined twice, once per theme",
+     (css.match(/--rule-strong:/g) ?? []).length, 2);
+
+  // The month grid shows what a day looks like, not only what the month did.
+  const money = readFileSync(join(findRoot(), "components/modules/monthly/panels.tsx"), "utf8");
+  eq("the month grid carries an average row", /<tr className="avg">/.test(money), true);
+  eq("and it divides by the days it actually has", /\/ rows\.length/.test(money), true);
+}
+
+/* ---------------------------------------------------------
    A window that isn't maximised is still a desktop.
 
    The daily grid was already clever about space — container queries on the

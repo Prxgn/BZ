@@ -39,6 +39,13 @@
   --red-bg:#C0453B;
   --red-soft:#FBEBE9;
   --line:#DDE3EB;
+  /* A rule that has to separate one band of columns from the next, where
+     --line is too faint to divide anything. */
+  --rule-strong:#B9C4D2;
+  /* What a sticky table header is painted with. It has to be a token: the
+     header is opaque in both themes but a different surface in each, and a
+     half-themed header shows its own rows through the column names. */
+  --table-head-bg:#EEF1F6;
   --card:#FFFFFF;
 
   /* Chart series. Their own tokens rather than the semantic ones, because a
@@ -816,7 +823,7 @@ table.data-table th:first-child, table.data-table td:first-child{text-align:left
    the label with no space ("Lottery commissionon $250 sold"). */
 table.data-table td .hint{display:block;font-size:10.5px;font-weight:400;color:var(--ink-soft);margin-top:1px;white-space:normal;}
 table.data-table thead th{
-  background:var(--paper-dim);
+  background:var(--table-head-bg);
   color:var(--ink-soft);
   font-size:10.5px;
   text-transform:uppercase;
@@ -2074,13 +2081,75 @@ table.bol-table .tape-input{font-size:12.5px;}
 /* A ledger grid: two header rows, the second naming columns the first has
    grouped. The lead column of each group carries its weight so the eye can
    find the three figures that matter without reading all fifteen. */
-table.data-table .group-row th{font-size:9.5px;letter-spacing:.07em;border-bottom:1px solid var(--line);background:var(--paper-dim);text-align:center;}
-table.data-table .group-row th:first-child{background:none;border-bottom:none;}
+table.data-table .group-row th{font-size:9.5px;letter-spacing:.07em;border-bottom:1px solid var(--line);background:var(--table-head-bg);text-align:center;}
+/* The empty corner above the date column. It reads as blank, but it cannot
+   BE blank: it sits over the sticky date column, and a transparent corner
+   lets whichever day has scrolled under it print through the heading. */
+table.data-table .group-row th:first-child{background:var(--table-head-bg);border-bottom:none;}
+/* Where one band of columns ends and the next begins. A month grid is read
+   across as much as down, and without an edge between "came in" and "where
+   it went" the eye has to count columns to know which band it is in. */
+table.data-table .group-row th + th{border-left:1px solid var(--rule-strong);}
 table.grid-table{font-size:11.5px;}
 table.grid-table th, table.grid-table td{padding:5px 7px;}
 table.grid-table td{font-family:var(--mono);font-variant-numeric:tabular-nums;}
 table.grid-table td:first-child{font-family:var(--mono);color:var(--ink-soft);}
 table.grid-table td.lead{font-weight:800;color:var(--ink-strong);}
+
+/* ---------------------------------------------------------
+   THE LEDGER
+
+   A month is thirty rows of fifteen figures. What makes that readable is
+   not decoration: it is keeping the date and the column headings on screen
+   while you look down and across, banding the rows so the eye does not slip
+   a line, and setting the total apart from the days above it. Everything
+   here is in service of reading a wide table, and nothing in it is colour
+   for its own sake.
+--------------------------------------------------------- */
+
+/* Two header rows, two sticky positions. Both were pinned to top:0, so on
+   any grouped table the column names sat on top of the group band they
+   belong under the moment you scrolled. */
+/* The 21px is enforced, not assumed: the second row is pinned below the
+   first by that exact number, so the group band has to BE that tall or the
+   column names land on top of it. */
+table.data-table thead tr.group-row th{top:0;z-index:3;height:21px;padding-top:0;padding-bottom:0;}
+/* The seam. Sub-pixel row heights leave a hairline between the band and the
+   row pinned below it, and whatever day has scrolled under prints through
+   it. The shadow paints two pixels of header upwards to close the gap. */
+table.data-table thead tr.group-row + tr th{top:21px;box-shadow:0 -2px 0 var(--table-head-bg);}
+
+/* The date column stays put while the figures scroll under it. A month grid
+   is wider than any screen; a figure you have scrolled to with no date
+   against it is a figure you cannot use. */
+table.grid-table thead th:first-child,
+table.grid-table tbody td:first-child,
+table.grid-table tfoot td:first-child{
+  position:sticky;left:0;z-index:2;
+  border-right:1px solid var(--rule-strong);
+}
+table.grid-table thead th:first-child{z-index:4;background:var(--table-head-bg);}
+table.grid-table tbody td:first-child{background:var(--card);}
+table.grid-table tfoot td:first-child{background:var(--table-head-bg);}
+
+/* Banded rows. Faint on purpose — strong enough to hold your place across
+   fifteen columns, quiet enough that the figures stay the loudest thing. */
+table.grid-table tbody tr:nth-child(even) td{background:var(--sunken);}
+table.grid-table tbody tr:hover td{background:var(--gold-bg);}
+
+/* The total is a different kind of row from the days above it, so it gets a
+   rule of its own rather than just bolder type — the same double rule the
+   close-out tape uses to say "this line is the answer". */
+table.grid-table tfoot tr:first-child td{
+  border-top:2px solid var(--rule-strong);
+  box-shadow:inset 0 2px 0 var(--card);
+}
+/* An average is not a total. It is quieter, and it never carries the double
+   rule, because adding up a column of averages means nothing. */
+table.data-table tfoot tr.avg td{
+  font-weight:600;color:var(--ink-soft);background:var(--paper-dim);
+  border-top:none;box-shadow:none;font-size:11px;
+}
 table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* A share, as a bar. The width is the figure; the number beside it is for
@@ -2181,6 +2250,8 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   --paper-dim:#1F2B3E;
   --green-soft:#24395B;
   --line:#2C3C56;
+  --rule-strong:#44587A;
+  --table-head-bg:#151F30;
 
   --ink:#E9EFF6;
   --ink-soft:#9AAEC5;
@@ -2230,8 +2301,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
     box-shadow:0 0 0 3px rgba(231,182,92,.24);
   }
 
-  /* Table rhythm. */
-  table.data-table thead th{background:transparent;border-bottom:1.5px solid var(--line);letter-spacing:1px;}
+  /* Table rhythm. The header is flat rather than banded here, but it is
+     still SOLID: it is sticky, and a transparent sticky header means every
+     scrolled table in the dark shows its own rows straight through the
+     column names. Card is the surface these tables sit on, so an opaque
+     card reads as flat and covers what passes under it. */
+  table.data-table thead th{border-bottom:1.5px solid var(--line);letter-spacing:1px;}
   table.data-table tbody tr:nth-child(even){background:rgba(255,255,255,.022);}
   table.data-table tbody tr:hover{background:rgba(231,182,92,.07);}
   table.data-table tfoot td{background:transparent;border-top:2px solid var(--gold);color:var(--ink);}

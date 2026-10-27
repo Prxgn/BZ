@@ -150,6 +150,21 @@ export function MoneyPanel({ d }: { d: Summary }) {
                   <td>{money(t((r) => r.gap))}</td>
                   <td colSpan={3} />
                 </tr>
+                {/* What a day looks like, which is the figure a manager
+                    actually carries around — a month total tells you the
+                    month, an average tells you whether today was a good
+                    one. Held-money columns are a balance, not a takings,
+                    so averaging them would be meaningless. */}
+                <tr className="avg">
+                  <td>Average</td>
+                  <td>{money(t((r) => r.sales) / rows.length)}</td>
+                  <td>{money(t((r) => r.lottery) / rows.length)}</td>
+                  <td>{money(t((r) => r.fuel) / rows.length)}</td>
+                  <td>{money(t((r) => r.otherIncome) / rows.length)}</td>
+                  <td>{money(t((r) => r.accountedFor) / rows.length)}</td>
+                  <td>{money(t((r) => r.paidOut) / rows.length)}</td>
+                  <td colSpan={4} />
+                </tr>
               </tfoot>
             </table>
           </div>
