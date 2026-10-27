@@ -238,7 +238,29 @@ function CheckRow({
   );
 }
 
-export function ReportPanel({ active }: { active: boolean }) {
+
+/**
+ * Where this panel sits, when the store has arranged them.
+ *
+ * `order` is a CSS order within the daily grid and `wide` asks for the roomy
+ * column. Undefined means the store never arranged anything, and the grid's
+ * own named areas decide — which is the layout this app shipped with and the
+ * one every store that never opens Setup keeps.
+ */
+export interface Slot {
+  order: number;
+  wide: boolean;
+}
+
+export function slotProps(slot: Slot | undefined, active: boolean, id: string) {
+  return {
+    id,
+    className: `panel${active ? " active" : ""}${slot?.wide ? " wide" : ""}`,
+    style: slot ? { order: slot.order } : undefined,
+  };
+}
+
+export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) {
   const { data, selectedDate, actions, showToast } = useLottery();
   const rep = getReport(data, selectedDate);
 
@@ -310,7 +332,7 @@ export function ReportPanel({ active }: { active: boolean }) {
     draft[key] !== undefined ? draft[key] : ((rep[key] as number | null) ?? null);
 
   return (
-    <section className={`panel${active ? " active" : ""}`} id="panel-report">
+    <section {...slotProps(slot, active, "panel-report")}>
       <h2 className="col-title">Report</h2>
 
       {/* The answer first, as the sum it actually is. A lone figure labelled
@@ -806,8 +828,10 @@ export function CounterPanel({
   onQueuedScanHandled,
   onScan,
   forceView,
+  slot,
 }: {
   active: boolean;
+  slot?: Slot;
   /** When the close-out sequence is driving, counter and vending are two
       separate steps — so which one shows is the sequence's call, not this
       panel's. Left out, the panel keeps its own tabs as before. */
@@ -976,7 +1000,7 @@ export function CounterPanel({
   }, [queuedScan, handleScan, onQueuedScanHandled]);
 
   return (
-    <section className={`panel${active ? " active" : ""}`} id="panel-counter">
+    <section {...slotProps(slot, active, "panel-counter")}>
       <NewBookFromScan
         scan={pendingScan}
         date={selectedDate}
@@ -1119,12 +1143,12 @@ export function CounterPanel({
   );
 }
 
-export function ReceivePanel({ active, onReceive, onActivate }: { active: boolean; onReceive: () => void; onActivate: () => void }) {
+export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: boolean; onReceive: () => void; onActivate: () => void; slot?: Slot }) {
   const { data, selectedDate, openBookActions } = useLottery();
   const safe = safeBooks(data, selectedDate);
 
   return (
-    <section className={`panel${active ? " active" : ""}`} id="panel-receive">
+    <section {...slotProps(slot, active, "panel-receive")}>
       <h2 className="col-title">Safe &amp; Receive</h2>
       <div className="helper-banner">
         <span>&#9432;</span>
@@ -1204,10 +1228,10 @@ export function ReceivePanel({ active, onReceive, onActivate }: { active: boolea
   );
 }
 
-export function ReturnPanel({ active, onReturn }: { active: boolean; onReturn: () => void }) {
+export function ReturnPanel({ active, onReturn, slot }: { active: boolean; onReturn: () => void; slot?: Slot }) {
   const { data, selectedDate } = useLottery();
   return (
-    <section className={`panel${active ? " active" : ""}`} id="panel-return">
+    <section {...slotProps(slot, active, "panel-return")}>
       <h2 className="col-title">Return</h2>
       <div className="helper-banner">
         <span>&#9432;</span>

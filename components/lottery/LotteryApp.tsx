@@ -15,6 +15,7 @@ import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, Retu
 import { ConfirmModal, Overlay, Toast } from "./primitives";
 import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTodayTotal, onlineNetForDate, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
 import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
+import { parseLayout, type PanelId } from "@/lib/modules/layout";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
@@ -164,6 +165,27 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
    */
   const started = (isDayStarted(data, selectedDate) || dayHasWork(data, selectedDate)) && !forceLanding;
 
+  /* The store's own arrangement of the daily panels, set once in Setup.
+     Null means nobody has arranged anything, and the grid keeps its named
+     areas — the layout this app shipped with. Only a store that chose
+     something else gets the flowing grid, so a default store cannot be
+     broken by a feature it never touched. */
+  const arranged = data.dailyLayout ?? null;
+  const slots = useMemo(() => {
+    if (!arranged) return null;
+    const blocks = parseLayout(arranged);
+    const out = {} as Record<PanelId, { order: number; wide: boolean }>;
+    blocks.forEach((b, i) => { out[b.id] = { order: i, wide: b.wide }; });
+    return out;
+  }, [arranged]);
+
+  // The same arrangement, as a list of ids — what the tab row follows on a
+  // narrow screen, where the order is all the arrangement there is.
+  const tabOrder = useMemo(
+    () => (arranged ? parseLayout(arranged).map((b) => b.id) : undefined),
+    [arranged]
+  );
+
   // When somebody went through this day. The clock, not the date: the date is
   // already on the strip, and what you want to know is whether this was done
   // tonight or left to the morning.
@@ -217,6 +239,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           counterCount={counterBooks(data, selectedDate).length}
           vendingCount={vendingBooks(data, undefined, selectedDate).length + freeBooks(data).length}
           onBack={() => setForceLanding(true)}
+          order={tabOrder}
         />
       )}
       {appMode === "office" && <OfficeTabs activeTab={officeTab} onChange={setOfficeTab} />}
@@ -288,7 +311,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         // the inactive ones via .panel/.panel.active.
         <main
           id="dailyMain"
-          className={`${spread === "wide" ? "spread-wide" : ""}${dayMode === "steps" ? " guided" : ""}`}
+          className={`${spread === "wide" ? "spread-wide" : ""}${dayMode === "steps" ? " guided" : ""}${slots ? " custom-order" : ""}`}
         >
           {dayMode === "steps" && stepId === "close" && (
             <CloseStep
@@ -317,8 +340,9 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
               }}
             />
           )}
-          <ReportPanel active={shows("report")} />
+          <ReportPanel active={shows("report")} slot={slots?.report} />
           <CounterPanel
+            slot={slots?.counter}
             forceView={dayMode === "steps" ? (stepId === "vending" ? "vending" : "counter") : undefined}
             active={shows("counter") || shows("vending")}
             queuedScan={queuedScan}
@@ -329,8 +353,8 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
               setActivateTarget(target);
             }}
           />
-          <ReceivePanel active={shows("receive")} onReceive={() => setReceiveOpen(true)} onActivate={() => setActivateTarget("counter")} />
-          <ReturnPanel active={shows("return")} onReturn={() => setReturnOpen(true)} />
+          <ReceivePanel active={shows("receive")} slot={slots?.receive} onReceive={() => setReceiveOpen(true)} onActivate={() => setActivateTarget("counter")} />
+          <ReturnPanel active={shows("return")} slot={slots?.return} onReturn={() => setReturnOpen(true)} />
         </main>
       )}
 

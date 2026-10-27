@@ -124,41 +124,54 @@ export function DateStrip({ appMode }: { appMode: "daily" | "office" }) {
   );
 }
 
+const TAB_LABELS: Record<string, string> = {
+  report: "Reports",
+  receive: "Receive",
+  return: "Return",
+  counter: "Selling",
+};
+
 export function DailyTabs({
   activeTab,
   onChange,
   counterCount,
   vendingCount,
   onBack,
+  order,
 }: {
   activeTab: string;
   onChange: (t: string) => void;
   counterCount: number;
   vendingCount: number;
   onBack: () => void;
+  /** The store's arrangement, if it has one. On a phone the order IS the
+      tab order: a manager who put Receive first meant it on every screen,
+      not only on the ones wide enough to show columns. */
+  order?: string[];
 }) {
+  const tabs = order?.length ? order : ["report", "receive", "return", "counter"];
   return (
     <nav className="tabs">
       <button className="tab-back-btn" aria-label="Back" onClick={onBack}>
         &#8592;
       </button>
-      {[
-        ["report", "Reports"],
-        ["receive", "Receive"],
-        ["return", "Return"],
-      ].map(([key, label]) => (
-        <button key={key} className={`tab-btn${activeTab === key ? " active" : ""}`} onClick={() => onChange(key)}>
-          {label}
-        </button>
-      ))}
-      {/* Counter and Vending are one panel now, with tabs inside it — a second
-          bar button would just land on the same place. */}
-      <button
-        className={`tab-btn${activeTab === "counter" || activeTab === "vending" ? " active" : ""}`}
-        onClick={() => onChange("counter")}
-      >
-        Selling <span className="count">{counterCount + vendingCount}</span>
-      </button>
+      {tabs.map((key) =>
+        // Counter and Vending are one panel now, with tabs inside it — a
+        // second bar button would just land on the same place.
+        key === "counter" ? (
+          <button
+            key={key}
+            className={`tab-btn${activeTab === "counter" || activeTab === "vending" ? " active" : ""}`}
+            onClick={() => onChange("counter")}
+          >
+            Selling <span className="count">{counterCount + vendingCount}</span>
+          </button>
+        ) : (
+          <button key={key} className={`tab-btn${activeTab === key ? " active" : ""}`} onClick={() => onChange(key)}>
+            {TAB_LABELS[key] ?? key}
+          </button>
+        )
+      )}
     </nav>
   );
 }

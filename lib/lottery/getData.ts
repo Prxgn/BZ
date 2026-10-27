@@ -22,6 +22,7 @@ export async function getLotteryData(storeId: string): Promise<LotteryData | nul
     lotteryState: store.lotteryState,
     commissionRate: store.commissionRate,
     vendingMachines: store.vendingMachines,
+    dailyLayout: store.dailyLayout ?? null,
     scanLayouts: parseLayouts(store.scanLayouts),
     scanProfile: {
       scanTotalDigits: store.scanTotalDigits,

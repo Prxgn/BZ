@@ -36,6 +36,7 @@ import {
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
+import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -4480,6 +4481,105 @@ for (const r of routes) {
 /* ---------------------------------------------------------
    Summary
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   Arranging the daily panels.
+
+   A manager sets this once, in Setup, and every clerk at the store lives
+   with the result — so the one thing it must never do is lose a panel. The
+   stored value is text in a column: a failed save can half-write it, a
+   rename can leave it naming a panel that no longer exists, and a bad
+   request can send the same panel twice. None of those may cost somebody
+   the Return panel at eleven at night.
+--------------------------------------------------------- */
+section("Arranging the panels");
+
+{
+  const ids = (bs: { id: string }[]) => bs.map((b) => b.id);
+
+  // Nothing saved is the layout the app ships with.
+  eq("no saved layout is the standard one", ids(parseLayout(null)), ids(DEFAULT_LAYOUT));
+  eq("and so is an empty string", ids(parseLayout("")), ids(DEFAULT_LAYOUT));
+  eq("and so is text that is not JSON at all", ids(parseLayout("{oh dear")), ids(DEFAULT_LAYOUT));
+  eq("and so is JSON that is not a list", ids(parseLayout('{"id":"report"}')), ids(DEFAULT_LAYOUT));
+  eq("and so is an empty list", ids(parseLayout("[]")), ids(DEFAULT_LAYOUT));
+
+  // A real arrangement is honoured, in order.
+  const chosen = '[{"id":"receive","wide":false},{"id":"counter","wide":true},{"id":"report","wide":false},{"id":"return","wide":false}]';
+  eq("a saved order is read back in order", ids(parseLayout(chosen)), ["receive", "counter", "report", "return"]);
+  eq("and the wide flag with it", parseLayout(chosen)[1].wide, true);
+  eq("wide is only ever true where it was written", parseLayout(chosen)[0].wide, false);
+
+  // Every repair below is "a panel nobody could reach", not tidiness.
+  const partial = parseLayout('[{"id":"return"},{"id":"report"}]');
+  eq("a layout naming only two panels still lists them all", partial.length, PANEL_IDS.length);
+  eq("with the named ones first", ids(partial).slice(0, 2), ["return", "report"]);
+  eq("and the rest put back on the end", new Set(ids(partial)).size, PANEL_IDS.length);
+
+  eq("a panel named twice appears once",
+     ids(parseLayout('[{"id":"report"},{"id":"report"},{"id":"counter"}]')).filter((x) => x === "report").length, 1);
+  eq("a panel this app has never heard of is dropped",
+     ids(parseLayout('[{"id":"wishlist"},{"id":"counter"}]')).includes("wishlist"), false);
+  eq("but dropping it does not drop the real ones",
+     new Set(ids(parseLayout('[{"id":"wishlist"},{"id":"counter"}]'))).size, PANEL_IDS.length);
+  eq("junk entries do not survive either",
+     new Set(ids(parseLayout('[null,7,"report",{"id":"counter"}]'))).size, PANEL_IDS.length);
+
+  // Storing the standard order as nothing keeps a store that never arranged
+  // anything following the default as the default changes.
+  eq("the standard order is recognised as standard", isDefaultLayout(DEFAULT_LAYOUT), true);
+  eq("a reordered one is not", isDefaultLayout(parseLayout(chosen)), false);
+  eq("nor is one that only differs by a wide flag",
+     isDefaultLayout(setWide(DEFAULT_LAYOUT, "report", true)), false);
+  eq("a round trip changes nothing", ids(parseLayout(serializeLayout(parseLayout(chosen)))), ids(parseLayout(chosen)));
+
+  // Moving. A drag that ends past the end of the list means "put it last".
+  eq("a block moves where it was dropped", ids(moveBlock(DEFAULT_LAYOUT, 0, 2)), ["counter", "receive", "report", "return"]);
+  eq("and back again", ids(moveBlock(moveBlock(DEFAULT_LAYOUT, 0, 2), 2, 0)), ids(DEFAULT_LAYOUT));
+  eq("a drop past the end lands last", ids(moveBlock(DEFAULT_LAYOUT, 0, 99)), ["counter", "receive", "return", "report"]);
+  eq("a drop before the start lands first", ids(moveBlock(DEFAULT_LAYOUT, 3, -5)), ["return", "report", "counter", "receive"]);
+  eq("moving a block onto itself changes nothing", ids(moveBlock(DEFAULT_LAYOUT, 1, 1)), ids(DEFAULT_LAYOUT));
+  eq("and no move ever loses a panel", moveBlock(DEFAULT_LAYOUT, 0, 99).length, DEFAULT_LAYOUT.length);
+
+  /* The wiring. */
+  const route = readFileSync(join(findRoot(), "app/api/store/route.ts"), "utf8");
+  eq("the layout is parsed before it is stored, not trusted as sent",
+     /parseLayout\(/.test(route), true);
+  eq("the standard order is stored as nothing at all",
+     /isDefaultLayout\(blocks\) \? null/.test(route), true);
+  eq("and a clerk cannot rearrange the store",
+     /session\.role === "CLERK"[^]*?403/.test(route), true);
+
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  // Two ids, because #dailyMain #panel-report would otherwise outrank it and
+  // the arrangement would save, reload, and do nothing at all.
+  eq("an arranged grid outranks the stock areas",
+     /#dailyMain\.custom-order #panel-report,/.test(css), true);
+  eq("and only an arranged store gets it", /#dailyMain\.custom-order\{grid-template-areas:none;\}/.test(css), true);
+  eq("a wide block takes the roomy column", /#dailyMain\.custom-order \.panel\.wide\{grid-column:span 2;\}/.test(css), true);
+
+  const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+  eq("the flowing grid is only switched on for a store that arranged one",
+     /slots \? " custom-order" : ""/.test(app), true);
+
+  // On a phone there are no columns, so the tab row IS the arrangement. A
+  // manager who put Receive first meant it on every screen, not only on the
+  // ones wide enough to show the panels side by side.
+  const shell = readFileSync(join(findRoot(), "components/lottery/Shell.tsx"), "utf8");
+  eq("the tab row follows the arrangement too", /const tabs = order\?\.length \? order :/.test(shell), true);
+  eq("and falls back to the stock order", /\["report", "receive", "return", "counter"\]/.test(shell), true);
+  eq("the app hands it the order", /order=\{tabOrder\}/.test(app), true);
+
+  // Dragging belongs to Setup. Anywhere else and the app moves under a clerk
+  // who is in the middle of counting money.
+  const panel = readFileSync(join(findRoot(), "components/modules/LayoutPanel.tsx"), "utf8");
+  eq("the arranger is draggable", /draggable/.test(panel), true);
+  eq("and arrow keys do the same job", /ArrowUp/.test(panel) && /ArrowDown/.test(panel), true);
+  for (const f of ["components/lottery/LotteryApp.tsx", "components/lottery/DailyPanels.tsx"]) {
+    eq(`nothing in ${f.split("/").pop()} is draggable`,
+       /draggable/.test(readFileSync(join(findRoot(), f), "utf8")), false);
+  }
+}
+
 /* ---------------------------------------------------------
    The ledger.
 

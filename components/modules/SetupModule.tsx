@@ -6,6 +6,7 @@ import { TAX_CLASSES } from "@/lib/tax/rates";
 import { StorePanel } from "./StorePanel";
 import { ScannerPanel } from "./ScannerPanel";
 import { StaffPanel } from "./StaffPanel";
+import { LayoutPanel } from "./LayoutPanel";
 
 export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState("store");
@@ -16,6 +17,7 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
         {[
           ["store", "Store"],
           ["staff", "Staff"],
+          ["layout", "Layout"],
           ["departments", "Departments"],
           ["vendors", "Vendors"],
           ["accounts", "Expense accounts"],
@@ -31,6 +33,8 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
       {tab === "store" && <StorePanel onToast={onToast} />}
 
       {tab === "staff" && <StaffPanel onToast={onToast} />}
+
+      {tab === "layout" && <LayoutPanel onToast={onToast} />}
 
       {tab === "scanner" && <ScannerPanel onToast={onToast} />}
 

@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
+import { isDefaultLayout, parseLayout, serializeLayout } from "@/lib/modules/layout";
 
 // Store identity, reachable from anywhere. This used to live only in a modal
 // inside the Lottery module, which meant a store that doesn't sell lottery had
 // no way to set its own name.
 const LOTTERY_STATES = ["FL", "GA", "NJ", "PA", "OTHER"] as const;
 
-const SELECT = { name: true, legalEntity: true, lotteryState: true, commissionRate: true, vendingMachines: true } as const;
+const SELECT = {
+  name: true, legalEntity: true, lotteryState: true, commissionRate: true,
+  vendingMachines: true, dailyLayout: true,
+} as const;
 
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
@@ -21,7 +25,7 @@ export async function PATCH(request: Request) {
   if (!session) return response;
 
   const body = await request.json().catch(() => null);
-  const data: Record<string, string | number> = {};
+  const data: Record<string, string | number | null> = {};
 
   if (typeof body?.name === "string") data.name = body.name.trim().slice(0, 60);
   if (typeof body?.legalEntity === "string") data.legalEntity = body.legalEntity.trim().slice(0, 80);
@@ -46,6 +50,28 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Vending machines must be between 1 and 20" }, { status: 400 });
     }
     data.vendingMachines = n;
+  }
+
+  // Arranging the panels is a manager's job, done once when the store is set
+  // up. A clerk who could reorder the day for everybody else is a support
+  // call waiting to happen.
+  if (body?.dailyLayout !== undefined) {
+    if (session.role === "CLERK") {
+      return NextResponse.json({ error: "Only a manager can change the layout" }, { status: 403 });
+    }
+    if (body.dailyLayout === null) {
+      data.dailyLayout = null as unknown as string;
+    } else {
+      // Round-tripped through the parser rather than stored as sent: what
+      // goes in the column is a layout this app can read back, with every
+      // panel accounted for, whatever arrived in the request.
+      const blocks = parseLayout(
+        typeof body.dailyLayout === "string" ? body.dailyLayout : JSON.stringify(body.dailyLayout)
+      );
+      // The stock order is stored as nothing at all, so a store that never
+      // arranged anything keeps following the default as it changes.
+      data.dailyLayout = (isDefaultLayout(blocks) ? null : serializeLayout(blocks)) as unknown as string;
+    }
   }
 
   const store = await prisma.store.update({ where: { id: session.storeId }, data, select: SELECT });

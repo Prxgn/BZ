@@ -89,6 +89,8 @@ export interface LotteryData {
   commissionRate: number;
   /** How many vending machines the store runs. At least 1. */
   vendingMachines: number;
+  /** How this store arranges its daily panels; null is the stock order. */
+  dailyLayout?: string | null;
   // The store's own ticket-barcode layout, learned from a real ticket.
   // Null fields mean fall back to the built-in profile for the state.
   scanProfile: {

@@ -1131,6 +1131,68 @@ table.data-table td .flag{margin-right:5px;}
   }
 }
 
+/* ---------------------------------------------------------
+   Arranged by the store.
+
+   The named areas above are a fixed picture of four particular panels, and
+   a store that has chosen its own order needs the grid to flow instead. The
+   two live side by side on purpose: a store that never opened Setup keeps
+   the layout this app shipped with, and cannot be broken by a feature it
+   never touched.
+
+   What is honoured is an ORDER, plus one block allowed to take the roomy
+   column. A saved pair of coordinates would be right at exactly one width
+   and a guess at the other two, since this grid is one column on a phone
+   and four on a wide monitor.
+--------------------------------------------------------- */
+/* Two ids, to outrank the #dailyMain #panel-x rules above without !important. */
+#dailyMain.custom-order #panel-report,
+#dailyMain.custom-order #panel-counter,
+#dailyMain.custom-order #panel-vending,
+#dailyMain.custom-order #panel-receive,
+#dailyMain.custom-order #panel-return{grid-area:auto;}
+#dailyMain.custom-order{grid-template-areas:none;}
+
+@container mainarea (min-width:760px){
+  #dailyMain.custom-order{grid-template-columns:repeat(2,minmax(300px,1fr));}
+  #dailyMain.custom-order .panel.wide{grid-column:span 2;}
+}
+@container mainarea (min-width:1040px){
+  #dailyMain.custom-order{grid-template-columns:repeat(3,minmax(290px,1fr));}
+}
+@container mainarea (min-width:1460px){
+  #dailyMain.custom-order{grid-template-columns:repeat(4,minmax(260px,1fr));}
+}
+
+/* ---------------------------------------------------------
+   Arranging them — Setup only.
+--------------------------------------------------------- */
+.arrange{display:flex;flex-direction:column;gap:8px;margin:4px 0 14px;}
+.arrange-row{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);cursor:grab;
+}
+.arrange-row:active{cursor:grabbing;}
+.arrange-row.dragging{opacity:.45;}
+.arrange-row.over{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold-bg);}
+.arrange-grip{flex:none;color:var(--ink-soft);font-size:15px;line-height:1;cursor:grab;}
+.arrange-no{
+  flex:none;width:22px;height:22px;border-radius:6px;background:var(--green);
+  color:var(--gold-soft);font-size:11px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;
+}
+.arrange-name{flex:1;min-width:0;}
+.arrange-name strong{display:block;font-size:13px;color:var(--ink-strong);}
+.arrange-name span{display:block;font-size:11px;color:var(--ink-soft);}
+.arrange-wide{flex:none;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-soft);}
+.arrange-moves{flex:none;display:flex;gap:3px;}
+.arrange-moves button{
+  width:24px;height:24px;border-radius:6px;border:1px solid var(--line);
+  background:var(--paper-dim);color:var(--ink);cursor:pointer;font-size:11px;line-height:1;
+}
+.arrange-moves button:disabled{opacity:.35;cursor:default;}
+
 /* Only here is there honestly room for all five side by side. */
 @container mainarea (min-width:1460px){
   #dailyMain{

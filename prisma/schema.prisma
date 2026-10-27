@@ -102,6 +102,13 @@ model Store {
   scanGameDigits   Int?
   scanPackDigits   Int?
   scanTicketDigits Int?
+
+  // How this store likes its daily panels arranged, as JSON:
+  //   [{"id":"report","wide":false},{"id":"counter","wide":true},...]
+  // Null means the stock order. Set once in Setup by a manager; everybody
+  // else just gets the result.
+  dailyLayout String?
+
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
