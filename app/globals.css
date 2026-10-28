@@ -2761,10 +2761,15 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
      16px is not a style choice here, it is the number that stops the zoom. */
   .field-row input[type=number],.field-row input[type=text],
   table.data-table td input[type=number],.slot-input,
-  .form-field input,.form-field select,.form-field textarea,.cs-notes,
-  input[type=date],input[type=search],input[type=text],input[type=number],select,textarea{
+  .form-field input,.form-field select,.form-field textarea,.cs-notes,.pos-textarea,
+  /* By class as well as by type: an <input> with no type attribute at all
+     still behaves as a text box, and input[type=text] does not match it. */
+  .search-input,.field-row input,
+  input[type=date],input[type=search],input[type=text],input[type=number],input[type=file],
+  select,textarea{
     font-size:16px;
   }
+  .search-input{min-height:40px;}
   .field-row input[type=number],.field-row input[type=text],
   .form-field input,.form-field select{min-height:40px;}
   table.data-table td input[type=number]{min-height:34px;width:66px;padding:4px 6px;}
