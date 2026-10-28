@@ -1094,12 +1094,16 @@ table.data-table td .flag{margin-right:5px;}
   gap:12px;
   max-width:1900px;
   padding:12px 14px 16px;
+  /* One column until a container query below says there is room for more.
+     Stating it matters: the panels below name grid areas, and a named area
+     that has not been defined is not ignored — it is an implicit named line,
+     and the browser grows implicit TRACKS to satisfy it. With four panels
+     each naming a different area that did not exist at this width, a phone
+     silently got a two-column grid, and whichever panel was showing landed
+     in one of those columns at half the width of the screen with the rest
+     of the screen left blank beside it. */
+  grid-template-columns:1fr;
 }
-#dailyMain #panel-report{grid-area:report;}
-#dailyMain #panel-counter{grid-area:counter;}
-#dailyMain #panel-vending{grid-area:vending;}
-#dailyMain #panel-receive{grid-area:receive;}
-#dailyMain #panel-return{grid-area:return;}
 
 /* Three columns. Report is the tall panel, so it spans both rows and the four
    shorter ones fill the space beside it instead of leaving a column of white. */
@@ -1107,6 +1111,13 @@ table.data-table td .flag{margin-right:5px;}
    the rest. Merging Vending into Counter freed a whole column, so every tier
    below now fits at a smaller width than it used to. */
 @container mainarea (min-width:760px){
+  /* The names belong to the widths that define areas for them to land in,
+     which is this one and the wider ones below. */
+  #dailyMain #panel-report{grid-area:report;}
+  #dailyMain #panel-counter{grid-area:counter;}
+  #dailyMain #panel-vending{grid-area:vending;}
+  #dailyMain #panel-receive{grid-area:receive;}
+  #dailyMain #panel-return{grid-area:return;}
   #dailyMain{
     grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);
     grid-template-areas:
@@ -2731,4 +2742,33 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   }
   table.grid-table{font-size:11px;}
   table.grid-table th,table.grid-table td{padding:5px 6px;}
+
+  /* ---- Typing on a phone ----
+
+     Two separate problems, one rule.
+
+     Mobile Safari zooms the whole page in whenever a field it is about to
+     focus has text under 16px, and it does not zoom back out. Every input
+     in this app was 12.5 or 13px, so closing out a day — twenty-odd number
+     fields, tapped one after another — meant the page jumping to a zoomed
+     view on the first tap and staying there for the rest of the count. The
+     figures were never wrong; it just became a fight.
+
+     And at 27px tall they were under any sane touch target. The fields a
+     clerk uses standing at a counter are exactly the ones that were
+     smallest, because they were sized to fit a dense desktop table.
+
+     16px is not a style choice here, it is the number that stops the zoom. */
+  .field-row input[type=number],.field-row input[type=text],
+  table.data-table td input[type=number],.slot-input,
+  .form-field input,.form-field select,.form-field textarea,.cs-notes,
+  input[type=date],input[type=search],input[type=text],input[type=number],select,textarea{
+    font-size:16px;
+  }
+  .field-row input[type=number],.field-row input[type=text],
+  .form-field input,.form-field select{min-height:40px;}
+  table.data-table td input[type=number]{min-height:34px;width:66px;padding:4px 6px;}
+  .slot-input{min-height:34px;width:44px;}
+  #panel-counter .slot-input{width:40px;}
+  .slot-cell{width:50px;}
 }

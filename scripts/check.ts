@@ -4545,6 +4545,49 @@ section("The phone");
   const beforePhone = css.slice(0, css.indexOf("@media (max-width:560px){"));
   eq("the desktop table keeps its own size", /table\.grid-table\{font-size:11\.5px;\}/.test(beforePhone), true);
   eq("and the desktop has no scroll shade", /radial-gradient\(farthest-side at 100% 50%/.test(beforePhone), false);
+
+  /* ---- A named area that does not exist is not ignored ----
+
+     The panels name grid areas. Below 760px no areas are defined for them
+     to land in — and an undefined named area is not dropped, it becomes an
+     implicit named line, and the browser grows implicit TRACKS to satisfy
+     it. Four panels naming four areas that did not exist gave a phone a
+     silent two-column grid, and whichever panel was showing sat in one of
+     those columns at half the width of the screen with the rest left blank
+     beside it. Selling was unusable.
+
+     So the names belong to the widths that define areas for them, and the
+     base says one column out loud. */
+  // From the base block to the next container query AFTER it — the tabs
+  // switch uses the same query and comes earlier in the file.
+  const dailyStart = css.indexOf("#dailyMain{");
+  const dailyBase = css.slice(dailyStart, css.indexOf("@container mainarea (min-width:760px)", dailyStart));
+  eq("a phone's daily grid is one column, said out loud",
+     /grid-template-columns:1fr;/.test(dailyBase), true);
+  for (const id of ["report", "counter", "receive", "return"]) {
+    eq(`and nothing claims the ${id} area before there is one`,
+       new RegExp(`#dailyMain #panel-${id}\\{grid-area:${id};\\}`).test(dailyBase), false);
+  }
+  const twoCol = css.slice(css.indexOf("@container mainarea (min-width:760px)", dailyStart));
+  eq("the names start where the areas do",
+     /#dailyMain #panel-report\{grid-area:report;\}/.test(twoCol), true);
+
+  /* ---- Typing on a phone ----
+
+     Mobile Safari zooms the page in whenever it focuses a field whose text
+     is under 16px, and does not zoom back out. Every input here was 12.5 or
+     13px, so closing out a day — twenty-odd number fields tapped one after
+     another — meant the page jumping to a zoomed view on the first tap and
+     staying there. 16px is not a style choice, it is the number that stops
+     the zoom, so a smaller one on a phone is a bug however it reads. */
+  const phoneInputs = phone.slice(phone.indexOf("Typing on a phone"));
+  eq("phone fields are the size that stops iOS zooming", /font-size:16px;/.test(phoneInputs), true);
+  eq("and the ones you type figures into are tappable",
+     /\.form-field input,\.form-field select\{min-height:40px;\}/.test(phoneInputs), true);
+  eq("including the ones inside a table", /table\.data-table td input\[type=number\]\{min-height:34px/.test(phoneInputs), true);
+  // Desktop keeps the dense sizes it was designed around.
+  eq("the desktop field is still a desktop field",
+     /\.field-row input\[type=number\], \.field-row input\[type=text\]\{[^}]*font-size:14px;/.test(beforePhone), true);
 }
 
 /* ---------------------------------------------------------
@@ -4732,7 +4775,7 @@ section("Adapting to the window");
   // drift apart you get columns with no panels in them, or panels with no
   // columns to sit in.
   eq("the grid becomes two columns at the same width",
-     /@container mainarea \(min-width:760px\)\{\s*#dailyMain\{/.test(css), true);
+     /@container mainarea \(min-width:760px\)\{[^]*?#dailyMain\{\s*grid-template-columns:minmax\(300px,1fr\) minmax\(300px,1fr\);/.test(css), true);
 
   // The way out of a started day travels with the columns. Hidden tabs plus
   // a hidden toolbar is a one-way door, which is exactly the bug this
