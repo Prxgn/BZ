@@ -602,14 +602,21 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 takes paper out. With only one of them the balance could
                 only ever fall, and on a real store it reached minus six
                 thousand dollars. */}
+            {/* The date in the key remounts every field when the day
+                changes, which is what clears a half-typed figure from
+                yesterday. The field name is in it because these are
+                SIBLINGS: React matches children by key, and two siblings
+                sharing one key let it reuse the wrong instance — on a row
+                of money inputs, that is a figure landing in the wrong
+                box. */}
             <NumRow
-              key={date}
+              key={`${date}-checksIn`}
               label="Cashed in today"
               value={sheet.checksIn}
               onSave={(v) => saveField("checksIn", v)} onLive={(v) => setSheet((x) => ({ ...x, checksIn: v }))}
             />
             <NumRow
-              key={date}
+              key={`${date}-checksBanked`}
               label="Taken to the bank"
               value={sheet.checksBanked}
               onSave={(v) => saveField("checksBanked", v)} onLive={(v) => setSheet((x) => ({ ...x, checksBanked: v }))}
@@ -627,7 +634,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 which box the figures went into.
               </p>
             )}
-            <NumRow key={date} label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} onLive={(v) => setSheet((x) => ({ ...x, checkCommission: v }))} />
+            <NumRow key={`${date}-checkCommission`} label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} onLive={(v) => setSheet((x) => ({ ...x, checkCommission: v }))} />
             <p className="footer-note">
               The fee is yours to keep and doesn&apos;t move the drawer — what sits in there is the checks, at face
               value.
@@ -646,16 +653,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(ringUp)}</span>
           </div>
           <div className="card-body">
-            <NumRow key={date} label="Totalizer begin" value={sheet.totalizerBegin} onSave={(v) => saveField("totalizerBegin", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerBegin: v }))} />
-            <NumRow key={date} label="Totalizer end" value={sheet.totalizerEnd} onSave={(v) => saveField("totalizerEnd", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerEnd: v }))} />
+            <NumRow key={`${date}-totalizerBegin`} label="Totalizer begin" value={sheet.totalizerBegin} onSave={(v) => saveField("totalizerBegin", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerBegin: v }))} />
+            <NumRow key={`${date}-totalizerEnd`} label="Totalizer end" value={sheet.totalizerEnd} onSave={(v) => saveField("totalizerEnd", v)} onLive={(v) => setSheet((x) => ({ ...x, totalizerEnd: v }))} />
             <div className="field-row readonly">
               <label>
                 Rang up<span className="hint">End less begin</span>
               </label>
               <input type="text" value={money(ringUp)} disabled />
             </div>
-            <NumRow key={date} label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} onLive={(v) => setSheet((x) => ({ ...x, voids: v }))} />
-            <NumRow key={date} label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} onLive={(v) => setSheet((x) => ({ ...x, customerCount: v }))} whole />
+            <NumRow key={`${date}-voids`} label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} onLive={(v) => setSheet((x) => ({ ...x, voids: v }))} />
+            <NumRow key={`${date}-customerCount`} label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} onLive={(v) => setSheet((x) => ({ ...x, customerCount: v }))} whole />
           </div>
         </div>
 
@@ -665,8 +672,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(sheet.closingMoney - sheet.openingMoney)}</span>
           </div>
           <div className="card-body">
-            <NumRow key={date} label="Opening money" value={sheet.openingMoney} onSave={(v) => saveField("openingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, openingMoney: v }))} />
-            <NumRow key={date} label="Closing money" value={sheet.closingMoney} onSave={(v) => saveField("closingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, closingMoney: v }))} />
+            <NumRow key={`${date}-openingMoney`} label="Opening money" value={sheet.openingMoney} onSave={(v) => saveField("openingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, openingMoney: v }))} />
+            <NumRow key={`${date}-closingMoney`} label="Closing money" value={sheet.closingMoney} onSave={(v) => saveField("closingMoney", v)} onLive={(v) => setSheet((x) => ({ ...x, closingMoney: v }))} />
           </div>
         </div>
 

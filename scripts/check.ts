@@ -4591,6 +4591,35 @@ section("The phone");
 }
 
 /* ---------------------------------------------------------
+   Two money fields may not share one key.
+
+   The date in a close-out field's key is deliberate: it remounts every
+   field when the day changes, which is what clears a half-typed figure
+   from yesterday. But these are SIBLINGS, and React matches children by
+   key — two siblings sharing one key let it reuse the wrong instance.
+   On "Totalizer begin" and "Totalizer end", or "Opening money" and
+   "Closing money", that is a figure landing in the wrong box. It showed
+   up as 26 duplicate-key warnings on every load of the close-out.
+--------------------------------------------------------- */
+section("Close-out field keys");
+
+{
+  const sheet = readFileSync(join(findRoot(), "components/modules/DaySheet.tsx"), "utf8");
+
+  // Nothing is keyed on the bare date any more.
+  eq("no sibling is keyed on the date alone", /key=\{date\}/.test(sheet), false);
+
+  // The remount-on-date-change is kept — the date is still in every key.
+  const keys = sheet.match(/key=\{`[^`]+`\}/g) ?? [];
+  eq("the close-out still keys its fields", keys.length >= 10, true);
+
+  // And every one of them is distinct.
+  const fieldKeys = keys.filter((k) => k.includes("${date}"));
+  eq("every dated field key is unique", new Set(fieldKeys).size, fieldKeys.length);
+  eq("and the date is still in them", fieldKeys.length >= 10, true);
+}
+
+/* ---------------------------------------------------------
    Arranging the daily panels.
 
    A manager sets this once, in Setup, and every clerk at the store lives
