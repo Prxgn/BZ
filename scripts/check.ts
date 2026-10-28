@@ -4524,6 +4524,27 @@ section("The phone");
      /\.legal-entity\{display:none;\}/.test(phone), true);
   eq("the store's own name is never hidden", /\.store-name\{display:none/.test(phone), false);
   eq("nor is anything you press", /\.icon-btn\{display:none/.test(phone), false);
+
+  /* Five headline figures as five full-width cards is 550 pixels of
+     scrolling to read five short numbers. Two across reads the same. */
+  eq("the tiles pair up on a phone", /\.tiles\{grid-template-columns:repeat\(auto-fit,minmax\(142px,1fr\)\)/.test(phone), true);
+  eq("but the headline keeps its own row", /\.tile\.hero\{grid-column:1 \/ -1;\}/.test(phone), true);
+
+  /* A month grid is eleven columns and a phone is three of them wide. The
+     date column already stays put; what was missing was any sign the other
+     eight existed, since a table clipped exactly at the screen edge looks
+     finished. The shade is painted on the scrolling box with local
+     attachment, so it takes itself away at the end of the scroll rather
+     than needing a listener to do it. */
+  eq("a phone says there is more table to the right",
+     /\.table-scroll\{[^}]*radial-gradient\(farthest-side at 100% 50%/.test(phone), true);
+  eq("and the hint removes itself at the end of the scroll", /no-repeat local,/.test(phone), true);
+  eq("the grid tightens so more columns fit", /table\.grid-table\{font-size:11px;\}/.test(phone), true);
+
+  /* None of it may reach the desktop, which is sized for a desktop. */
+  const beforePhone = css.slice(0, css.indexOf("@media (max-width:560px){"));
+  eq("the desktop table keeps its own size", /table\.grid-table\{font-size:11\.5px;\}/.test(beforePhone), true);
+  eq("and the desktop has no scroll shade", /radial-gradient\(farthest-side at 100% 50%/.test(beforePhone), false);
 }
 
 /* ---------------------------------------------------------

@@ -2708,4 +2708,27 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
   .date-strip{gap:4px;padding-bottom:8px;}
   .date-chip{padding:5px 9px;}
+
+  /* Five headline figures, five full-width cards, 550px of scrolling to read
+     five numbers. They are short numbers on a wide card — two across reads
+     the same and costs half the screen. The headline keeps its own row,
+     because the whole point of a hero tile is that you see it first. */
+  .tiles{grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:9px;margin-bottom:12px;}
+  .tile{padding:10px 12px;gap:3px;}
+  .tile .val{font-size:19px;}
+  .tile .lbl,.tile .sub{font-size:10.5px;}
+  .tile.hero{grid-column:1 / -1;}
+
+  /* A month grid is eleven columns and a phone is three of them wide. The
+     date column already stays put, so what is missing is any sign that the
+     other eight exist: a table that fits exactly as far as the screen looks
+     finished. The shade on the right edge is painted on the scrolling box
+     itself, so it fades out on its own once there is nothing left to reach. */
+  .table-scroll{
+    background:
+      linear-gradient(to left, var(--card), rgba(0,0,0,0)) right center / 26px 100% no-repeat local,
+      radial-gradient(farthest-side at 100% 50%, rgba(22,36,58,.16), rgba(0,0,0,0)) right center / 11px 100% no-repeat scroll;
+  }
+  table.grid-table{font-size:11px;}
+  table.grid-table th,table.grid-table td{padding:5px 6px;}
 }
