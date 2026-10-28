@@ -2670,3 +2670,42 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .lm .field-row{padding:3px 0;border-bottom:none;}
 .lm .field-row label{font-size:12.5px;}
 .lm .card{margin-bottom:0;}
+
+/* ---------------------------------------------------------
+   THE PHONE
+
+   A back office gets used standing at a counter as often as sitting at a
+   desk, and on a phone the thing that decides whether the app is usable is
+   how much of the screen is left after the chrome. Signed in on a 812px
+   phone there were 228 pixels of header before the first figure — a
+   hamburger bar saying which module, a brand row saying which store, a mode
+   switch, and the date strip. Four stacked bars, 28% of the screen, to say
+   where you are before saying anything you came for.
+
+   Nothing is removed below. Every control a manager can reach on a desktop
+   is still here, in the same place, doing the same thing — the bars are
+   simply sized for a phone instead of being sized for a laptop and then
+   shown on a phone.
+--------------------------------------------------------- */
+@media (max-width:560px){
+  /* The two bars that only say where you are. They share a background, so
+     they already read as one block — they were just each built with a
+     laptop's breathing room. */
+  .mobile-module-bar{padding:7px 12px;}
+  .mobile-module-bar button{width:30px;height:30px;font-size:14px;}
+
+  header.app-head{padding:9px 12px 0;}
+  .brand-row{margin-bottom:8px;gap:8px;}
+  .brand .mark{width:22px;height:22px;font-size:11px;border-radius:5px;}
+  .store-name{font-size:15px;max-width:none;}
+  /* The trading name under the store name is a thing you set once and never
+     read again. On a phone it costs a line of the screen every single time. */
+  .legal-entity{display:none;}
+  .icon-btn{width:30px;height:30px;font-size:14px;}
+
+  .mode-switch{margin-bottom:8px;}
+  .mode-switch button{padding:6px 4px;font-size:12px;}
+
+  .date-strip{gap:4px;padding-bottom:8px;}
+  .date-chip{padding:5px 9px;}
+}

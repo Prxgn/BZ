@@ -232,7 +232,12 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
         <DateStrip appMode={appMode} />
       </header>
 
-      {appMode === "daily" && started && (
+      {/* Not while the sequence is running. The step rail below IS the
+          navigation then — shows() ignores activeTab entirely in step mode,
+          so the tab row steers nothing and only costs a bar. On a desktop it
+          was hidden by the container query anyway; on a phone it meant two
+          navigations for one job, stacked, each with its own back arrow. */}
+      {appMode === "daily" && started && dayMode !== "steps" && (
         <DailyTabs
           activeTab={activeTab}
           onChange={setActiveTab}

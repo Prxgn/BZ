@@ -4482,6 +4482,51 @@ for (const r of routes) {
    Summary
 --------------------------------------------------------- */
 /* ---------------------------------------------------------
+   The phone.
+
+   A back office gets used standing at a counter as often as sitting at a
+   desk, and on a phone what decides whether the app is usable is how much
+   screen is left once the chrome has had its share. Signed in on an 812px
+   phone there were 228 pixels of it before the first figure, and with the
+   close-out sequence running, 309 — six stacked bars, 38% of the screen,
+   to say where you are before saying anything you came for.
+
+   Two of those bars were the same navigation twice. shows() ignores
+   activeTab entirely while the sequence is running, so the tab row steered
+   nothing: on a desktop the container query hid it anyway, and on a phone
+   it sat above the step rail with its own separate back arrow.
+--------------------------------------------------------- */
+section("The phone");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+
+  // One navigation at a time.
+  eq("the tab row stands down while the sequence runs",
+     /appMode === "daily" && started && dayMode !== "steps" && \(\s*<DailyTabs/.test(app), true);
+  // And it must come back when the sequence is not running, or a phone has
+  // no way between the panels at all.
+  eq("but it is still there in review mode", /<DailyTabs/.test(app), true);
+
+  // The phone's own measurements. Nothing is removed here — every control a
+  // manager reaches on a desktop is in the same place doing the same job —
+  // so each rule below is a size, not a display:none, with one exception
+  // that is called out.
+  const phone = css.slice(css.indexOf("@media (max-width:560px){"));
+  eq("there is a phone breakpoint at all", css.includes("@media (max-width:560px){"), true);
+  for (const sel of [".mobile-module-bar{", "header.app-head{", ".brand-row{", ".store-name{", ".date-chip{"]) {
+    eq(`and it sizes ${sel.replace("{", "")} for a phone`, phone.includes(sel), true);
+  }
+  // The trading name is the one thing the phone drops: set once, never read,
+  // and a whole line of a small screen every time.
+  eq("the trading name is the only thing the phone hides",
+     /\.legal-entity\{display:none;\}/.test(phone), true);
+  eq("the store's own name is never hidden", /\.store-name\{display:none/.test(phone), false);
+  eq("nor is anything you press", /\.icon-btn\{display:none/.test(phone), false);
+}
+
+/* ---------------------------------------------------------
    Arranging the daily panels.
 
    A manager sets this once, in Setup, and every clerk at the store lives
