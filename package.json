@@ -29,7 +29,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tsx": "^4.20.6",
-    "typescript": "^5"
+    "typescript": "^7"
   },
   "allowScripts": {
     "prisma@7.10.0": true,
