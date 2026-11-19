@@ -462,25 +462,23 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               — gallons and price already determine it, and a third box is a
               third thing that can be keyed wrong on a sheet whose whole job
               is to reconcile. */}
-          {/* Four grades against four columns of figures: this one needs the
-              full width of its half, not a packed sub-column. */}
-          <div className="cs-group cs-wide">
+          <div className="cs-group">
             <div className="cs-grouphead">
               <span className="t">Fuel</span>
               <span className="a">{money(fuelSaleTotal(liveFuel))}</span>
             </div>
-            <p className="cs-blurb">Gallons and dollars off the pump report</p>
+            <p className="cs-blurb">Off the pump report</p>
             <div className="cs-fuelhead">
               <span />
               <span>Gallons</span>
               <span>Amount</span>
-              <span>Per gal</span>
+              <span>/gal</span>
             </div>
             {FUEL_GRADES.map(([grade]) => {
               const f = liveFuel.find((x) => x.grade === grade);
               return (
                 <div className="field-row cs-fuel" key={grade}>
-                  <label>{gradeName(grade)}</label>
+                  <label title={gradeName(grade)}>{grade}</label>
                   <input
                     type="number"
                     step="0.001"

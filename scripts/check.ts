@@ -4643,7 +4643,12 @@ section("Fitting the close-out on a screen");
   // Four grades against four columns of figures do not fit a half-column.
   eq("and so does anything with its own columns of figures",
      /\.cs-col \.cs-group\.cs-wide\{column-span:all;\}/.test(css), true);
-  eq("the fuel card asks for that", /className="cs-group cs-wide"/.test(sheet), true);
+  /* It used to need the whole half. Keying the rows by grade CODE, which is
+     what every forecourt reads, bought back the width those four columns of
+     figures needed — so it fits a packed sub-column like everything else. */
+  eq("fuel rows are keyed by grade code",
+     /<label title=\{gradeName\(grade\)\}>\{grade\}<\/label>/.test(sheet), true);
+  eq("so the fuel card no longer spans its half", /className="cs-group cs-wide"/.test(sheet), false);
   // Columns rather than a grid: a grid lines the rows up, and cards this
   // uneven would only move the white space rather than remove it.
   eq("cards are not split down the middle of a column",
@@ -4654,6 +4659,11 @@ section("Fitting the close-out on a screen");
   eq("the rows are tight", /\.cs-group \.field-row\{padding:1px 0/.test(css), true);
   eq("and so are the boxes in them", /\.cs-group \.field-row input\{width:92px;padding:2px 7px/.test(css), true);
   eq("the counted columns match", /\.cs-extras \.field-row\{padding:1px 0/.test(css), true);
+
+  /* Six cards at a 236px floor fit five across, so the sixth wrapped and the
+     band cost two rows — 495px of screen for about 250px of content. */
+  eq("the six counting cards fit on one row",
+     /\.cs-extras\{display:grid;grid-template-columns:repeat\(auto-fit,minmax\(188px,1fr\)\)/.test(css), true);
 
   /* None of which may reach the phone: 16px is what stops Safari zooming,
      and 40px is what a thumb needs at a counter. Those rules live in the
@@ -4684,10 +4694,10 @@ section("Daily screen furniture");
      grows the column and prints over the box beside it. Both fuel columns
      were fixed pixels narrower than the numbers they hold. */
   eq("the fuel columns can grow with their numbers",
-     /\.cs-fuel\{display:grid;grid-template-columns:minmax\(0,1fr\)/.test(css), true);
+     /\.cs-fuel\{display:grid;grid-template-columns:34px minmax\(62px,1fr\)/.test(css), true);
   eq("and an input cannot push past its own track", /\.cs-fuel input\{width:100%;min-width:0/.test(css), true);
   eq("amount gets more room than gallons, because the numbers are bigger",
-     /minmax\(80px,1fr\) minmax\(94px,1\.1fr\)/.test(css), true);
+     /minmax\(62px,1fr\) minmax\(74px,1\.1fr\)/.test(css), true);
 
   /* The navy was position:sticky with height:100vh, so the COLOUR was only
      ever one screen tall. Scrolling a long module ran it out partway down. */

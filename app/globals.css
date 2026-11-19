@@ -2614,7 +2614,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-verdict.over .cs-gap .v{color:var(--gold-ink, var(--gold));}
 .cs-gap .s{font-size:11.5px;color:var(--ink-soft);}
 
-.cs-sides{display:flex;gap:22px;flex:none;}
+.cs-sides{display:flex;gap:18px;flex:none;}
 .cs-side{display:flex;flex-direction:column;gap:0;text-align:right;}
 .cs-side .k{font-size:9.5px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:var(--ink-soft);}
 .cs-side .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:17px;font-weight:800;letter-spacing:-.6px;}
@@ -2656,22 +2656,32 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* Gallons, price, amount — the shape of a pump report line. The amount
    column is arithmetic, so it reads as a figure rather than a box. */
-.cs-fuelhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,1fr) minmax(94px,1.1fr) 64px;gap:6px;padding:4px 0 2px;
+.cs-fuelhead{display:grid;grid-template-columns:34px minmax(62px,1fr) minmax(74px,1.1fr) 46px;gap:5px;padding:3px 0 1px;
   font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);text-align:right;}
 /* Amount gets more room than gallons: a day's fuel runs to five figures
    and change. Both tracks were fixed pixels narrower than the numbers they
    hold, and a grid item defaults to min-width:auto — so a long value grew
    its own column and printed over the box beside it instead of fitting. */
-.cs-fuel{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,1fr) minmax(94px,1.1fr) 64px;gap:6px;align-items:center;padding:1px 0;}
+/* A grade CODE, not its name. Elistars runs REG/MID/PRE/DSL and every
+   forecourt reads them; spelling out "Mid grade" cost more width than the
+   four columns of figures beside it, which is what the row is actually
+   for — and it is what forced this card to span the whole half. */
+.cs-fuel{display:grid;grid-template-columns:34px minmax(62px,1fr) minmax(74px,1.1fr) 46px;gap:5px;align-items:center;padding:1px 0;}
+.cs-fuel label{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--ink-soft);letter-spacing:.02em;}
 /* Specific enough to beat `.cs-group .field-row input`, which pins every
    other field in this column to a 92px box. That fixed width was the real
    overlap: a 92px input in an 80px track hangs 12px over the one beside
    it, which is invisible until a number is long enough to notice. */
 .cs-group .cs-fuel input{width:100%;min-width:0;padding:2px 7px;font-size:12px;text-align:right;}
 .cs-fuel label,.cs-fuelhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;}
-.cs-fuelamt{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-strong);font-weight:700;}
+.cs-fuelamt{font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-strong);font-weight:700;}
 
-.cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:8px;align-items:start;}
+/* Six cards at a 236px floor fit five across on a normal monitor, so the
+   sixth wrapped and the whole band cost two rows — 495px of screen for
+   about 250px of content. Six across needs 6 x floor + 5 x gap under the
+   1,215px this column actually gets, which puts the floor at 195; 188
+   leaves room for a narrower window before it wraps again. */
+.cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(188px,1fr));gap:8px;align-items:start;}
 
 /* ---------------------------------------------------------
    Packing the two halves.
