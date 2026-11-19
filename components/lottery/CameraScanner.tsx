@@ -23,6 +23,52 @@ import {
  * held in front of a lens is still there eight frames later, and 120ms is
  * faster than anyone can move a book.
  */
+type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
+
+/**
+ * The decoder this browser can give us, behind one signature.
+ *
+ * Chrome has a barcode reader built in; Safari has none, on any iOS version,
+ * so a store whose clerks carry iPhones needs the library. It is loaded here
+ * and only here — a dynamic import keeps roughly 300KB out of the bundle
+ * every Android phone and every desktop downloads for nothing.
+ */
+async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
+  if (support === "native") {
+    const Detector = (
+      window as unknown as {
+        BarcodeDetector: new (o: unknown) => { detect: (s: CanvasImageSource) => Promise<{ rawValue: string }[]> };
+      }
+    ).BarcodeDetector;
+    const detector = new Detector({ formats: [...CAMERA_FORMATS] });
+    return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
+  }
+
+  const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } = await import("@zxing/library");
+  const hints = new Map<number, unknown>();
+  // The same symbologies the native path asks for, named the way this
+  // library names them. Without the list it tries everything, which is
+  // slower and more willing to find a barcode that is not there.
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+    BarcodeFormat.ITF,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.CODE_93,
+    BarcodeFormat.CODABAR,
+  ]);
+  // Worth the cost on a phone held at arm's length over a shelf.
+  hints.set(DecodeHintType.TRY_HARDER, true);
+  const reader = new BrowserMultiFormatReader(hints as never);
+
+  return async (video) => {
+    // Throws on every frame with no barcode in it, which is most frames.
+    // The caller treats a throw as "nothing here" rather than a fault.
+    const result = reader.decodeBitmap(reader.createBinaryBitmap(video));
+    const text = result?.getText?.();
+    return text ? [text] : [];
+  };
+}
+
 export function CameraScanner({
   open,
   onScan,
@@ -61,12 +107,18 @@ export function CameraScanner({
   }, []);
 
   useEffect(() => {
-    if (!open || support !== "native") return;
+    if (!open || support === "none") return;
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | null = null;
 
     (async () => {
       try {
+        /* Build the decoder before touching the camera. On Safari that means
+           fetching one, and asking for the lens first would leave it running
+           over a network round trip with nothing reading from it. */
+        const decode = await makeDecoder(support);
+        if (cancelled) return;
+
         // The back camera, as large as it will give us: a lottery barcode is
         // a long thin thing and the extra pixels across its width are what
         // make the difference between a read and a near miss.
@@ -93,29 +145,23 @@ export function CameraScanner({
         const caps = (track?.getCapabilities?.() ?? {}) as { torch?: boolean };
         setCanTorch(Boolean(caps.torch));
 
-        const Detector = (window as unknown as { BarcodeDetector: new (o: unknown) => { detect: (s: CanvasImageSource) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
-        const detector = new Detector({ formats: [...CAMERA_FORMATS] });
-
         timer = setInterval(async () => {
           const v = videoRef.current;
           if (!v || v.readyState < 2) return;
-          let found: { rawValue: string }[] = [];
-          try {
-            found = await detector.detect(v);
-          } catch {
-            // A failed frame is a frame, not a fault: the lens moved, or the
-            // decoder choked on a blur. The next one is 120ms away.
-            return;
-          }
-          for (const f of found) {
-            const r = offerFrame(gateRef.current, f.rawValue, Date.now());
+          // A failed frame is a frame, not a fault: the lens moved, or the
+          // decoder choked on a blur. The next one is 120ms away, and on the
+          // fallback path "nothing here" arrives as a thrown exception on
+          // every single empty frame, which is most of them.
+          const found = await decode(v).catch(() => [] as string[]);
+          for (const value of found) {
+            const r = offerFrame(gateRef.current, value, Date.now());
             if (r.accepted) {
               setHint("Got it");
               onScanRef.current(r.accepted);
             } else if (r.reason === "confirming") {
-              setHint("Hold still…");
+              setHint("Hold still\u2026");
             } else if (r.reason === "repeat") {
-              setHint("Already scanned — point at the next one");
+              setHint("Already scanned \u2014 point at the next one");
             }
           }
         }, 120);
@@ -172,18 +218,7 @@ export function CameraScanner({
         </div>
       )}
 
-      {support === "fallback" && (
-        <div className="cam-msg">
-          <p>
-            This browser has a camera but no built-in barcode reader. Safari on iPhone and iPad is the common case.
-          </p>
-          <p className="footer-note">
-            Use the counter scanner, or type the book number in by hand — the Receive screen takes it either way.
-          </p>
-        </div>
-      )}
-
-      {support === "native" && (
+      {support !== "none" && (
         <>
           <div className="cam-stage">
             <video ref={videoRef} className="cam-video" playsInline muted />

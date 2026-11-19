@@ -4728,6 +4728,31 @@ section("Scanning with a camera");
   // not know whether it can offer a camera, and would add to a lint baseline
   // this project holds flat.
   const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+  // Safari has no BarcodeDetector on any iOS version, so a store whose
+  // clerks carry iPhones needs the library — but only they should pay for
+  // it, which is what makes the import dynamic rather than top of file.
+  eq("iPhones get a decoder of their own", /await import\("@zxing\/library"\)/.test(cam), true);
+  eq("and it is never statically imported",
+     /^import .*@zxing\/library/m.test(cam), false);
+  /* The dynamic import inside the component was NOT enough on its own: the
+     bundler still grouped the decoder into a chunk the first page load
+     pulls, so every clerk fetched 404KB of barcode library to look at a
+     lottery report. Loading the whole camera screen lazily is what actually
+     keeps it out, and a plain import here would quietly undo that. */
+  eq("the camera screen itself is loaded on demand",
+     /const CameraScanner = dynamic\(\(\) => import\("\.\/CameraScanner"\)/.test(app), true);
+  eq("and never pulled in statically beside it",
+     /^import \{ CameraScanner \}/m.test(app), false);
+  eq("it does not render on the server either", /ssr: false/.test(app), true);
+  eq("both decoders are asked for the same symbologies",
+     /BarcodeFormat\.ITF,/.test(cam) && /formats: \[\.\.\.CAMERA_FORMATS\]/.test(cam), true);
+  // One paced loop and one gate, whichever decoder is behind it.
+  eq("one loop serves both", (cam.match(/setInterval\(/g) ?? []).length, 1);
+  eq("and one gate", (cam.match(/offerFrame\(/g) ?? []).length, 1);
+  // The decoder is built before the lens is opened: on Safari that is a
+  // network fetch, and the camera would otherwise run through it unread.
+  eq("the decoder is ready before the camera starts",
+     cam.indexOf("await makeDecoder(support)") < cam.indexOf("getUserMedia("), true);
   eq("capability is read without an effect", /useSyncExternalStore/.test(cam), true);
   eq("and the server's answer is that there is no camera", /\(\): ScanSupport => "none"/.test(cam), true);
   // iOS shows a black rectangle rather than throwing when these are missing.

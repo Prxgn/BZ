@@ -17,8 +17,18 @@ import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTo
 import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
 import { parseLayout, type PanelId } from "@/lib/modules/layout";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
-import { CameraScanner } from "./CameraScanner";
+import dynamic from "next/dynamic";
 import { scanSupport } from "@/lib/lottery/scan/camera";
+
+/* The camera screen, and the decoder behind it, are fetched when somebody
+   opens them and not before. A dynamic import inside the component was not
+   enough on its own: the bundler still grouped the decoder into a chunk the
+   first page load pulls, so every clerk downloaded a third of a megabyte of
+   barcode library to look at a lottery report. Loading the whole screen this
+   way is what actually keeps it out. */
+const CameraScanner = dynamic(() => import("./CameraScanner").then((m) => m.CameraScanner), {
+  ssr: false,
+});
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
