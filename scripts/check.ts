@@ -37,6 +37,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
+import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -4617,6 +4618,124 @@ section("Close-out field keys");
   const fieldKeys = keys.filter((k) => k.includes("${date}"));
   eq("every dated field key is unique", new Set(fieldKeys).size, fieldKeys.length);
   eq("and the date is still in them", fieldKeys.length >= 10, true);
+}
+
+/* ---------------------------------------------------------
+   Reading a ticket barcode with a phone camera.
+
+   A trigger-pull scanner fires once. A camera decodes the same barcode
+   thirty times a second, and will decode a different one on the same
+   shelf halfway through. The gate turns that stream back into the single
+   clean scan the keyboard-wedge scanner would have produced.
+
+   The double read is the part that matters. Lottery books are printed in
+   Interleaved 2 of 5 — every digit count this app knows is even, which is
+   ITF's defining constraint — and ITF carries no check digit, so a camera
+   catching the edge of a barcode can decode a PREFIX of it as a complete,
+   valid, shorter number. Length alone does not catch it: a short read of
+   a 16-digit Pennsylvania barcode can land on 14, which Pennsylvania
+   accepts. Two frames agreeing is what makes that unlikely.
+--------------------------------------------------------- */
+section("Scanning with a camera");
+
+{
+  // One frame is never a scan, however clean it looks.
+  {
+    const g = newGateState();
+    eq("a single frame only starts a confirmation", offerFrame(g, "1801001076908012", 1000).accepted, null);
+    eq("and says so", offerFrame(newGateState(), "1801001076908012", 1000).reason, "confirming");
+  }
+
+  // Two frames agreeing is a scan.
+  {
+    const g = newGateState();
+    offerFrame(g, "1801001076908012", 1000);
+    const second = offerFrame(g, "1801001076908012", 1040);
+    eq("two frames agreeing is a scan", second.accepted, "1801001076908012");
+    eq("with nothing left to explain", second.reason, null);
+  }
+
+  // A short read that disagrees with the frame beside it never gets out.
+  // This is the ITF prefix case: 14 digits is a length PA accepts.
+  {
+    const g = newGateState();
+    offerFrame(g, "1801001076908012", 1000);
+    eq("a disagreeing frame is not a scan", offerFrame(g, "18010010769080", 1040).accepted, null);
+    // and the short read is now itself only a candidate, not an answer
+    eq("it only becomes the new candidate", offerFrame(g, "1801001076908012", 1080).accepted, null);
+  }
+
+  // Holding a book in front of the lens is one scan, not forty.
+  {
+    const g = newGateState();
+    offerFrame(g, "1801001076908012", 1000);
+    offerFrame(g, "1801001076908012", 1040);
+    eq("the same code again is suppressed", offerFrame(g, "1801001076908012", 1200).accepted, null);
+    eq("and the reason is given", offerFrame(g, "1801001076908012", 1300).reason, "repeat");
+    // Deliberately scanning the same book again has to work once the
+    // window passes, or a clerk cannot correct a mis-scan.
+    const after = 1040 + REPEAT_MS + 1;
+    offerFrame(g, "1801001076908012", after);
+    eq("but the same book can be scanned again later",
+       offerFrame(g, "1801001076908012", after + 40).accepted, "1801001076908012");
+  }
+
+  // A different book during the suppression window is still a scan.
+  {
+    const g = newGateState();
+    offerFrame(g, "1801001076908012", 1000);
+    offerFrame(g, "1801001076908012", 1040);
+    offerFrame(g, "1801001076908099", 1100);
+    eq("a different book is not suppressed", offerFrame(g, "1801001076908099", 1140).accepted, "1801001076908099");
+  }
+
+  // Everything downstream counts digits, so the gate does too.
+  {
+    const g = newGateState();
+    offerFrame(g, "]I1801001076908012", 1000);
+    eq("a symbology prefix is not part of the number",
+       offerFrame(g, "1801-0010769-08012", 1040).accepted, "1801001076908012");
+  }
+  eq("a frame with no digits in it is nothing", offerFrame(newGateState(), "", 1000).reason, "empty");
+  eq("nor is one that is all punctuation", offerFrame(newGateState(), "---", 1000).reason, "empty");
+
+  /* Which decoder the browser can offer. */
+  const media = { getUserMedia: () => {} };
+  eq("a browser with BarcodeDetector uses it",
+     scanSupport({ BarcodeDetector: function () {}, isSecureContext: true, navigator: { mediaDevices: media } }),
+     "native");
+  eq("Safari falls back rather than failing",
+     scanSupport({ isSecureContext: true, navigator: { mediaDevices: media } }), "fallback");
+  // http://<lan-ip> is exactly how somebody tests this from a phone on the
+  // shop wifi, and the camera is simply absent there.
+  eq("an insecure context has no camera at all",
+     scanSupport({ BarcodeDetector: function () {}, isSecureContext: false, navigator: { mediaDevices: media } }), "none");
+  eq("and neither does a browser without getUserMedia",
+     scanSupport({ isSecureContext: true, navigator: { mediaDevices: {} } }), "none");
+
+  /* The wiring. A book read off a phone and a book read off the trigger gun
+     have to arrive at the same place, or there are two scan paths to keep
+     right and only one of them is ever tested. */
+  const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+  eq("the camera feeds the same queue the counter scanner does",
+     /onScan=\{\(raw\) => \{[^]*?setQueuedScan\(raw\)/.test(app), true);
+  eq("and starts the day the same way a scan does",
+     /onScan=\{\(raw\) => \{[^]*?actions\.startDay\(selectedDate\)/.test(app), true);
+  eq("the button is only offered where a camera is reachable",
+     /onCamera=\{canCamera \? \(\) => setCameraOpen\(true\) : undefined\}/.test(app), true);
+
+  // Reading the browser through an effect would mean a first paint that does
+  // not know whether it can offer a camera, and would add to a lint baseline
+  // this project holds flat.
+  const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+  eq("capability is read without an effect", /useSyncExternalStore/.test(cam), true);
+  eq("and the server's answer is that there is no camera", /\(\): ScanSupport => "none"/.test(cam), true);
+  // iOS shows a black rectangle rather than throwing when these are missing.
+  eq("the video plays inline and muted on iOS",
+     /playsinline/.test(cam) && /video\.muted = true/.test(cam), true);
+  // A decode every frame cooks a phone for nothing.
+  eq("decoding is paced, not run every frame", /\}, 120\)/.test(cam), true);
+  eq("and the stream is always handed back", /getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\)/.test(cam), true);
 }
 
 /* ---------------------------------------------------------

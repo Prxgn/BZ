@@ -1143,6 +1143,48 @@ table.data-table td .flag{margin-right:5px;}
 }
 
 /* ---------------------------------------------------------
+   The camera, standing in for the scanner on the counter.
+
+   Full bleed and black, because the only thing on this screen that matters
+   is the picture: anything else is decoration between a clerk and a
+   barcode.
+--------------------------------------------------------- */
+.cam-shell{
+  position:fixed;inset:0;z-index:200;
+  background:#000;color:#fff;
+  display:flex;flex-direction:column;
+}
+.cam-bar{
+  flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;background:rgba(0,0,0,.55);
+}
+.cam-title{font-size:14px;font-weight:800;letter-spacing:.01em;}
+.cam-x{
+  width:34px;height:34px;border-radius:9px;cursor:pointer;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);
+  color:#fff;font-size:15px;line-height:1;
+}
+.cam-stage{position:relative;flex:1;min-height:0;overflow:hidden;}
+.cam-video{width:100%;height:100%;object-fit:cover;display:block;}
+/* The shape of the thing it is looking for. The decoder reads the whole
+   frame; this is for the person holding the phone. */
+.cam-window{
+  position:absolute;left:8%;right:8%;top:50%;transform:translateY(-50%);
+  height:132px;border-radius:12px;
+  border:2px solid var(--gold);
+  box-shadow:0 0 0 100vmax rgba(0,0,0,.45);
+}
+.cam-foot{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 16px;background:rgba(0,0,0,.6);
+}
+.cam-hint{font-size:13px;font-weight:700;color:var(--gold-soft);}
+.cam-msg{padding:24px 20px;max-width:460px;margin:0 auto;}
+.cam-msg p{font-size:14px;line-height:1.6;margin:0 0 12px;}
+.cam-msg code{background:rgba(255,255,255,.12);padding:1px 5px;border-radius:4px;}
+.cam-msg .footer-note{color:rgba(255,255,255,.65);}
+
+/* ---------------------------------------------------------
    Arranged by the store.
 
    The named areas above are a fixed picture of four particular panels, and

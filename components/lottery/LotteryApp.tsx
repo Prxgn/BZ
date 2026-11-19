@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { LotteryBook, LotteryData } from "@/lib/lottery/types";
 import { useLotteryStore } from "@/lib/lottery/store";
 import { isDayStarted, todayStr } from "@/lib/lottery/logic";
@@ -17,6 +17,8 @@ import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTo
 import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
 import { parseLayout, type PanelId } from "@/lib/modules/layout";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
+import { CameraScanner } from "./CameraScanner";
+import { scanSupport } from "@/lib/lottery/scan/camera";
 
 export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
@@ -94,6 +96,16 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   // scanner is down is whether the app still works.
   const [manualMode, setManualMode] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  /* Whether to offer the camera at all. The server cannot know, and a button
+     that opens a panel saying "not supported" is worse than no button — so
+     this is read from the browser, through the one hook that can do that
+     without the server and the client disagreeing about what they rendered. */
+  const canCamera = useSyncExternalStore(
+    () => () => {},
+    () => scanSupport(window as never) !== "none",
+    () => false
+  );
 
   const { data, ...actions } = useLotteryStore(initialData, showToast);
 
@@ -266,6 +278,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           }}
           onReceive={() => setReceiveOpen(true)}
           onReturn={() => setReturnOpen(true)}
+          onCamera={canCamera ? () => setCameraOpen(true) : undefined}
         />
       )}
 
@@ -375,6 +388,21 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
           </button>
         </div>
       )}
+
+      {/* The camera feeds the same queue the counter scanner does, so a book
+          read off a phone and a book read off the trigger gun arrive at
+          exactly the same place. */}
+      <CameraScanner
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onScan={(raw) => {
+          setCameraOpen(false);
+          setAppMode("daily");
+          setForceLanding(false);
+          setQueuedScan(raw);
+          if (!started) actions.startDay(selectedDate);
+        }}
+      />
 
       <FinishDayModal
         open={finishOpen}

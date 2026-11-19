@@ -199,6 +199,7 @@ export function DayLanding({
   onStartManual,
   onReceive,
   onReturn,
+  onCamera,
 }: {
   /** Whether this day has already been opened. Reaching this screen used to
       mean it hadn't; now it is also where Back goes, so it has to tell the
@@ -208,6 +209,8 @@ export function DayLanding({
   onStartManual: () => void;
   onReceive: () => void;
   onReturn: () => void;
+  /** Absent where the browser cannot give a page the camera at all. */
+  onCamera?: () => void;
 }) {
   const { selectedDate } = useLottery();
   const d = new Date(selectedDate + "T12:00:00");
@@ -233,6 +236,12 @@ export function DayLanding({
           {!started && (
             <button className="btn btn-ghost btn-block" onClick={onStartManual}>
               &#9998; Enter by hand (no scanner)
+            </button>
+          )}
+          {/* The phone IS the scanner, for anyone away from the counter. */}
+          {onCamera && (
+            <button className="btn btn-gold btn-block" onClick={onCamera}>
+              &#128247; Scan with the camera
             </button>
           )}
           <button className="btn btn-ghost btn-block" onClick={onReceive}>
