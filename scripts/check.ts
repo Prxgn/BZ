@@ -4621,6 +4621,53 @@ section("Close-out field keys");
 }
 
 /* ---------------------------------------------------------
+   The Daily toolbar, the fuel row, and the navy column.
+
+   Four complaints from one screen, and three of them were the same kind of
+   mistake: a box sized in fixed pixels for numbers that are wider than
+   that, and a colour asked to cover a page while being told it was one
+   screen tall.
+--------------------------------------------------------- */
+section("Daily screen furniture");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const daily = readFileSync(join(findRoot(), "components/modules/DailyModule.tsx"), "utf8");
+  const picker = readFileSync(join(findRoot(), "components/modules/DayPicker.tsx"), "utf8");
+
+  /* Stepping back one day is the move somebody makes forty times an
+     afternoon, and the native picker charges three gestures for it. */
+  eq("Daily picks its day from a strip", /<DayPicker date=\{date\} onChange=\{setDate\}/.test(daily), true);
+  eq("and not from a bare date box any more", /<input type="date" value=\{date\}/.test(daily), false);
+  // A day that has not happened cannot have sales in it, and offering one
+  // only invites a figure filed against the wrong date. Three ways in, three
+  // guards: the strip, the arrow, and the calendar.
+  eq("the strip stops at today", /if \(d <= today\) days\.push\(d\)/.test(picker), true);
+  eq("the step arrow stops at today", /if \(next <= today\) onChange\(next\)/.test(picker), true);
+  eq("and so does the calendar", /max=\{today\}/.test(picker), true);
+
+  /* A grid item defaults to min-width:auto, so a value wider than its track
+     grows the column and prints over the box beside it. Both fuel columns
+     were fixed pixels narrower than the numbers they hold. */
+  eq("the fuel columns can grow with their numbers",
+     /\.cs-fuel\{display:grid;grid-template-columns:minmax\(0,1fr\)/.test(css), true);
+  eq("and an input cannot push past its own track", /\.cs-fuel input\{width:100%;min-width:0/.test(css), true);
+  eq("amount gets more room than gallons, because the numbers are bigger",
+     /minmax\(80px,1fr\) minmax\(94px,1\.1fr\)/.test(css), true);
+
+  /* The navy was position:sticky with height:100vh, so the COLOUR was only
+     ever one screen tall. Scrolling a long module ran it out partway down. */
+  eq("the navy column is as tall as the page", /\.side-nav\{[^}]*align-self:stretch/.test(css), true);
+  eq("and it is the links inside that stick", /\.side-nav-inner\{\s*position:sticky/.test(css), true);
+  eq("with the markup to match",
+     /className="side-nav-inner"/.test(readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8")), true);
+  // Body padding sits OUTSIDE the shell, so it left a strip of page below
+  // the nav that the navy could never reach.
+  eq("the save-bar gap is on the content, not the body", /\.side-main\{padding-bottom:80px;\}/.test(css), true);
+  eq("and the body no longer carries it", /body\{[^}]*padding-bottom:80px/.test(css), false);
+}
+
+/* ---------------------------------------------------------
    Reading a ticket barcode with a phone camera.
 
    A trigger-pull scanner fires once. A camera decodes the same barcode

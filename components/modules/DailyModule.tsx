@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { DayPicker } from "./DayPicker";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
@@ -25,10 +26,7 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
             </button>
           ))}
         </div>
-        <label className="date-field">
-          <span>Date</span>
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
+        <DayPicker date={date} onChange={setDate} />
       </div>
 
       {tab === "sale" && <DaySheet date={date} onToast={onToast} />}

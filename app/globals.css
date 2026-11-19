@@ -74,8 +74,12 @@ body{
   color:var(--ink);
   font-family:var(--sans);
   -webkit-font-smoothing:antialiased;
-  padding-bottom:80px;
 }
+/* Room at the foot for the save bar that floats over the content. It sits on
+   the CONTENT column, not on the body: body padding is outside the shell, so
+   it left a strip of page below the nav that the navy could never reach —
+   which is the colour running out partway down a long module. */
+.side-main{padding-bottom:80px;}
 ::selection{background:var(--gold-bg);}
 
 /* ---------- Header ---------- */
@@ -1010,11 +1014,18 @@ table.data-table td .flag{margin-right:5px;}
 .login-error{color:var(--red);font-size:12.5px;margin:0 0 10px;}
 
 .side-shell{display:flex;min-height:100vh;}
+/* The navy column is as tall as the PAGE; the links inside it are what
+   sticks. Sticky on the column itself meant the colour was only ever one
+   screen tall, so scrolling a long module ran the navy out partway down and
+   left the page half striped. */
 .side-nav{
   display:none;
   width:220px;flex:none;background:var(--green);color:var(--gold-soft);
-  padding:16px 10px;flex-direction:column;gap:2px;
-  position:sticky;top:0;height:100vh;overflow-y:auto;
+  flex-direction:column;align-self:stretch;
+}
+.side-nav-inner{
+  position:sticky;top:0;max-height:100vh;overflow-y:auto;
+  display:flex;flex-direction:column;gap:2px;padding:16px 10px;
 }
 .side-nav .side-nav-title{font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:rgba(247,244,236,0.5);padding:10px 10px 6px;}
 .side-nav button, .module-menu-list button{
@@ -1141,6 +1152,51 @@ table.data-table td .flag{margin-right:5px;}
       "report counter return";
   }
 }
+
+/* ---------------------------------------------------------
+   Picking a day in the modules.
+
+   The native date input is three gestures to move back one day, and moving
+   back one day is what somebody does forty times an afternoon catching up
+   on paperwork. Same idea as the Lottery strip, sized for a toolbar.
+--------------------------------------------------------- */
+.dp{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.dp-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--ink-soft);}
+.dp-row{display:flex;align-items:stretch;gap:4px;min-width:0;}
+.dp-step{
+  flex:none;width:26px;border:1px solid var(--line);border-radius:8px;
+  background:var(--card);color:var(--ink);cursor:pointer;font-size:15px;line-height:1;
+}
+.dp-step:hover:not(:disabled){border-color:var(--gold);}
+.dp-step:disabled{opacity:.35;cursor:default;}
+.dp-strip{
+  display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;
+  scroll-behavior:smooth;min-width:0;max-width:340px;
+}
+.dp-strip::-webkit-scrollbar{display:none;}
+.dp-chip{
+  flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;
+  padding:4px 8px;border:1px solid var(--line);border-radius:8px;
+  background:var(--card);cursor:pointer;color:var(--ink-soft);
+}
+.dp-chip:hover{border-color:var(--gold);}
+.dp-chip .dp-dow{font-size:8.5px;text-transform:uppercase;letter-spacing:.06em;}
+.dp-chip .dp-num{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--ink);}
+/* Today is marked even when it is not the day being looked at — it is the
+   one date on the strip that means something on its own. */
+.dp-chip.today .dp-num{color:var(--gold-ink);}
+.dp-chip.on{background:var(--green);border-color:var(--green);}
+.dp-chip.on .dp-dow{color:var(--gold-soft);opacity:.8;}
+.dp-chip.on .dp-num,.dp-chip.on.today .dp-num{color:#fff;}
+.dp-cal{
+  flex:none;position:relative;display:flex;align-items:center;justify-content:center;
+  width:30px;border:1px solid var(--line);border-radius:8px;background:var(--card);
+  cursor:pointer;font-size:14px;
+}
+.dp-cal:hover{border-color:var(--gold);}
+/* The input is the picker; the label is the target. Opacity rather than
+   display:none, because a hidden input will not open its own picker. */
+.dp-cal input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;padding:0;border:0;}
 
 /* ---------------------------------------------------------
    The camera, standing in for the scanner on the counter.
@@ -2597,10 +2653,19 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* Gallons, price, amount — the shape of a pump report line. The amount
    column is arithmetic, so it reads as a figure rather than a box. */
-.cs-fuelhead{display:grid;grid-template-columns:1fr 72px 62px 74px;gap:6px;padding:4px 0 2px;
+.cs-fuelhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,1fr) minmax(94px,1.1fr) 64px;gap:6px;padding:4px 0 2px;
   font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);text-align:right;}
-.cs-fuel{display:grid;grid-template-columns:1fr 72px 62px 74px;gap:6px;align-items:center;padding:2px 0;}
-.cs-fuel input{width:100%;padding:3px 7px;font-size:12px;text-align:right;}
+/* Amount gets more room than gallons: a day's fuel runs to five figures
+   and change. Both tracks were fixed pixels narrower than the numbers they
+   hold, and a grid item defaults to min-width:auto — so a long value grew
+   its own column and printed over the box beside it instead of fitting. */
+.cs-fuel{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,1fr) minmax(94px,1.1fr) 64px;gap:6px;align-items:center;padding:2px 0;}
+/* Specific enough to beat `.cs-group .field-row input`, which pins every
+   other field in this column to a 92px box. That fixed width was the real
+   overlap: a 92px input in an 80px track hangs 12px over the one beside
+   it, which is invisible until a number is long enough to notice. */
+.cs-group .cs-fuel input{width:100%;min-width:0;padding:3px 7px;font-size:12px;text-align:right;}
+.cs-fuel label,.cs-fuelhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .cs-fuelamt{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink-strong);font-weight:700;}
 
 .cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:10px;align-items:start;}

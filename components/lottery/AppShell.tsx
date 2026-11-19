@@ -291,13 +291,17 @@ export function AppShell({
     <div className={`side-shell layout-${layout}`}>
       {layout === "sidebar" ? (
         <nav className="side-nav">
-          <div className="side-nav-title">Modules</div>
-          <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} grouped />
-          <div className="side-nav-footer">
-            {layoutToggle}
-            {panelToggle}
-            <ThemeToggle />
-            {signedIn}
+          {/* The nav is the full height of the page so the colour never runs
+              out; this is the part that stays on screen while it scrolls. */}
+          <div className="side-nav-inner">
+            <div className="side-nav-title">Modules</div>
+            <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} grouped />
+            <div className="side-nav-footer">
+              {layoutToggle}
+              {panelToggle}
+              <ThemeToggle />
+              {signedIn}
+            </div>
           </div>
         </nav>
       ) : (
