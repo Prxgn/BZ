@@ -462,7 +462,9 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               — gallons and price already determine it, and a third box is a
               third thing that can be keyed wrong on a sheet whose whole job
               is to reconcile. */}
-          <div className="cs-group">
+          {/* Four grades against four columns of figures: this one needs the
+              full width of its half, not a packed sub-column. */}
+          <div className="cs-group cs-wide">
             <div className="cs-grouphead">
               <span className="t">Fuel</span>
               <span className="a">{money(fuelSaleTotal(liveFuel))}</span>

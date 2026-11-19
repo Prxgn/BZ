@@ -4628,6 +4628,40 @@ section("Close-out field keys");
    that, and a colour asked to cover a page while being told it was one
    screen tall.
 --------------------------------------------------------- */
+section("Fitting the close-out on a screen");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const sheet = readFileSync(join(findRoot(), "components/modules/DaySheet.tsx"), "utf8");
+
+  /* The sheet reads across — what came in, where it went — and the two
+     halves are nowhere near the same length. Single file down each one
+     left a column of white half the page tall under the shorter side. */
+  eq("each half packs into sub-columns when there is room",
+     /@container mainarea \(min-width:1040px\)\{\s*\.cs-col\{display:block;columns:2/.test(css), true);
+  eq("the heading belongs to the whole half", /\.cs-colhead\{column-span:all;\}/.test(css), true);
+  // Four grades against four columns of figures do not fit a half-column.
+  eq("and so does anything with its own columns of figures",
+     /\.cs-col \.cs-group\.cs-wide\{column-span:all;\}/.test(css), true);
+  eq("the fuel card asks for that", /className="cs-group cs-wide"/.test(sheet), true);
+  // Columns rather than a grid: a grid lines the rows up, and cards this
+  // uneven would only move the white space rather than remove it.
+  eq("cards are not split down the middle of a column",
+     /\.cs-col \.cs-group\{break-inside:avoid/.test(css), true);
+
+  /* A close-out is a ledger, not a form. 33px a row put the day over two
+     screens; the input carries the height and the row adds almost nothing. */
+  eq("the rows are tight", /\.cs-group \.field-row\{padding:1px 0/.test(css), true);
+  eq("and so are the boxes in them", /\.cs-group \.field-row input\{width:92px;padding:2px 7px/.test(css), true);
+  eq("the counted columns match", /\.cs-extras \.field-row\{padding:1px 0/.test(css), true);
+
+  /* None of which may reach the phone: 16px is what stops Safari zooming,
+     and 40px is what a thumb needs at a counter. Those rules live in the
+     mobile block and must still be there to win. */
+  eq("the phone keeps its touch targets",
+     /\.field-row input\[type=number\],\.field-row input\[type=text\],\s*\.form-field input,\.form-field select\{min-height:40px;\}/.test(css), true);
+}
+
 section("Daily screen furniture");
 
 {
