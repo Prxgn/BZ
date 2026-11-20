@@ -46,6 +46,17 @@
      header is opaque in both themes but a different surface in each, and a
      half-themed header shows its own rows through the column names. */
   --table-head-bg:#EEF1F6;
+
+  /* A hue a price. Dark enough for white type on a white card. */
+  --tier-50:#5B3A9B;
+  --tier-30:#B3261E;
+  --tier-20:#1F6F43;
+  --tier-10:#1B5FAA;
+  --tier-5:#B45309;
+  --tier-3:#0F6E73;
+  --tier-2:#9D2A6B;
+  --tier-1:#4A5568;
+  --tier-label:#FFFFFF;
   --card:#FFFFFF;
 
   /* Chart series. Their own tokens rather than the semantic ones, because a
@@ -711,16 +722,24 @@ main{
 }
 
 /* ---------- Price-point tier badges ----------
-   One monochrome espresso scale (darkest = highest price) instead of a
-   different hue per tier — simpler, stays inside the theme. */
-.flag.tier-50{background:#2E1D12;color:#F5EAE0;}
-.flag.tier-30{background:#4A3324;color:#F5EAE0;}
-.flag.tier-20{background:#6B4A35;color:#FBF8F2;}
-.flag.tier-10{background:#93705A;color:#FFFFFF;}
-.flag.tier-5{background:#B8977F;color:#2E1D12;}
-.flag.tier-3{background:#D3BBA4;color:#2E1D12;}
-.flag.tier-2{background:#E6D6C3;color:#2E1D12;}
-.flag.tier-1{background:var(--gold-bg);color:var(--ink-strong);}
+   A hue per price, not one colour in eight shades.
+
+   The shades were tidier and harder to use: $30 against $20 against $10 is
+   three browns a step apart, and telling them apart meant reading the
+   number — at which point the badge was doing nothing the text wasn't.
+   A clerk scanning a rack of fifty books is matching colour, not reading.
+   Distinct hues at roughly one lightness, so the column reads as a set
+   rather than a ladder, and every one carries white text at better than
+   4.5:1 so no price is harder to read than another. */
+.flag.tier-50{background:var(--tier-50);}
+.flag.tier-30{background:var(--tier-30);}
+.flag.tier-20{background:var(--tier-20);}
+.flag.tier-10{background:var(--tier-10);}
+.flag.tier-5{background:var(--tier-5);}
+.flag.tier-3{background:var(--tier-3);}
+.flag.tier-2{background:var(--tier-2);}
+.flag.tier-1{background:var(--tier-1);}
+.flag[class*="tier-"]{color:var(--tier-label);}
 
 /* ---------- Mode switch (Daily / Office) ---------- */
 .mode-switch{
@@ -2478,6 +2497,17 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   --rule-strong:#44587A;
   --table-head-bg:#151F30;
 
+  /* The same hues, lifted so they sit ON a dark card rather than in it. */
+  --tier-50:#B9A0F0;
+  --tier-30:#F2928C;
+  --tier-20:#7FCCA3;
+  --tier-10:#8FC0F0;
+  --tier-5:#F0B873;
+  --tier-3:#7FCBCF;
+  --tier-2:#E99CC4;
+  --tier-1:#AEB8C7;
+  --tier-label:#13203A;
+
   --ink:#E9EFF6;
   --ink-soft:#9AAEC5;
   --ink-strong:#F2F7FD;
@@ -2540,9 +2570,6 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   .subtotal-row{border-top:2px solid var(--line);margin-top:6px;padding-top:11px;}
   .subtotal-row .val{font-size:19px;font-weight:800;letter-spacing:-.7px;color:var(--ink);}
 
-  /* Colour that only worked on white. */
-  .flag.tier-1{background:var(--gold-bg);color:var(--gold);}
-  .flag.tier-2{background:#2A2A2A;color:#E6D6C3;}
   .overlay{background:rgba(3,7,13,.72);}
   .card-head{background:transparent;}
   .loc-vending{background:var(--paper-dim);color:var(--ink);}

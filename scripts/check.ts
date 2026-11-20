@@ -1283,6 +1283,9 @@ section("Theme contrast");
   const onChrome: Record<string, string> = {
     "--gold-soft": "cream text on the navy rail",
     "--gold": "ochre badges and the log-out link, all on the navy rail",
+    // Read on a price badge, never on a card — and checked against every
+    // one of those badges, in both themes, in "Price badges" below.
+    "--tier-label": "the price on a scratch-off tier badge",
   };
 
   const bare = new Map<string, string>(); // token -> first selector using it bare
@@ -4636,6 +4639,70 @@ section("Close-out field keys");
    real counter took two rows because its name sat under its number. Both
    are rent the screen pays every day for something read twice.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   A hue a price.
+
+   The tiers were one espresso colour in eight shades. Tidier, and harder
+   to use: $30 against $20 against $10 is three browns a step apart, so
+   telling them apart meant reading the number — at which point the badge
+   was doing nothing the text was not already doing. Somebody scanning a
+   rack of fifty books is matching colour, not reading.
+
+   Distinct hues cost nothing as long as every one stays readable, and
+   that is the part worth holding: these are tokens, two themes, sixteen
+   combinations, and a single hand-picked colour can quietly drop one of
+   them below legible.
+--------------------------------------------------------- */
+section("Price badges");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  const tiers = ["50", "30", "20", "10", "5", "3", "2", "1"];
+  // Each theme's block, so the light and dark values are read apart.
+  const lightBlock = css.slice(0, css.indexOf('[data-theme="dark"]'));
+  const darkBlock = css.slice(css.indexOf('[data-theme="dark"]'));
+
+  const tokenIn = (block: string, name: string) =>
+    (block.match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`)) ?? [])[1] ?? null;
+
+  const srgb = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const luminance = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => srgb(v / 255));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+
+  for (const [label, block] of [["light", lightBlock], ["dark", darkBlock]] as const) {
+    const ink = tokenIn(block, "tier-label");
+    eq(`the ${label} theme says what colour the type is`, typeof ink === "string", true);
+    const seen = new Set<string>();
+    for (const t of tiers) {
+      const bg = tokenIn(block, `tier-${t}`);
+      eq(`$${t} has a ${label} colour of its own`, typeof bg === "string", true);
+      if (!bg || !ink) continue;
+      seen.add(bg.toUpperCase());
+      // AA for normal text. A badge nobody can read is worse than no badge.
+      const c = contrast(bg, ink);
+      eq(`and $${t} is legible on it in ${label} (${c.toFixed(2)}:1)`, c >= 4.5, true);
+    }
+    // Eight shades of one colour is what this replaced, so "all different"
+    // is the whole point rather than a detail.
+    eq(`no two ${label} prices share a colour`, seen.size, tiers.length);
+  }
+
+  // Wired through a token per tier, not eight hand-written pairs, so the
+  // two themes cannot drift apart one tier at a time.
+  eq("the badges read their colour from the tokens",
+     /\.flag\.tier-50\{background:var\(--tier-50\);\}/.test(css), true);
+  eq("and their type colour from one place",
+     /\.flag\[class\*="tier-"\]\{color:var\(--tier-label\);\}/.test(css), true);
+}
+
 section("A quieter lottery screen");
 
 {
