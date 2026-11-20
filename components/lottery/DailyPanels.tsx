@@ -1238,22 +1238,25 @@ export function ReturnPanel({ active, onReturn, slot }: { active: boolean; onRet
         <summary title="What this panel is for">&#9432;</summary>
         <span>Return a book to Lotto — from the Safe (unopened, full credit) or the Counter (partly sold, prorated credit).</span>
       </details>
+      {/* Two cards of counts and values used to stand here, and every figure
+          in them was already on the report: the counts against the paper in
+          BOOK COUNTS, the money as deductions in the inventory tape. Saying
+          them a third time cost a column and told nobody anything. What is
+          left is the one thing this panel alone does — the return itself —
+          over a line confirming what has gone back today. */}
       <div className="card">
-        <div className="card-head">
-          <h3>Partial Books Returned</h3>
-        </div>
         <div className="card-body">
-          <ReadonlyRow label="Count" value={String(partialReturnTodayCount(data, selectedDate))} />
-          <ReadonlyRow label="Value" value={lottoMoney(partialReturnTodayValue(data, selectedDate))} />
-        </div>
-      </div>
-      <div className="card">
-        <div className="card-head">
-          <h3>Full Books Returned</h3>
-        </div>
-        <div className="card-body">
-          <ReadonlyRow label="Count" value={String(fullReturnTodayCount(data, selectedDate))} />
-          <ReadonlyRow label="Value" value={lottoMoney(fullReturnTodayValue(data, selectedDate))} />
+          <div className="ret-today">
+            <span className="k">Back to lotto today</span>
+            <span className="v">
+              {partialReturnTodayCount(data, selectedDate) + fullReturnTodayCount(data, selectedDate)}
+              <em>
+                {lottoMoney(
+                  partialReturnTodayValue(data, selectedDate) + fullReturnTodayValue(data, selectedDate)
+                )}
+              </em>
+            </span>
+          </div>
         </div>
         <div className="action-bar">
           <button className="btn btn-gold btn-block" onClick={onReturn}>

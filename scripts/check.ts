@@ -4661,6 +4661,20 @@ section("A quieter lottery screen");
   /* The counter is a list, not a form. */
   eq("the counter's rows are tight",
      /#panel-counter table\.data-table th, #panel-counter table\.data-table td\{padding:3px 6px;\}/.test(css), true);
+
+  /* Returns were stated three times over. The counts sit against the paper
+     in BOOK COUNTS, the money comes off the inventory tape, and the Return
+     panel repeated both — a whole column saying what the report already
+     said, twice. What is left is the action and one line confirming it. */
+  eq("the return panel no longer repeats the counts",
+     /<h3>Partial Books Returned<\/h3>/.test(panels), false);
+  eq("nor the values", /<h3>Full Books Returned<\/h3>/.test(panels), false);
+  eq("it confirms what went back in one line", /className="ret-today"/.test(panels), true);
+  eq("and still carries the return itself", /Return a Book/.test(panels), true);
+  // The figures must stay where the arithmetic is, or removing the copy
+  // would have removed the only statement of them.
+  eq("the counts are still on the report", /label="Returned in part"/.test(panels), true);
+  eq("and so is the credit", /label="Returned in full" display=\{lottoMoney/.test(panels), true);
 }
 
 section("Fitting the close-out on a screen");
