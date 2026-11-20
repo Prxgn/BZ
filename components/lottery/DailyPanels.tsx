@@ -25,7 +25,7 @@ import {
   getReport,
   instantSalesTodayTotal,
   totalDollarsForBooks,
-  digitsOnly,
+  moneyFromInput,
   lottoMoney,
   isFullReturn,
   reportAmountProblem,
@@ -65,19 +65,19 @@ function FieldRow({
       {/* no-spin: the up/down arrows sit inside the box, crowd the number and
           are useless for a figure you read off a paper report.
 
-          step=1 and a rounded onChange because lottery is a whole-dollar
-          business. The paper report prints whole dollars, so cents in these
-          boxes could only ever be a typo — and a stray "171.5" would have
-          quietly put cents into figures the rest of the module now shows
-          rounded, making the screen disagree with itself. */}
+          Cents are allowed. These boxes used to be whole-dollar, on the
+          reasoning that the paper report prints whole dollars — but what
+          they actually did was strip the decimal point and close the digits
+          up, so 171.50 was stored as 17150. Refusing cents and multiplying
+          by a hundred are not the same refusal. */}
       <input
         type="number"
-        step="1"
+        step="0.01"
         min="0"
-        inputMode="numeric"
+        inputMode="decimal"
         className="no-spin"
         value={value}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
+        onChange={(e) => onChange(moneyFromInput(e.target.value) ?? 0)}
       />
     </div>
   );
@@ -139,12 +139,12 @@ function TapeLine({
            the screen disagree with itself. */
         <input
           type="number"
-          step="1"
+          step="0.01"
           min="0"
-          inputMode="numeric"
+          inputMode="decimal"
           className="no-spin tape-input"
           value={value ?? 0}
-          onChange={(e) => onChange?.(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
+          onChange={(e) => onChange?.(moneyFromInput(e.target.value) ?? 0)}
         />
       )}
     </div>
@@ -214,6 +214,8 @@ function CheckRow({
     <>
       <div className={`check-row${off ? " off" : agrees ? " ok" : ""}`}>
         <span className="check-label">{label}</span>
+        {/* A COUNT of books, not money: half a book is not a thing that can
+            be received, so this one stays whole. */}
         <input
           type="number"
           step="1"
@@ -221,7 +223,7 @@ function CheckRow({
           inputMode="numeric"
           className="no-spin tape-input"
           value={value}
-          onChange={(e) => onChange(e.target.value === "" ? 0 : Math.round(Number(digitsOnly(e.target.value))))}
+          onChange={(e) => onChange(Math.round(moneyFromInput(e.target.value) ?? 0))}
         />
         <span className="check-actual">
           {actual}
@@ -467,13 +469,13 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
           </span>
           <input
             type="number"
-            step="1"
+            step="0.01"
             min="0"
-            inputMode="numeric"
+            inputMode="decimal"
             className="no-spin tape-input"
-            value={overrideActive ? Math.round(overrideRaw as number) : Math.round(beginVal)}
-            placeholder={String(Math.round(beginVal))}
-            onChange={(e) => set("beginOverride", e.target.value === "" ? null : Math.round(Number(digitsOnly(e.target.value))))}
+            value={overrideActive ? (overrideRaw as number) : beginVal}
+            placeholder={String(beginVal)}
+            onChange={(e) => set("beginOverride", moneyFromInput(e.target.value))}
           />
         </div>
         <TapeLine op="+" readOnly label="Received" display={lottoMoney(receivedIntoStockTodayValue(data, selectedDate))} />

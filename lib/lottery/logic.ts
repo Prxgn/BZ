@@ -70,9 +70,19 @@ export function money(n: number | null | undefined): string {
 // is rounded at the source instead, so the settlement line's arithmetic still
 // adds up on screen.
 export function lottoMoney(n: number | null | undefined): string {
-  n = Math.round(Number(n) || 0);
-  const abs = Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
-  return n < 0 ? "($" + abs + ")" : "$" + abs;
+  // Cents only where there are cents. Rounding every figure to the dollar
+  // kept the columns tidy and made them wrong the moment a box could hold
+  // 171.50: the rows would each lose their cents and stop adding up to the
+  // total printed under them. A lottery day is whole dollars nearly all of
+  // the time, so this still reads as $456 almost everywhere — and when it
+  // does not, the figure on screen is the figure that was typed.
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  const cents = Math.abs(Math.round(v * 100) % 100) !== 0;
+  const abs = Math.abs(v).toLocaleString("en-US", {
+    minimumFractionDigits: cents ? 2 : 0,
+    maximumFractionDigits: cents ? 2 : 0,
+  });
+  return v < 0 ? "($" + abs + ")" : "$" + abs;
 }
 
 /* ---------------------------------------------------------
@@ -452,6 +462,41 @@ export function reportAmountProblem(value: unknown, label = "That figure"): stri
  */
 export function digitsOnly(raw: string): string {
   return raw.replace(/\D/g, "");
+}
+
+/**
+ * A money figure, as somebody types it.
+ *
+ * This replaces digitsOnly on the report boxes, where it was doing real
+ * damage: it strips every non-digit, so the decimal point in "171.50" was
+ * deleted and the digits closed up into 17150. A hundred times the figure,
+ * silently, in a box that feeds the day's cash balance and the week's
+ * settlement. The box was built whole-dollar on the reasoning that the
+ * paper report prints whole dollars — but refusing cents and multiplying
+ * by a hundred are not the same refusal, and only one of them is safe.
+ *
+ * Accepts what people actually type: a currency symbol, thousands commas,
+ * trailing spaces. Keeps the FIRST decimal point and drops any second one,
+ * so a stutter does not become a different number. Rounds to the cent,
+ * because a third decimal in a money box is a slip, not a figure.
+ */
+export function moneyFromInput(raw: string): number | null {
+  const cleaned = String(raw ?? "").replace(/[^0-9.]/g, "");
+  if (cleaned === "" || cleaned === ".") return null;
+  // Everything up to the first point, then at most what follows it.
+  const [whole, ...rest] = cleaned.split(".");
+  const frac = rest.join("");
+  if (!Number.isFinite(Number(whole || "0"))) return null;
+  // Cents are taken off the STRING rather than by multiplying the parsed
+  // number by a hundred. 1.005 * 100 is 100.49999999999999 in binary
+  // floating point, so the obvious rounding quietly turns 1.005 into 1.00
+  // — right half the time and wrong the other half, which is the worst
+  // kind of rounding rule to have in a box that holds money.
+  const cents = Number((frac + "00").slice(0, 2));
+  const third = Number(frac[2] ?? "0");
+  const total = Number(whole || "0") * 100 + cents + (third >= 5 ? 1 : 0);
+  if (!Number.isFinite(total)) return null;
+  return total / 100;
 }
 
 /* ---------------------------------------------------------

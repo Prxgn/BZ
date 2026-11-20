@@ -38,7 +38,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
-import { startsPriceBand } from "../lib/lottery/logic";
+import { moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -4327,17 +4327,28 @@ eq(
 eq("money formats negatives in parentheses", money(-30.5), "($30.50)");
 eq("money formats positives plainly", money(1500), "$1,500.00");
 
-// The Lottery module has its own formatter. Lottery never deals in change:
-// tickets are priced in whole dollars and the paper report prints whole
-// dollars, so ".00" on every figure was noise on the busiest screen in the
-// app. Everywhere else keeps money() — fuel is priced to the tenth of a cent
-// and a P&L that hid cents would be wrong — so this pair of checks exists to
-// stop the two from being confused for one another.
-eq("lottoMoney drops the cents", lottoMoney(1500), "$1,500");
+// The Lottery module has its own formatter. Tickets are priced in whole
+// dollars and the paper report prints whole dollars, so ".00" on every
+// figure was noise on the busiest screen in the app — and that is still
+// true of nearly every figure, so a whole number still prints whole.
+//
+// What changed is what happens when a figure ISN'T whole. It used to round,
+// which was fine while the boxes could not hold cents and wrong the moment
+// they could: each row would drop its cents and the rows would stop adding
+// up to the total printed under them. A figure with cents now shows them.
+// Everywhere else keeps money() — fuel is priced to the tenth of a cent and
+// a P&L that hid cents would be wrong — so these checks exist to stop the
+// two from being confused for one another.
+eq("lottoMoney drops the cents on a whole figure", lottoMoney(1500), "$1,500");
 eq("lottoMoney keeps thousands separators", lottoMoney(13099), "$13,099");
 eq("lottoMoney parenthesises negatives", lottoMoney(-36), "($36)");
-eq("lottoMoney rounds rather than truncates", lottoMoney(52.5), "$53");
-eq("lottoMoney rounds toward the nearer dollar", lottoMoney(171.4), "$171");
+eq("but a figure with cents keeps them", lottoMoney(52.5), "$52.50");
+eq("including one that would have rounded down", lottoMoney(171.4), "$171.40");
+eq("and a negative one", lottoMoney(-36.25), "($36.25)");
+eq("thousands and cents together", lottoMoney(13099.05), "$13,099.05");
+// Which is what makes a column add up to its own total.
+eq("rows and their total agree", lottoMoney(0.5) + " + " + lottoMoney(0.25) + " = " + lottoMoney(0.75),
+   "$0.50 + $0.25 = $0.75");
 eq("lottoMoney treats null as zero", lottoMoney(null), "$0");
 eq("money still shows cents, so the two are not interchangeable", money(52.5), "$52.50");
 
@@ -4376,10 +4387,16 @@ section("Lottery shows whole dollars");
     const callsMoney = /(?<![A-Za-z0-9_])money\(/.test(src);
     eq(`${name} does not call money()`, callsMoney, false);
 
-    // step="0.01" invites cents into a figure the screen will then round,
-    // which makes the total disagree with the rows that produced it.
+    // step="0.01" used to be banned outright here, because cents went into
+    // a figure the screen then rounded and the total stopped agreeing with
+    // the rows above it. lottoMoney shows cents now, so the ban is lifted
+    // for money — but a COUNT of books is still a whole thing, and the way
+    // this goes wrong from here is a cent step landing on one of those.
     const centStep = /step=["']0?\.\d+["']/.test(src);
-    eq(`${name} has no fractional number input`, centStep, false);
+    if (centStep) {
+      eq(`${name} only allows cents where the figure is money`,
+         /half a book is not a thing|Cents are allowed/.test(src), true);
+    }
 
     // toFixed(1|2|3) is the other way a decimal reaches the screen.
     // useScannerCapture measures milliseconds, not money, so toFixed(0) there
@@ -4713,6 +4730,59 @@ section("Close-out field keys");
    the rack is looking for two things: which price band they are in, and
    which books moved. Everything else on those rows is in the way of both.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   Typing a figure with cents in it.
+
+   The report boxes ran every keystroke through digitsOnly, which strips
+   every non-digit. That was written as a whole-dollar policy — the paper
+   report prints whole dollars, so cents could only be a typo — but what
+   it actually did was DELETE the decimal point and close the digits up.
+   171.50 was stored as 17150. A hundred times the figure, with no
+   warning, in a box that feeds the day's cash balance and the week's
+   settlement. Refusing cents and multiplying by a hundred are not the
+   same refusal, and only one of them is safe.
+--------------------------------------------------------- */
+section("Money typed into a report box");
+
+{
+  // The bug, as it was: the point is kept and the figure is the figure.
+  eq("a figure with cents survives", moneyFromInput("171.50"), 171.5);
+  eq("and is not multiplied by a hundred", moneyFromInput("171.50") === 17150, false);
+  eq("whole dollars still work", moneyFromInput("456"), 456);
+
+  // What people actually type into a money box.
+  eq("a currency symbol is ignored", moneyFromInput("$45.25"), 45.25);
+  eq("so are thousands commas", moneyFromInput("1,234.56"), 1234.56);
+  eq("and stray spaces", moneyFromInput("  89.10  "), 89.1);
+
+  // A stutter on the point must not become a different number.
+  eq("a second point is dropped, not obeyed", moneyFromInput("171.5.5"), 171.55);
+  eq("a leading point reads as cents", moneyFromInput(".75"), 0.75);
+  eq("a trailing point is just the whole", moneyFromInput("45."), 45);
+
+  // Nothing typed is nothing, not zero — the Begin box needs to tell the
+  // difference between "somebody counted nought" and "nobody has said".
+  eq("an empty box is nothing", moneyFromInput(""), null);
+  eq("and so is a lone point", moneyFromInput("."), null);
+  eq("and so is text", moneyFromInput("abc"), null);
+  // But a typed zero IS a figure.
+  eq("a typed zero is a figure", moneyFromInput("0"), 0);
+
+  // Money is rounded to the cent; a third decimal is a slip.
+  eq("a third decimal rounds to the cent", moneyFromInput("1.005"), 1.01);
+  eq("and does not accumulate", moneyFromInput("19.999"), 20);
+
+  // A minus is stripped rather than stored: the server refuses negatives on
+  // these boxes, and a minus in one of them is a stray keystroke.
+  eq("a minus sign does not make it through", moneyFromInput("-5"), 5);
+
+  const panels = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+  eq("no money box strips the point any more", /digitsOnly\(e\.target\.value\)/.test(panels), false);
+  eq("the boxes accept cents", (panels.match(/step="0\.01"/g) ?? []).length >= 3, true);
+  // A book is a whole thing: "2.5 books received" is not a figure.
+  eq("but a count of books stays whole", /half a book is not a thing/.test(panels), true);
+}
+
 section("The counter list");
 
 {
