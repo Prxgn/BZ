@@ -221,16 +221,6 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   // narrow screen it's the difference between seeing the result and not.
   const showSelling = useCallback(() => setActiveTab("counter"), []);
 
-  function onExport() {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `ticketledger-${data.storeName || "store"}-${todayStr()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
   // Active only while the daily panels are absent, so there is never a second
   // listener competing with the one inside CounterPanel.
   useScannerCapture(
@@ -249,7 +239,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   return (
     <LotteryCtx.Provider value={ctx}>
       <header className="app-head">
-        <Header onExport={onExport} onOpenSettings={() => setSettingsOpen(true)} />
+        <Header onOpenSettings={() => setSettingsOpen(true)} />
         <ModeSwitch appMode={appMode} onChange={setAppMode} />
         <DateStrip appMode={appMode} />
       </header>

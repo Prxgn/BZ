@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { useLottery } from "./context";
 import { addDays, fmtDate, isDayStarted, todayStr } from "@/lib/lottery/logic";
 
-export function Header({ onExport, onOpenSettings }: { onExport: () => void; onOpenSettings: () => void }) {
+export function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { data } = useLottery();
 
   return (
@@ -17,9 +17,6 @@ export function Header({ onExport, onOpenSettings }: { onExport: () => void; onO
         </div>
       </div>
       <div className="header-actions">
-        <button className="icon-btn" aria-label="Export backup" onClick={onExport}>
-          &#8681;
-        </button>
         <button className="icon-btn" aria-label="Store settings" onClick={onOpenSettings}>
           &#9881;
         </button>

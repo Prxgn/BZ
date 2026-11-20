@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CrudPanel } from "./common";
+import { CrudPanel, useCollection } from "./common";
 import { TAX_CLASSES } from "@/lib/tax/rates";
 import { StorePanel } from "./StorePanel";
 import { ScannerPanel } from "./ScannerPanel";
@@ -11,24 +11,40 @@ import { LayoutPanel } from "./LayoutPanel";
 export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState("store");
 
+  /* The counts beside each heading. A setup list is mostly a question of how
+     many of a thing you have — 59 vendors is a different screen from none —
+     and a number on the rail answers it without opening anything. Counted
+     here rather than inside each panel so the rail is right before you have
+     been anywhere. */
+  const departments = useCollection("/api/setup/departments", onToast);
+  const vendors = useCollection("/api/setup/vendors", onToast);
+  const accounts = useCollection("/api/setup/accounts", onToast);
+  const banks = useCollection("/api/setup/banks", onToast);
+
+  const SECTIONS: { id: string; label: string; icon: string; count?: number }[] = [
+    { id: "store", label: "Store", icon: "\u2302" },
+    { id: "staff", label: "Staff", icon: "\u263A" },
+    { id: "departments", label: "Departments", icon: "\u25A6", count: departments.rows.length },
+    { id: "vendors", label: "Vendors", icon: "\u25A4", count: vendors.rows.length },
+    { id: "accounts", label: "Accounts", icon: "\u25A7", count: accounts.rows.length },
+    { id: "banks", label: "Banks", icon: "\u2616", count: banks.rows.length },
+    { id: "layout", label: "Layout", icon: "\u25EB" },
+    { id: "scanner", label: "Scanner", icon: "\u2016" },
+  ];
+
   return (
-    <>
-      <div className="pill-tabs">
-        {[
-          ["store", "Store"],
-          ["staff", "Staff"],
-          ["layout", "Layout"],
-          ["departments", "Departments"],
-          ["vendors", "Vendors"],
-          ["accounts", "Expense accounts"],
-          ["banks", "Banks"],
-          ["scanner", "Scanner"],
-        ].map(([id, label]) => (
-          <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-            {label}
+    <div className="setup-shell">
+      <nav className="setup-rail" aria-label="Setup sections">
+        {SECTIONS.map((s) => (
+          <button key={s.id} className={tab === s.id ? "on" : ""} onClick={() => setTab(s.id)}>
+            <span className="sr-icon" aria-hidden>{s.icon}</span>
+            <span className="sr-label">{s.label}</span>
+            {s.count !== undefined && s.count > 0 && <span className="sr-count">{s.count}</span>}
           </button>
         ))}
-      </div>
+      </nav>
+
+      <div className="setup-body">
 
       {tab === "store" && <StorePanel onToast={onToast} />}
 
@@ -123,6 +139,7 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
           ]}
         />
       )}
-    </>
+      </div>
+    </div>
   );
 }

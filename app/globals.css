@@ -1272,6 +1272,42 @@ table.data-table td .flag{margin-right:5px;}
 }
 
 /* ---------------------------------------------------------
+   Setup, as a list of places rather than a row of pills.
+
+   Eight pills across the top told you the names and nothing else. A rail
+   down the side says the same names, keeps them in view while you work in
+   one of them, and has room for the number beside each — which is most of
+   what you want to know about a setup list before you open it. Fifty-nine
+   vendors is a different screen from none.
+--------------------------------------------------------- */
+.setup-shell{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;}
+@container mainarea (min-width:820px){
+  .setup-shell{grid-template-columns:186px minmax(0,1fr);}
+  .setup-rail{position:sticky;top:12px;}
+}
+.setup-rail{display:flex;flex-direction:column;gap:1px;min-width:0;}
+.setup-rail button{
+  display:flex;align-items:center;gap:9px;width:100%;
+  padding:7px 10px;border:none;border-radius:8px;background:transparent;
+  font:inherit;font-size:13px;font-weight:600;color:var(--ink-soft);
+  cursor:pointer;text-align:left;
+}
+.setup-rail button:hover{background:var(--paper-dim);color:var(--ink);}
+.setup-rail button.on{background:var(--green);color:var(--gold-soft);}
+.sr-icon{flex:none;width:15px;text-align:center;font-size:12px;opacity:.75;}
+.sr-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+/* The count is the point of the rail, so it stays legible on the selected
+   row too rather than disappearing into the green. */
+.sr-count{
+  flex:none;min-width:19px;padding:0 5px;border-radius:9px;
+  background:var(--paper-dim);color:var(--ink-soft);
+  font-family:var(--mono);font-size:10.5px;font-weight:700;text-align:center;
+  font-variant-numeric:tabular-nums;
+}
+.setup-rail button.on .sr-count{background:rgba(247,244,236,.18);color:var(--gold-soft);}
+.setup-body{min-width:0;}
+
+/* ---------------------------------------------------------
    The camera, standing in for the scanner on the counter.
 
    Full bleed and black, because the only thing on this screen that matters

@@ -4653,6 +4653,48 @@ section("Close-out field keys");
    combinations, and a single hand-picked colour can quietly drop one of
    them below legible.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   Setup, as a list of places.
+
+   Eight pills across the top told you the names and nothing else. A rail
+   down the side says the same names, keeps them in view while you work
+   inside one, and has room for the number beside each — which is most of
+   what you want to know about a setup list before you open it. Fifty-nine
+   vendors is a different screen from none.
+--------------------------------------------------------- */
+section("The setup rail");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const setup = readFileSync(join(findRoot(), "components/modules/SetupModule.tsx"), "utf8");
+  const shell = readFileSync(join(findRoot(), "components/lottery/Shell.tsx"), "utf8");
+  const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+
+  eq("setup is a rail, not a row of pills", /className="setup-rail"/.test(setup), true);
+  eq("and the pills are gone", /className="pill-tabs"/.test(setup), false);
+  // The counts are the point of the rail, so they are read where the rail
+  // is drawn rather than inside each panel — otherwise the number only
+  // appears once you have already opened the thing it describes.
+  for (const list of ["departments", "vendors", "accounts", "banks"]) {
+    eq(`${list} is counted for the rail`,
+       new RegExp(`useCollection\\("/api/setup/${list}"`).test(setup), true);
+  }
+  eq("a count of nothing is not shown", /s\.count !== undefined && s\.count > 0/.test(setup), true);
+  // It has to stay legible on the selected row, which is the one place the
+  // background changes underneath it.
+  eq("the count survives selection", /\.setup-rail button\.on \.sr-count\{/.test(css), true);
+  // One column on a phone: a 186px rail beside a form is not a phone layout.
+  eq("the rail only sits beside the body when there is room",
+     /@container mainarea \(min-width:820px\)\{\s*\.setup-shell\{grid-template-columns:186px/.test(css), true);
+
+  /* The download button. A JSON dump of the whole store, top right of every
+     lottery screen, next to the settings cog — one mis-click from a clerk
+     and the store's books are in their Downloads folder. */
+  eq("the header no longer offers a backup download", /aria-label="Export backup"/.test(shell), false);
+  eq("and nothing is left wired to it", /onExport/.test(shell) || /onExport/.test(app), false);
+  eq("the settings cog stays", /aria-label="Store settings"/.test(shell), true);
+}
+
 section("Price badges");
 
 {
