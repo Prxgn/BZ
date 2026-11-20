@@ -16,7 +16,7 @@
  * the only placement question the grid can honestly answer at every size.
  */
 
-export const PANEL_IDS = ["report", "counter", "receive", "return"] as const;
+export const PANEL_IDS = ["report", "counter", "receive"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
 
 export interface Block {
@@ -29,14 +29,12 @@ export const PANEL_LABELS: Record<PanelId, string> = {
   report: "Report",
   counter: "Selling",
   receive: "Receive",
-  return: "Return",
 };
 
 export const PANEL_BLURBS: Record<PanelId, string> = {
   report: "The figures off the terminal, and what they come to",
   counter: "Books on the counter and in the machines",
   receive: "Books that came in today",
-  return: "Books going back to the lottery",
 };
 
 /** What the grid has always done, written down. */
@@ -44,7 +42,6 @@ export const DEFAULT_LAYOUT: Block[] = [
   { id: "report", wide: false },
   { id: "counter", wide: true },
   { id: "receive", wide: false },
-  { id: "return", wide: false },
 ];
 
 const isPanelId = (v: unknown): v is PanelId =>

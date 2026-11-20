@@ -2244,7 +2244,7 @@ section("The close-out procedure");
      step every night to confirm it still has no vending machine.
   ----------------------------------------------------- */
   eq("a counter-only store skips vending", stepsFor(base).map((s) => s.id).includes("vending"), false);
-  eq("and still gets the rest", stepsFor(base).length, 5);
+  eq("and still gets the rest", stepsFor(base).length, 4);
   eq("it starts at the report", stepsFor(base)[0].id, "report");
   eq("and finishes on the close", stepsFor(base)[stepsFor(base).length - 1].id, "close");
 
@@ -2265,7 +2265,7 @@ section("The close-out procedure");
 
   // Asking for a step that isn't there lands somewhere real rather than -1.
   eq("a dropped step resolves to the start", stepIndex(stepsFor(base), "vending"), 0);
-  eq("and a present one resolves to itself", stepIndex(stepsFor(base), "counter"), 3);
+  eq("and a present one resolves to itself", stepIndex(stepsFor(base), "counter"), 2);
 
   /* -----------------------------------------------------
      "Start End of Day" means a day with nothing on it.
@@ -4646,7 +4646,7 @@ section("A quieter lottery screen");
   // It is just folded behind an icon rather than printed across the top.
   eq("no panel opens with a paragraph any more", /className="helper-banner"/.test(panels), false);
   eq("the explanation is folded away instead",
-     (panels.match(/className="helper-note"/g) ?? []).length, 3);
+     (panels.match(/className="helper-note"/g) ?? []).length, 2);
   // details/summary: no state, no JavaScript, remembers nothing — right for
   // something read twice and then never again.
   eq("and it costs nothing to carry", /<details className="helper-note">/.test(panels), true);
@@ -4662,15 +4662,22 @@ section("A quieter lottery screen");
   eq("the counter's rows are tight",
      /#panel-counter table\.data-table th, #panel-counter table\.data-table td\{padding:3px 6px;\}/.test(css), true);
 
-  /* Returns were stated three times over. The counts sit against the paper
-     in BOOK COUNTS, the money comes off the inventory tape, and the Return
-     panel repeated both — a whole column saying what the report already
-     said, twice. What is left is the action and one line confirming it. */
-  eq("the return panel no longer repeats the counts",
-     /<h3>Partial Books Returned<\/h3>/.test(panels), false);
-  eq("nor the values", /<h3>Full Books Returned<\/h3>/.test(panels), false);
-  eq("it confirms what went back in one line", /className="ret-today"/.test(panels), true);
-  eq("and still carries the return itself", /Return a Book/.test(panels), true);
+  /* The Return panel is gone. Every figure it showed was already on the
+     report — the counts against the paper in BOOK COUNTS, the money as the
+     two deductions on the inventory tape — and the one thing it uniquely
+     did, returning a book, belongs on the book, not in a column of its
+     own. "Return to Lotto" has been in the row menu the whole time. */
+  eq("there is no return panel", /ReturnPanel/.test(panels), false);
+  eq("nor a return panel to lay out", (PANEL_IDS as readonly string[]).includes("return"), false);
+  eq("nor a return step to walk through",
+     CLOSE_STEPS.map((x) => x.id).includes("return" as never), false);
+  eq("returning a book is a row action",
+     /label: "Return to Lotto"/.test(readFileSync(join(findRoot(), "components/lottery/Modals.tsx"), "utf8")), true);
+  // A saved arrangement naming the panel that went must not take the whole
+  // layout down with it — the parser drops what it does not know.
+  const repaired = parseLayout('[{"id":"return"},{"id":"counter"}]').map((b) => b.id);
+  eq("a layout still naming it is repaired, not refused", repaired.includes("return" as never), false);
+  eq("and keeps every panel that is left", new Set(repaired).size, PANEL_IDS.length);
   // The figures must stay where the arithmetic is, or removing the copy
   // would have removed the only statement of them.
   eq("the counts are still on the report", /label="Returned in part"/.test(panels), true);
@@ -4926,15 +4933,15 @@ section("Arranging the panels");
   eq("and so is an empty list", ids(parseLayout("[]")), ids(DEFAULT_LAYOUT));
 
   // A real arrangement is honoured, in order.
-  const chosen = '[{"id":"receive","wide":false},{"id":"counter","wide":true},{"id":"report","wide":false},{"id":"return","wide":false}]';
-  eq("a saved order is read back in order", ids(parseLayout(chosen)), ["receive", "counter", "report", "return"]);
+  const chosen = '[{"id":"receive","wide":false},{"id":"counter","wide":true},{"id":"report","wide":false}]';
+  eq("a saved order is read back in order", ids(parseLayout(chosen)), ["receive", "counter", "report"]);
   eq("and the wide flag with it", parseLayout(chosen)[1].wide, true);
   eq("wide is only ever true where it was written", parseLayout(chosen)[0].wide, false);
 
   // Every repair below is "a panel nobody could reach", not tidiness.
-  const partial = parseLayout('[{"id":"return"},{"id":"report"}]');
+  const partial = parseLayout('[{"id":"receive"},{"id":"report"}]');
   eq("a layout naming only two panels still lists them all", partial.length, PANEL_IDS.length);
-  eq("with the named ones first", ids(partial).slice(0, 2), ["return", "report"]);
+  eq("with the named ones first", ids(partial).slice(0, 2), ["receive", "report"]);
   eq("and the rest put back on the end", new Set(ids(partial)).size, PANEL_IDS.length);
 
   eq("a panel named twice appears once",
@@ -4955,10 +4962,10 @@ section("Arranging the panels");
   eq("a round trip changes nothing", ids(parseLayout(serializeLayout(parseLayout(chosen)))), ids(parseLayout(chosen)));
 
   // Moving. A drag that ends past the end of the list means "put it last".
-  eq("a block moves where it was dropped", ids(moveBlock(DEFAULT_LAYOUT, 0, 2)), ["counter", "receive", "report", "return"]);
+  eq("a block moves where it was dropped", ids(moveBlock(DEFAULT_LAYOUT, 0, 2)), ["counter", "receive", "report"]);
   eq("and back again", ids(moveBlock(moveBlock(DEFAULT_LAYOUT, 0, 2), 2, 0)), ids(DEFAULT_LAYOUT));
-  eq("a drop past the end lands last", ids(moveBlock(DEFAULT_LAYOUT, 0, 99)), ["counter", "receive", "return", "report"]);
-  eq("a drop before the start lands first", ids(moveBlock(DEFAULT_LAYOUT, 3, -5)), ["return", "report", "counter", "receive"]);
+  eq("a drop past the end lands last", ids(moveBlock(DEFAULT_LAYOUT, 0, 99)), ["counter", "receive", "report"]);
+  eq("a drop before the start lands first", ids(moveBlock(DEFAULT_LAYOUT, 2, -5)), ["receive", "report", "counter"]);
   eq("moving a block onto itself changes nothing", ids(moveBlock(DEFAULT_LAYOUT, 1, 1)), ids(DEFAULT_LAYOUT));
   eq("and no move ever loses a panel", moveBlock(DEFAULT_LAYOUT, 0, 99).length, DEFAULT_LAYOUT.length);
 
@@ -4988,7 +4995,7 @@ section("Arranging the panels");
   // ones wide enough to show the panels side by side.
   const shell = readFileSync(join(findRoot(), "components/lottery/Shell.tsx"), "utf8");
   eq("the tab row follows the arrangement too", /const tabs = order\?\.length \? order :/.test(shell), true);
-  eq("and falls back to the stock order", /\["report", "receive", "return", "counter"\]/.test(shell), true);
+  eq("and falls back to the stock order", /\["report", "receive", "counter"\]/.test(shell), true);
   eq("the app hands it the order", /order=\{tabOrder\}/.test(app), true);
 
   // Dragging belongs to Setup. Anywhere else and the app moves under a clerk

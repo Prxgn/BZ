@@ -1148,13 +1148,11 @@ table.data-table td .flag{margin-right:5px;}
   #dailyMain #panel-counter{grid-area:counter;}
   #dailyMain #panel-vending{grid-area:vending;}
   #dailyMain #panel-receive{grid-area:receive;}
-  #dailyMain #panel-return{grid-area:return;}
   #dailyMain{
     grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);
     grid-template-areas:
       "report counter"
-      "receive counter"
-      "return  counter";
+      "receive counter";
   }
 }
 
@@ -1167,9 +1165,7 @@ table.data-table td .flag{margin-right:5px;}
 @container mainarea (min-width:1040px){
   #dailyMain{
     grid-template-columns:minmax(240px,0.75fr) minmax(340px,1fr) minmax(340px,1fr);
-    grid-template-areas:
-      "report counter receive"
-      "report counter return";
+    grid-template-areas:"report counter receive";
   }
 }
 
@@ -1227,6 +1223,34 @@ table.data-table td .flag{margin-right:5px;}
 .ret-today .v{font-family:var(--mono);font-size:17px;font-weight:800;color:var(--ink-strong);
   font-variant-numeric:tabular-nums;display:inline-flex;align-items:baseline;gap:8px;}
 .ret-today .v em{font-style:normal;font-size:12.5px;font-weight:700;color:var(--ink-soft);}
+
+/* ---------------------------------------------------------
+   The lottery panels, at the size of the thing they describe.
+
+   Everything here was sized for a form somebody fills in once. It is a
+   ledger somebody reads every night, next to a competitor that fits three
+   columns and fifty books on one screen. One step down in type, padding
+   and button weight across the daily panels — the figures stay the
+   loudest thing on the screen, which is the only rule that matters.
+--------------------------------------------------------- */
+@container mainarea (min-width:760px){
+  #dailyMain .col-title{font-size:11px;margin:0 0 5px;}
+  #dailyMain .card{border-radius:9px;}
+  #dailyMain .card-head{padding:6px 10px;}
+  #dailyMain .card-head h3{font-size:12px;}
+  #dailyMain .card-body{padding:7px 10px 8px;}
+  #dailyMain .card-body.tight{padding:4px 6px 6px;}
+  #dailyMain .stat-big{padding:7px 10px;}
+  #dailyMain .stat-big .label{font-size:10.5px;}
+  #dailyMain .stat-big .value{font-size:20px;}
+  /* A full-width gold bar for every action is most of the colour on the
+     screen and none of the information. */
+  #dailyMain .action-bar{padding:6px 0 0;}
+  #dailyMain .btn-block{padding:7px 10px;font-size:12.5px;}
+  #dailyMain .row-item{padding:5px 7px;}
+  #dailyMain .field-row{padding:4px 0;}
+  #dailyMain .helper-note{margin:0 0 3px;}
+}
 
 /* ---------------------------------------------------------
    The camera, standing in for the scanner on the counter.
@@ -1289,7 +1313,6 @@ table.data-table td .flag{margin-right:5px;}
 #dailyMain.custom-order #panel-counter,
 #dailyMain.custom-order #panel-vending,
 #dailyMain.custom-order #panel-receive,
-#dailyMain.custom-order #panel-return{grid-area:auto;}
 #dailyMain.custom-order{grid-template-areas:none;}
 
 @container mainarea (min-width:760px){
@@ -1332,11 +1355,12 @@ table.data-table td .flag{margin-right:5px;}
 }
 .arrange-moves button:disabled{opacity:.35;cursor:default;}
 
-/* Only here is there honestly room for all five side by side. */
+/* Three panels is the whole day now that returning is a row action, so the
+   widest tier only has to stop them sprawling. */
 @container mainarea (min-width:1460px){
   #dailyMain{
-    grid-template-columns:minmax(260px,0.7fr) minmax(380px,1fr) minmax(380px,1fr) minmax(230px,0.6fr);
-    grid-template-areas:"report counter receive return";
+    grid-template-columns:minmax(300px,0.8fr) minmax(400px,1.1fr) minmax(360px,1fr);
+    grid-template-areas:"report counter receive";
   }
 }
 
@@ -1587,8 +1611,8 @@ table.data-table td .flag{margin-right:5px;}
   /* Side by side is opt-in, so a scrollbar here is a choice the user made
      rather than something the layout imposed on them. */
   #dailyMain.spread-wide{
-    grid-template-columns:repeat(4,minmax(300px,1fr));
-    grid-template-areas:"report counter receive return";
+    grid-template-columns:repeat(3,minmax(300px,1fr));
+    grid-template-areas:"report counter receive";
   }
   .side-main:has(#dailyMain.spread-wide){overflow-x:auto;}
 }

@@ -127,7 +127,6 @@ export function DateStrip({ appMode }: { appMode: "daily" | "office" }) {
 const TAB_LABELS: Record<string, string> = {
   report: "Reports",
   receive: "Receive",
-  return: "Return",
   counter: "Selling",
 };
 
@@ -149,7 +148,7 @@ export function DailyTabs({
       not only on the ones wide enough to show columns. */
   order?: string[];
 }) {
-  const tabs = order?.length ? order : ["report", "receive", "return", "counter"];
+  const tabs = order?.length ? order : ["report", "receive", "counter"];
   return (
     <nav className="tabs">
       <button className="tab-back-btn" aria-label="Back" onClick={onBack}>

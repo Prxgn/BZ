@@ -19,7 +19,7 @@ import {
  * finish line, and this is that procedure.
  */
 
-export type StepId = "report" | "receive" | "return" | "vending" | "counter" | "close";
+export type StepId = "report" | "receive" | "vending" | "counter" | "close";
 
 export interface Step {
   id: StepId;
@@ -34,7 +34,6 @@ export interface Step {
 export const CLOSE_STEPS: Step[] = [
   { id: "report", label: "Report", instruction: "Key the figures off the terminal report" },
   { id: "receive", label: "Receive", instruction: "Scan the books that came in today" },
-  { id: "return", label: "Return", instruction: "Scan the books going back to the lottery" },
   { id: "vending", label: "Vending", instruction: "Count what is left in each machine" },
   { id: "counter", label: "Counter", instruction: "Count what is left on the counter" },
   { id: "close", label: "Close", instruction: "Check the day over and close it" },

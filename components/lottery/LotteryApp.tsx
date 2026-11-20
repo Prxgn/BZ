@@ -8,7 +8,7 @@ import { useScannerCapture } from "./useScannerCapture";
 import { clampToToday } from "@/lib/lottery/dates";
 import { LotteryCtx, useLottery, type LotteryCtxValue } from "./context";
 import { DailyTabs, DateStrip, DayLanding, Header, ModeSwitch, OfficeTabs } from "./Shell";
-import { CounterPanel, ReceivePanel, ReportPanel, ReturnPanel } from "./DailyPanels";
+import { CounterPanel, ReceivePanel, ReportPanel } from "./DailyPanels";
 import { ManageBooksPanel, ReportsPanel, SettlementPanel } from "./OfficePanels";
 import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
@@ -382,7 +382,6 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
             }}
           />
           <ReceivePanel active={shows("receive")} slot={slots?.receive} onReceive={() => setReceiveOpen(true)} onActivate={() => setActivateTarget("counter")} />
-          <ReturnPanel active={shows("return")} slot={slots?.return} onReturn={() => setReturnOpen(true)} />
         </main>
       )}
 
