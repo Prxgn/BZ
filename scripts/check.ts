@@ -969,20 +969,20 @@ section("Dark theme");
   const lightRoot = css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{")));
   const lightTokens: [string, string][] = [
     ["--paper", "#F4F6F9"], ["--paper-dim", "#E8EDF3"], ["--ink", "#16243A"],
-    ["--ink-soft", "#5A6B82"], ["--green", "#16243A"], ["--gold", "#94A3B8"],
-    ["--gold-soft", "#EDF0F4"], ["--card", "#FFFFFF"], ["--line", "#DDE3EB"],
+    ["--ink-soft", "#5A6B82"], ["--green", "#16243A"], ["--gold", "#D9A441"],
+    ["--gold-soft", "#FBF2DF"], ["--card", "#FFFFFF"], ["--line", "#DDE3EB"],
   ];
   for (const [t, v] of lightTokens) {
     eq(`light ${t} is still ${v}`, new RegExp(`${t}\\s*:\\s*${v}\\s*;`, "i").test(lightRoot), true);
   }
 
-  /* --gold-soft and --gold-bg were identical while the accent was ochre,
-     and the check that pinned them together was really guarding a split
-     that had not changed anything yet. They are different roles and the
-     slate accent separates them: --gold-soft is TEXT on the dark chrome
-     rail, so it has to be near-white; --gold-bg is a pale badge fill on a
-     white card, which dark type has to read on. Pinning the values is not
-     what matters about either — these do. */
+  /* --gold-soft and --gold-bg are identical in light, and the check that
+     pinned them together was really guarding a split that had not changed
+     anything yet. They are different ROLES — --gold-soft is text on the
+     dark chrome rail, --gold-bg is a pale fill on a white card that dark
+     type has to read on — and the night theme, where the accent is slate
+     rather than ochre, is where they part company. So assert what each
+     has to do rather than what colour it happens to be. */
   const token = (block: string, name: string) =>
     (block.match(new RegExp(`${name}\\s*:\\s*(#[0-9A-Fa-f]{6})`)) ?? [])[1] ?? "";
   {
@@ -1004,6 +1004,22 @@ section("Dark theme");
     const fill = token(lightRoot, "--gold");
     const cf = contrast(fill, chrome);
     eq(`the accent fill carries chrome-dark type (${cf.toFixed(1)}:1)`, cf >= 4.5, true);
+  }
+
+  /* Day is ochre, night is slate, and that is deliberate: ochre on a dark
+     neutral ground reads as a warning rather than an accent. The two must
+     actually differ, or one of them has been quietly reverted onto the
+     other — which is the way this would most likely break. */
+  {
+    const darkBlock = css.slice(css.indexOf(':root[data-theme="dark"]'));
+    const dayAccent = token(lightRoot, "--gold").toUpperCase();
+    const nightAccent = token(darkBlock, "--gold").toUpperCase();
+    eq("the day accent is the ochre", dayAccent, "#D9A441");
+    eq("the night accent is not", nightAccent !== dayAccent, true);
+    // And the night one still has to carry type, whatever it is.
+    const nightChrome = token(darkBlock, "--green");
+    const cn = contrast(nightAccent, nightChrome);
+    eq(`the night accent carries chrome type (${cn.toFixed(1)}:1)`, cn >= 4.5, true);
   }
 
   // One selector carries the night theme, and there is deliberately no

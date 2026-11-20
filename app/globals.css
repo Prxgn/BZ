@@ -1,8 +1,11 @@
-/* Deep navy & ochre. Custom-property names are inherited from the original
-   ledger palette (--green/--gold/--paper/...) so every rule below still works
-   unchanged — only the values move. --green is the deep navy chrome, --gold
-   the ochre accent. Ochre buttons carry navy text, never white: white on
-   #D9A441 fails contrast and goes muddy on a cheap store monitor. */
+/* Deep navy & ochre by day, neutral slate by night. Custom-property names
+   are inherited from the original ledger palette (--green/--gold/--paper/...)
+   so every rule below still works unchanged — only the values move, which is
+   how the two themes can disagree about the accent without a single rule
+   knowing. Ochre buttons carry navy text, never white: white on #D9A441
+   fails contrast and goes muddy on a cheap store monitor. The night theme
+   runs the same roles in slate, because ochre on a dark neutral ground is
+   the one place it reads as a warning rather than an accent. */
 :root{
   --paper:#F4F6F9;
   /* The recessed fill inside a card — inputs, sheets, wells. Same value
@@ -22,16 +25,16 @@
      --green, because ochre stays light in both themes. */
   --ink-strong:#16243A;
   --green-soft:#2C3E58;
-  --gold:#94A3B8;
-  /* The accent as TEXT on a white card, which needs a far darker slate
-     than the fill: a fill carries dark type on top of it, ink has to carry
-     itself. */
-  --gold-ink:#475569;
-  --gold-soft:#EDF0F4;
+  --gold:#D9A441;
+  /* Ochre dark enough to be read as text on a white card. #D9A441 is
+     2.2:1 there, which is below anything legible — it works as a fill
+     with navy on top, not as ink. */
+  --gold-ink:#8A6410;
+  --gold-soft:#FBF2DF;
   /* The pale-badge background role, split out of --gold-soft so a dark
      theme can darken it without darkening the cream text that sits on
      the navy chrome. Identical value here, so light is unchanged. */
-  --gold-bg:#E2E8F0;
+  --gold-bg:#FBF2DF;
   --red:#C0453B;
   /* The background role of --red, split out for the same reason as
      --ink-strong: white sits on it, so it must stay dark while the text
@@ -66,7 +69,7 @@
      that a stacked bar stops being readable anyway and the answer is a
      different chart, not a sixth colour. */
   --chart-1:#2C3E58;
-  --chart-2:#8494A8;
+  --chart-2:#D9A441;
   --chart-3:#B5503F;
   --chart-4:#3E7C73;
   --chart-5:#6E63A0;
