@@ -38,6 +38,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
+import { startsPriceBand } from "../lib/lottery/logic";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -4662,6 +4663,57 @@ section("Close-out field keys");
    what you want to know about a setup list before you open it. Fifty-nine
    vendors is a different screen from none.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   Reading a counter list the way a rack is read.
+
+   Fifty rows, each repeating its own price chip and each printing "0  $0"
+   for the forty-seven books that did not sell today. A clerk standing at
+   the rack is looking for two things: which price band they are in, and
+   which books moved. Everything else on those rows is in the way of both.
+--------------------------------------------------------- */
+section("The counter list");
+
+{
+  const b = (price: number) => ({ price });
+
+  // The rack runs in price order, so a chip marks a change of band.
+  eq("the first row always starts a band", startsPriceBand([b(50), b(50)], 0), true);
+  eq("a row under the same price does not", startsPriceBand([b(50), b(50)], 1), false);
+  eq("a row under a different price does", startsPriceBand([b(50), b(30)], 1), true);
+  eq("and back up again counts too", startsPriceBand([b(30), b(50), b(50), b(30)], 3), true);
+  // A list that is NOT in price order gets a chip on every row rather than
+  // banding books that are not actually together on the rack.
+  eq("an unsorted list bands nothing",
+     [0, 1, 2, 3].every((i) => startsPriceBand([b(50), b(30), b(50), b(30)], i)), true);
+  // Nothing to read off the end of the list.
+  eq("an empty list is safe", startsPriceBand([], 0), true);
+  eq("and so is a single book", startsPriceBand([b(20)], 0), true);
+
+  const panels = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  eq("the counter uses it", /const bandStart = startsPriceBand\(books, i\)/.test(panels), true);
+  eq("and a row inside a band shows the stub instead", /className=\{`flag-tick \$\{tierClass\(b\.price\)\}`\}/.test(panels), true);
+  // The safe is in book order, not price order — every row carries its own.
+  eq("the safe keeps a price on every row",
+     /are no bands to mark here/.test(panels), true);
+
+  /* Forty-seven rows of "0  $0" is forty-seven rows to step over to find
+     the three that sold. Blank is what a paper count sheet does. */
+  eq("a book that sold nothing shows nothing", /\{sold \|\| ""\}/.test(panels), true);
+  eq("and no dollars either", /\{sold \? lottoMoney\(dollarsFor\(b, selectedDate\)\) : ""\}/.test(panels), true);
+
+  /* The answer goes where the eye starts, and stops being furniture. */
+  eq("the cash balance is a line, not a block",
+     /\.balance\{padding:0 0 8px;margin-bottom:8px;border-bottom:2px solid/.test(css), true);
+  eq("negative is the one state worth a colour",
+     /\.balance\.negative \.balance-sum \.v\{color:var\(--red\);\}/.test(css), true);
+  /* Four bordered cards to say "these are the figures off the terminal". */
+  eq("the report column reads as one list",
+     /#panel-report \.tape\{border:none/.test(css), true);
+  eq("with a rule between sections rather than a box around each",
+     /#panel-report \.tape \+ \.tape\{padding-top:9px;border-top:1px solid/.test(css), true);
+}
+
 section("The setup rail");
 
 {

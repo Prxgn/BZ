@@ -777,6 +777,21 @@ export function partialReturnTodayCount(data: LotteryData, date: string): number
 /* ---------------------------------------------------------
    LOTTERY OFFICE HELPERS (Settlement / Manage Books / Reports)
 --------------------------------------------------------- */
+/**
+ * Where a price band starts in a counter list.
+ *
+ * The rack runs in price order, so one chip over a run of $50 books is the
+ * thing a clerk is looking for; the same chip on all fifty rows is that one
+ * fact repeated fifty times, in the width of a column. A row starts a band
+ * when it is the first, or when the row above it is a different price —
+ * which also means a list that is NOT in price order simply gets a chip on
+ * every row, rather than banding things that are not together.
+ */
+export function startsPriceBand(books: { price: number }[], i: number): boolean {
+  if (i <= 0) return true;
+  return books[i - 1]?.price !== books[i]?.price;
+}
+
 export function tierClass(price: number): string {
   const p = Number(price) || 0;
   if (p >= 50) return "tier-50";

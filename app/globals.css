@@ -1271,6 +1271,36 @@ table.data-table td .flag{margin-right:5px;}
   #dailyMain .helper-note{margin:0 0 3px;}
 }
 
+/* The report column, as one continuous list.
+
+   It was four bordered cards with padding between them — Online, Instant,
+   Book counts, Inventory — which is four boxes to say "these are the
+   figures off the terminal". They are one reading, top to bottom, so they
+   read as one column with headings in it: a rule between sections rather
+   than a border around each. Roughly 90px of pure furniture.
+--------------------------------------------------------- */
+#panel-report .tape{border:none;border-radius:0;background:none;padding:0;margin:0 0 10px;}
+#panel-report .tape + .tape{padding-top:9px;border-top:1px solid var(--line);}
+#panel-report .tape-head{padding:0 0 3px;background:none;}
+
+/* A row inside a price band. The chip above it already said the price;
+   this is the band continuing, drawn as a stub in the same colour so the
+   run reads as one block down the gutter. */
+.flag-tick{
+  display:inline-block;flex:none;width:4px;height:13px;border-radius:2px;
+  margin-right:5px;vertical-align:-2px;
+}
+.flag-tick.tier-50{background:var(--tier-50);}
+.flag-tick.tier-30{background:var(--tier-30);}
+.flag-tick.tier-20{background:var(--tier-20);}
+.flag-tick.tier-10{background:var(--tier-10);}
+.flag-tick.tier-5{background:var(--tier-5);}
+.flag-tick.tier-3{background:var(--tier-3);}
+.flag-tick.tier-2{background:var(--tier-2);}
+.flag-tick.tier-1{background:var(--tier-1);}
+/* A cell holding nothing should look like it holds nothing. */
+table.data-table td.quiet{color:transparent;}
+
 /* ---------------------------------------------------------
    Setup, as a list of places rather than a row of pills.
 
@@ -2263,16 +2293,23 @@ tr.row-soldout .book-cell{opacity:.75;}
 /* A gold rail down the side, the same idiom the close-out verdict uses. The
    navy band alone is nearly the card's own colour at night, which left the
    one figure the store settles on looking like another row. */
-.balance{background:var(--green);border-left:4px solid var(--gold);border-radius:var(--radius);padding:12px 16px 13px;margin-bottom:12px;color:var(--gold-soft);}
+/* The answer, first, in the place the eye starts. It was a block of navy
+   nearly as tall as a section, for one number plus the two halves that
+   make it — which is the right content and three times the furniture.
+   Flat, on the page, over a rule: the figure still carries the weight
+   because it is the biggest thing in the column, not because it has a
+   box around it. */
+.balance{padding:0 0 8px;margin-bottom:8px;border-bottom:2px solid var(--rule-strong);}
 .balance-parts{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
 .balance-parts .part{display:flex;align-items:baseline;gap:7px;}
-.balance-parts .k{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;opacity:.75;}
-.balance-parts .v{font-family:var(--mono);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}
-.balance-parts .sign{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--gold);}
-.balance-sum{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:6px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14);}
-.balance-sum .k{font-size:12px;font-weight:700;letter-spacing:.03em;}
-.balance-sum .v{font-family:var(--mono);font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:#FFFFFF;}
-.balance.negative .balance-sum .v{color:#FF9D92;}
+.balance-parts .k{font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-soft);}
+.balance-parts .v{font-family:var(--mono);font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink);}
+.balance-parts .sign{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--gold-ink);}
+.balance-sum{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:3px;}
+.balance-sum .k{font-size:12px;font-weight:800;letter-spacing:.01em;color:var(--ink-strong);}
+.balance-sum .v{font-family:var(--mono);font-size:23px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.03em;color:var(--ink-strong);}
+/* Negative is the one state worth a colour: the drawer is down. */
+.balance.negative .balance-sum .v{color:var(--red);}
 
 /* ---------------------------------------------------------
    THE CROSS-CHECK

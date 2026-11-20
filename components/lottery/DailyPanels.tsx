@@ -40,6 +40,7 @@ import {
   soldFor,
   startFor,
   readingOn,
+  startsPriceBand,
   tierClass,
 } from "@/lib/lottery/logic";
 import type { LotteryBook } from "@/lib/lottery/types";
@@ -647,6 +648,12 @@ function TicketTableRows({
   return (
     <>
       {books.map((b, i) => {
+        /* The rack runs in price order, so the chip marks where a band
+           starts rather than repeating on every row. One $50 chip over a
+           run of $50 books is the thing a clerk is actually looking for;
+           fifty chips is that same fact, fifty times, in the width of a
+           column. */
+        const bandStart = startsPriceBand(books, i);
         const start = startFor(b, selectedDate);
         const endVal = readingOn(b, selectedDate);
         const sold = soldFor(b, selectedDate);
@@ -682,7 +689,11 @@ function TicketTableRows({
             </td>
             <td className="left book-cell">
               <span className="book-line">
-                <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
+                {bandStart ? (
+                  <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
+                ) : (
+                  <span className={`flag-tick ${tierClass(b.price)}`} title={`$${b.price}`} aria-hidden />
+                )}
                 {bookLabel(b)}
                 {b.settled && <span className="badge-settled">SET</span>}
                 {/* Spelled out, not a letter. "R" already meant "received
@@ -790,12 +801,16 @@ function TicketTableRows({
               />
               )}
             </td>
-            <td>{sold}</td>
+            {/* Blank, not 0. Fifty rows of "0  $0" is fifty rows the eye
+                has to step over to find the three books that sold. */}
+            <td className={sold ? "" : "quiet"}>{sold || ""}</td>
             {/* Today's takings for this book, not the book's face value. Sitting
                 next to "Sold" it reads as sold dollars, and the totals row
                 underneath already sums exactly this — so a face-value figure
                 here made the column disagree with its own total. */}
-            <td>{lottoMoney(dollarsFor(b, selectedDate))}</td>
+            <td className={sold ? "" : "quiet"}>
+              {sold ? lottoMoney(dollarsFor(b, selectedDate)) : ""}
+            </td>
             <td>
               <button className="chevron" onClick={() => onOpenActions(b.bookNumber)} title={`${b.gameName || "Untitled Game"} · Game ${b.gameNumber || "—"}`}>
                 &#8942;
@@ -1194,6 +1209,9 @@ export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: 
                 {safe.map((b) => (
                   <tr key={b.bookNumber}>
                     <td className="left">
+                      {/* The safe is in book order, not price order, so there
+                          are no bands to mark here — every row carries its
+                          own price. */}
                       <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
                       {bookLabel(b)}
                       {b.dateReceived === selectedDate && <span className="badge-day badge-rcv" title="Received today">R</span>}
