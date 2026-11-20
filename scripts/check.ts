@@ -4628,6 +4628,41 @@ section("Close-out field keys");
    that, and a colour asked to cover a page while being told it was one
    screen tall.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   The lottery screen, minus the lecture.
+
+   Three panels each opened with a paragraph of prose — four lines above
+   the Counter alone — and every book in a list that runs to fifty on a
+   real counter took two rows because its name sat under its number. Both
+   are rent the screen pays every day for something read twice.
+--------------------------------------------------------- */
+section("A quieter lottery screen");
+
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const panels = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+
+  // The explanation is kept, not deleted — somebody meets this screen once.
+  // It is just folded behind an icon rather than printed across the top.
+  eq("no panel opens with a paragraph any more", /className="helper-banner"/.test(panels), false);
+  eq("the explanation is folded away instead",
+     (panels.match(/className="helper-note"/g) ?? []).length, 3);
+  // details/summary: no state, no JavaScript, remembers nothing — right for
+  // something read twice and then never again.
+  eq("and it costs nothing to carry", /<details className="helper-note">/.test(panels), true);
+  eq("the icon is the whole of it when closed", /\.helper-note > summary\{/.test(css), true);
+
+  /* A name under a number doubles the height of every row in the list. */
+  eq("a book is one line", /\.book-cell \.book-line\{display:inline-flex/.test(css), true);
+  eq("with its name beside the number", /\.book-cell \.book-game\{\s*display:inline-block/.test(css), true);
+  // Both halves matter: an inline name under a block line still breaks.
+  eq("and the name is still there to find a row by", /className="book-game"/.test(panels), true);
+
+  /* The counter is a list, not a form. */
+  eq("the counter's rows are tight",
+     /#panel-counter table\.data-table th, #panel-counter table\.data-table td\{padding:3px 6px;\}/.test(css), true);
+}
+
 section("Fitting the close-out on a screen");
 
 {

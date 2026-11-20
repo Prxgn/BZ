@@ -706,9 +706,10 @@ function TicketTableRows({
                 {b.dateActivated === selectedDate && <span className="badge-day badge-act" title="Activated today">A</span>}
                 {b.dateReceived === selectedDate && <span className="badge-day badge-rcv" title="Received today">R</span>}
               </span>
-              {/* The name, not just the number. Without it the only way to
-                  tell which game a row is was to open the row's menu — so
-                  every scanned book looked unnamed even though it wasn't. */}
+              {/* The name, not just the number — without it the only way to
+                  tell which game a row is was to open the row's menu. Beside
+                  the number rather than under it: a second line doubles the
+                  height of a list that runs to fifty books. */}
               <span className="book-game">
                 {b.gameName || `Game ${b.gameNumber || "\u2014"}`}
                 {showLocation && <span className={`loc-chip loc-${b.status}`}>{whereLabel(b)}</span>}
@@ -1036,14 +1037,14 @@ export function CounterPanel({
         </div>
       )}
 
-      <div className="helper-banner">
-        <span>&#9432;</span>
+      <details className="helper-note">
+        <summary title="What this panel is for">&#9432;</summary>
         <span>
           {view === "counter"
             ? "Books being sold at the register today. Scan a ticket and the matching row fills itself, or type the reading in. Put the rack's box number in the first column and the list sorts itself to match the rack — hover a Start number to see that book's history."
             : `Books loaded into ${machineCount > 1 ? `machine ${activeMachine}` : "the vending machine"}. Counted separately from the Counter so the two never mix together. The Box column is the slot in the machine.`}
         </span>
-      </div>
+      </details>
       <div className="card">
         <div className="card-head">
           <h3>
@@ -1150,10 +1151,10 @@ export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: 
   return (
     <section {...slotProps(slot, active, "panel-receive")}>
       <h2 className="col-title">Safe &amp; Receive</h2>
-      <div className="helper-banner">
-        <span>&#9432;</span>
+      <details className="helper-note">
+        <summary title="What this panel is for">&#9432;</summary>
         <span>Add each book you received today. It goes straight into the Safe, ready to Activate whenever you put it on the counter.</span>
-      </div>
+      </details>
       <div className="card">
         <div className="stat-big">
           <span className="label">Books Received Today</span>
@@ -1233,10 +1234,10 @@ export function ReturnPanel({ active, onReturn, slot }: { active: boolean; onRet
   return (
     <section {...slotProps(slot, active, "panel-return")}>
       <h2 className="col-title">Return</h2>
-      <div className="helper-banner">
-        <span>&#9432;</span>
+      <details className="helper-note">
+        <summary title="What this panel is for">&#9432;</summary>
         <span>Return a book to Lotto — from the Safe (unopened, full credit) or the Counter (partly sold, prorated credit).</span>
-      </div>
+      </details>
       <div className="card">
         <div className="card-head">
           <h3>Partial Books Returned</h3>
