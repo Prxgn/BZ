@@ -969,16 +969,42 @@ section("Dark theme");
   const lightRoot = css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{")));
   const lightTokens: [string, string][] = [
     ["--paper", "#F4F6F9"], ["--paper-dim", "#E8EDF3"], ["--ink", "#16243A"],
-    ["--ink-soft", "#5A6B82"], ["--green", "#16243A"], ["--gold", "#D9A441"],
-    ["--gold-soft", "#FBF2DF"], ["--card", "#FFFFFF"], ["--line", "#DDE3EB"],
+    ["--ink-soft", "#5A6B82"], ["--green", "#16243A"], ["--gold", "#94A3B8"],
+    ["--gold-soft", "#EDF0F4"], ["--card", "#FFFFFF"], ["--line", "#DDE3EB"],
   ];
   for (const [t, v] of lightTokens) {
     eq(`light ${t} is still ${v}`, new RegExp(`${t}\\s*:\\s*${v}\\s*;`, "i").test(lightRoot), true);
   }
-  // --gold-bg was split out of --gold-soft so a dark theme could darken the
-  // badge grounds without darkening the cream text on the navy chrome. In
-  // light the two must stay identical, or the split changed what a store sees.
-  eq("--gold-bg matches --gold-soft in light", /--gold-bg\s*:\s*#FBF2DF\s*;/i.test(lightRoot), true);
+
+  /* --gold-soft and --gold-bg were identical while the accent was ochre,
+     and the check that pinned them together was really guarding a split
+     that had not changed anything yet. They are different roles and the
+     slate accent separates them: --gold-soft is TEXT on the dark chrome
+     rail, so it has to be near-white; --gold-bg is a pale badge fill on a
+     white card, which dark type has to read on. Pinning the values is not
+     what matters about either — these do. */
+  const token = (block: string, name: string) =>
+    (block.match(new RegExp(`${name}\\s*:\\s*(#[0-9A-Fa-f]{6})`)) ?? [])[1] ?? "";
+  {
+    const soft = token(lightRoot, "--gold-soft");
+    const chrome = token(lightRoot, "--green");
+    const c = contrast(soft, chrome);
+    eq(`--gold-soft reads on the chrome rail (${c.toFixed(1)}:1)`, c >= 4.5, true);
+
+    const bg = token(lightRoot, "--gold-bg");
+    const ink = token(lightRoot, "--ink-strong");
+    const cb = contrast(bg, ink);
+    eq(`--gold-bg carries dark type (${cb.toFixed(1)}:1)`, cb >= 4.5, true);
+    // And it must still read as a FILL on a card, not vanish into it.
+    eq("--gold-bg is distinguishable from the card", bg.toUpperCase() !== token(lightRoot, "--card").toUpperCase(), true);
+
+    // The accent fill carries dark type on top of it — that is what makes
+    // it usable as a button, and it is the pair that goes wrong first when
+    // somebody picks a new accent by eye.
+    const fill = token(lightRoot, "--gold");
+    const cf = contrast(fill, chrome);
+    eq(`the accent fill carries chrome-dark type (${cf.toFixed(1)}:1)`, cf >= 4.5, true);
+  }
 
   // One selector carries the night theme, and there is deliberately no
   // prefers-color-scheme rule: a back office that changed appearance on its

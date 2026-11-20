@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { Manrope, JetBrains_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const sans = Manrope({
+/* Inter rather than Manrope. Manrope is a geometric face with a small
+   x-height and narrow apertures — handsome at a headline, and this app is
+   read at 11 to 13px, all day, in a back room. Inter was drawn for exactly
+   that: tall x-height, open letterforms, and digits that cannot be mistaken
+   for each other, which matters on a screen that is mostly figures. */
+const sans = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],

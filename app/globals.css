@@ -22,16 +22,16 @@
      --green, because ochre stays light in both themes. */
   --ink-strong:#16243A;
   --green-soft:#2C3E58;
-  --gold:#D9A441;
-  /* Ochre dark enough to be read as text on a white card. #D9A441 is
-     2.2:1 there, which is below anything legible — it works as a fill
-     with navy on top, not as ink. */
-  --gold-ink:#8A6410;
-  --gold-soft:#FBF2DF;
+  --gold:#94A3B8;
+  /* The accent as TEXT on a white card, which needs a far darker slate
+     than the fill: a fill carries dark type on top of it, ink has to carry
+     itself. */
+  --gold-ink:#475569;
+  --gold-soft:#EDF0F4;
   /* The pale-badge background role, split out of --gold-soft so a dark
      theme can darken it without darkening the cream text that sits on
      the navy chrome. Identical value here, so light is unchanged. */
-  --gold-bg:#FBF2DF;
+  --gold-bg:#E2E8F0;
   --red:#C0453B;
   /* The background role of --red, split out for the same reason as
      --ink-strong: white sits on it, so it must stay dark while the text
@@ -66,7 +66,7 @@
      that a stacked bar stops being readable anyway and the answer is a
      different chart, not a sixth colour. */
   --chart-1:#2C3E58;
-  --chart-2:#D9A441;
+  --chart-2:#8494A8;
   --chart-3:#B5503F;
   --chart-4:#3E7C73;
   --chart-5:#6E63A0;
@@ -2554,21 +2554,25 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
      for a white page goes muddy on navy, and two muddy colours stop being
      two colours. */
   --chart-1:#6E8CB8;
-  --chart-2:#E5B65C;
+  --chart-2:#9AA7B8;
   --chart-3:#D4705E;
   --chart-4:#58A396;
   --chart-5:#9387C9;
 
-  /* Surfaces, darkest first. */
-  --paper:#0A101A;
-  --card:#151F30;
-  --green:#16243A;
-  --sunken:#1B2738;
-  --paper-dim:#1F2B3E;
-  --green-soft:#24395B;
-  --line:#2C3C56;
-  --rule-strong:#44587A;
-  --table-head-bg:#151F30;
+  /* Surfaces, darkest first. Neutral slate rather than navy: a blue cast
+     this strong tints every figure on the page and makes a screen of
+     numbers harder to read for longer than it should be. The ladder is
+     also opened up — the old steps were close enough together that a card
+     and the well inside it were nearly the same surface. */
+  --paper:#101216;
+  --card:#1A1D23;
+  --green:#1A1D23;
+  --sunken:#22262D;
+  --paper-dim:#2A2F38;
+  --green-soft:#363C47;
+  --line:#343A44;
+  --rule-strong:#4E5665;
+  --table-head-bg:#1A1D23;
 
   /* The same hues, lifted so they sit ON a dark card rather than in it. */
   --tier-50:#B9A0F0;
@@ -2581,17 +2585,16 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   --tier-1:#AEB8C7;
   --tier-label:#13203A;
 
-  --ink:#E9EFF6;
-  --ink-soft:#9AAEC5;
-  --ink-strong:#F2F7FD;
+  --ink:#E7EAEF;
+  --ink-soft:#A7AEBA;
+  --ink-strong:#F6F8FA;
 
-  /* The ochre lifts on a dark ground; at #D9A441 it muddies. --gold-soft
-     stays light because it is the cream TEXT on the navy chrome, which is
-     dark in both themes. */
-  --gold:#E7B65C;
-  --gold-soft:#F7EFE0;
-  --gold-bg:#33290F;
-  --gold-ink:#E7B65C;
+  /* The accent lifts on a dark ground. --gold-soft stays light because it
+     is the TEXT on the chrome rail, which is dark in both themes. */
+  --gold:#8E9AAB;
+  --gold-soft:#EEF1F5;
+  --gold-bg:#2C323B;
+  --gold-ink:#AEB8C6;
 
   --red:#E8938A;
   --red-bg:#8E2F27;
