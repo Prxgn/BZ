@@ -46,6 +46,9 @@ export function serializeReport(r: DailyReport): DailyReportRow {
     partialReturnReported: r.partialReturnReported,
     dayStarted: r.dayStarted,
     closedAt: r.closedAt ? r.closedAt.toISOString() : null,
+    instantImported: r.instantImported,
+    importedAt: r.importedAt ? r.importedAt.toISOString() : null,
+    importedFrom: r.importedFrom,
   };
 }
 

@@ -700,7 +700,29 @@ export function totalDollarsForBooks(books: LotteryBook[], date: string): number
 //
 // The old filter was redundant anyway. A book that was never activated has no
 // readings, so it contributes nothing either way.
+/**
+ * Whether this day was brought over from another app rather than run here.
+ *
+ * An imported day has no book readings behind it — the rack it describes was
+ * counted in somebody else's software — so anything derived from readings
+ * has to stand aside and use the figure that came with it.
+ */
+export function isImportedDay(data: LotteryData, date: string): boolean {
+  const rep = data.reportsByDate?.[date];
+  return Boolean(rep && rep.importedAt && rep.instantImported !== null && rep.instantImported !== undefined);
+}
+
 export function instantSalesTodayTotal(data: LotteryData, date: string): number {
+  // A day that came from another app carries its own figure. Deriving this
+  // one from readings that do not exist would turn a real month of
+  // scratch-off sales into nothing — $18,076 of Onestop's October into $0 —
+  // and it would do it silently, which is the worst way to be wrong about
+  // the biggest number on the screen.
+  const rep = data.reportsByDate?.[date];
+  if (rep && rep.importedAt && rep.instantImported !== null && rep.instantImported !== undefined) {
+    return Number(rep.instantImported) || 0;
+  }
+
   let total = 0;
   data.books
     .filter((b) => b.status !== "free")

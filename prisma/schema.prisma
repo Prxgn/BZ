@@ -271,6 +271,22 @@ model DailyReport {
 
   beginOverride Float?
 
+  /* A day brought over from another back-office app.
+   *
+   * This app DERIVES instant sales from book readings, which is right for a
+   * day run here and impossible for a day that was run somewhere else:
+   * there are no readings behind it. So an imported day carries its own
+   * figure and is shown as it was given, never re-derived — otherwise a
+   * month of real scratch-off sales recomputes to nothing, which at Onestop
+   * would be $18,076 of October turning into $0.
+   *
+   * Null means a day this app ran. Both of these are set together.
+   */
+  instantImported Float?
+  importedAt      DateTime?
+  /** Which app it came from, for the screen to say so honestly. */
+  importedFrom    String?
+
   receivedReported      Int?
   activatedReported     Int?
   fullReturnReported    Int?

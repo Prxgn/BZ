@@ -38,7 +38,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
-import { moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
+import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -4794,6 +4794,100 @@ section("Money typed into a report box");
    way the POS adapters do it, and nothing is written until a plan has been
    read back.
 --------------------------------------------------------- */
+/* ---------------------------------------------------------
+   A day brought over from another app.
+
+   This app DERIVES scratch-off sales from book readings, which is right
+   for a day run here and impossible for a day run somewhere else: there
+   are no readings behind it. Left alone, importing a store's history
+   would reproduce its online sales and silently recompute every month of
+   scratch-off to nothing — at Onestop that is $18,076 of October becoming
+   $0, which is the biggest number on the screen.
+
+   So an imported day carries its own figure and is shown as given. The
+   part that matters is the OTHER half: a day this app ran must be
+   completely untouched by any of it.
+--------------------------------------------------------- */
+section("Imported lottery days");
+
+{
+  const book = (price: number, readings: Record<string, number>) =>
+    ({ bookNumber: "1", gameNumber: "1", price, ticketCount: 100, status: "counter",
+       activationStart: 0, readings } as unknown as LotteryBook);
+
+  const live = {
+    books: [book(10, { "2026-03-04": 5 })],
+    reportsByDate: { "2026-03-04": { date: "2026-03-04", paysInstant: 0 } },
+  } as unknown as LotteryData;
+
+  // A normal day: derived from the readings, exactly as before.
+  eq("a day run here is derived from its readings", instantSalesTodayTotal(live, "2026-03-04"), 50);
+  eq("and is not an imported day", isImportedDay(live, "2026-03-04"), false);
+
+  const imported = {
+    books: [],
+    reportsByDate: {
+      "2026-03-04": {
+        date: "2026-03-04", paysInstant: 0,
+        instantImported: 18076, importedAt: "2026-11-24T10:00:00.000Z", importedFrom: "Elistars",
+      },
+    },
+  } as unknown as LotteryData;
+
+  eq("an imported day uses the figure it came with", instantSalesTodayTotal(imported, "2026-03-04"), 18076);
+  eq("and says that is what it is", isImportedDay(imported, "2026-03-04"), true);
+  // Without the figure it is not an import — a timestamp alone must not make
+  // a real day start reading zero.
+  const stamped = {
+    books: [book(10, { "2026-03-04": 5 })],
+    reportsByDate: { "2026-03-04": { date: "2026-03-04", importedAt: "2026-11-24T10:00:00.000Z" } },
+  } as unknown as LotteryData;
+  eq("a timestamp with no figure does not hijack the day", instantSalesTodayTotal(stamped, "2026-03-04"), 50);
+  eq("nor count as imported", isImportedDay(stamped, "2026-03-04"), false);
+  // And a figure with no timestamp is not one either: both are set together,
+  // so one alone is a half-written row rather than an import.
+  const halfWritten = {
+    books: [book(10, { "2026-03-04": 5 })],
+    reportsByDate: { "2026-03-04": { date: "2026-03-04", instantImported: 99 } },
+  } as unknown as LotteryData;
+  eq("a figure with no timestamp does not either", instantSalesTodayTotal(halfWritten, "2026-03-04"), 50);
+
+  // An imported day for ONE date must not change any other date.
+  const mixed = {
+    books: [book(10, { "2026-03-05": 5 })],
+    reportsByDate: {
+      "2026-03-04": { date: "2026-03-04", instantImported: 18076, importedAt: "2026-11-24T10:00:00.000Z" },
+    },
+  } as unknown as LotteryData;
+  eq("the day beside an imported one is still derived", instantSalesTodayTotal(mixed, "2026-03-05"), 50);
+  eq("and is not marked imported", isImportedDay(mixed, "2026-03-05"), false);
+
+  // Prizes paid still come off, on an imported day as on any other.
+  const withPays = {
+    books: [],
+    reportsByDate: {
+      "2026-03-04": { date: "2026-03-04", paysInstant: 76,
+        instantImported: 18076, importedAt: "2026-11-24T10:00:00.000Z" },
+    },
+  } as unknown as LotteryData;
+  eq("pays come off an imported day too", instantNetForDate(withPays, "2026-03-04"), 18000);
+
+  // An imported zero is a real figure, not a missing one.
+  const zero = {
+    books: [book(10, { "2026-03-04": 5 })],
+    reportsByDate: {
+      "2026-03-04": { date: "2026-03-04", instantImported: 0, importedAt: "2026-11-24T10:00:00.000Z" },
+    },
+  } as unknown as LotteryData;
+  eq("an imported nought is a figure, not a gap", instantSalesTodayTotal(zero, "2026-03-04"), 0);
+
+  // The columns have to survive the round trip or none of this reaches a screen.
+  const ser = readFileSync(join(findRoot(), "lib/lottery/serialize.ts"), "utf8");
+  for (const f of ["instantImported", "importedAt", "importedFrom"]) {
+    eq(`${f} comes out of the database`, new RegExp(`${f}:`).test(ser), true);
+  }
+}
+
 section("Importing a rack");
 
 {

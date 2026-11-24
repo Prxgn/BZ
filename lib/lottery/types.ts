@@ -52,6 +52,10 @@ export interface DailyReportRow {
   /** ISO timestamp of when the day was closed, or null if it has not been.
       Closing locks nothing — it records that somebody went through it. */
   closedAt?: string | null;
+  /** Set together on a day brought over from another app. */
+  instantImported?: number | null;
+  importedAt?: string | null;
+  importedFrom?: string | null;
 }
 
 export interface SettlementAdjustmentRow {
@@ -125,5 +129,8 @@ export function emptyReport(date: string): DailyReportRow {
     partialReturnReported: null,
     dayStarted: false,
     closedAt: null,
+    instantImported: null,
+    importedAt: null,
+    importedFrom: null,
   };
 }
