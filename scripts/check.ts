@@ -39,6 +39,7 @@ import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, 
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
 import { moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
+import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -4781,6 +4782,144 @@ section("Money typed into a report box");
   eq("the boxes accept cents", (panels.match(/step="0\.01"/g) ?? []).length >= 3, true);
   // A book is a whole thing: "2.5 books received" is not a figure.
   eq("but a count of books stays whole", /half a book is not a thing/.test(panels), true);
+}
+
+/* ---------------------------------------------------------
+   Bringing a rack over from another app.
+
+   A store switching does not start with an empty rack: it has a hundred
+   books out, part-sold, and the money in them is the Begin figure every
+   later day is measured from. The file comes from Elistars, or the next
+   app, or somebody's spreadsheet — so columns are matched by meaning, the
+   way the POS adapters do it, and nothing is written until a plan has been
+   read back.
+--------------------------------------------------------- */
+section("Importing a rack");
+
+{
+  /* The parser. The one thing it has to get right is the thing a split on
+     commas gets wrong. */
+  {
+    const { headers, rows } = parseDelimited('Book,Game Name,Price\n1539-0847265,"CASH, MONEY",20');
+    eq("a quoted comma does not split a row", rows[0]?.length, 3);
+    eq("and the comma stays in the value", rows[0]?.[1], "CASH, MONEY");
+    eq("headers come off the first line", headers, ["Book", "Game Name", "Price"]);
+  }
+  eq("an escaped quote survives", parseDelimited('A\n"say ""hi"""').rows[0]?.[0], 'say "hi"');
+  // Excel writes tabs when you save as text, and a BOM in front of everything.
+  eq("a tab file is read as a tab file", parseDelimited("Book\tPrice\n123\t20").rows[0], ["123", "20"]);
+  eq("Excel's byte-order mark is not part of the first header",
+     parseDelimited("\uFEFFBook,Price\n1,2").headers[0], "Book");
+  eq("blank lines are not books", parseDelimited("Book\n1\n\n\n2").rows.length, 2);
+  eq("an empty file is an empty file", parseDelimited("").headers.length, 0);
+
+  /* Columns by meaning. */
+  {
+    const cols = matchColumns(["Book #", "Game #", "Game Name", "Price", "Tickets", "Rcvd", "Box #"]);
+    eq("book and game are told apart", cols.bookNumber === 0 && cols.gameNumber === 1, true);
+    eq("the name is not mistaken for the number", cols.gameName, 2);
+    eq("Rcvd is a received date", cols.dateReceived, 5);
+    eq("a box number is a slot", cols.slot, 6);
+  }
+  // Elistars prints its price column as "$$".
+  eq("a dollar-sign header is a price", matchColumns(["Book", "$$"]).price, 1);
+
+  /* The shapes other apps write dates and money in. */
+  eq("a US date becomes ours", normalizeImportDate("7/24/2026"), "2026-07-24");
+  eq("a two-digit year is this century", normalizeImportDate("11/6/26"), "2026-11-06");
+  eq("one of ours is left alone", normalizeImportDate("2026-07-24"), "2026-07-24");
+  eq("a 13th month is not a date", normalizeImportDate("13/1/2026"), null);
+  eq("and neither is nothing", normalizeImportDate(""), null);
+  eq("a dollar sign is not part of the number", importNumber("$1,500.00"), 1500);
+  eq("an empty cell is not zero", importNumber(""), null);
+  eq("and neither is a word", importNumber("n/a"), null);
+
+  /* Where a book is. Anything unrecognised goes to the safe, because a book
+     guessed onto the counter counts as selling and moves the day's money. */
+  eq("counter is the counter", normalizeStatus("Counter"), "counter");
+  eq("a machine is vending", normalizeStatus("Vending Machine 2"), "vending");
+  eq("returned is returned", normalizeStatus("Returned to Lotto"), "returned");
+  eq("a word nobody knows goes to the safe", normalizeStatus("¯\\_(ツ)_/¯"), "safe");
+  eq("and so does an empty cell", normalizeStatus(""), "safe");
+
+  /* The plan itself. */
+  const file = [
+    "Book #,Game #,Game Name,Price,Tickets,Rcvd,Status,End",
+    "1539-0847265,1539,Cash Blitz,20,30,7/24/2026,Counter,12",
+    "1555-1383502,1555,500x The Cash,50,20,7/24/2026,Safe,",
+  ].join("\n");
+
+  {
+    const plan = planImport(file, [], {});
+    eq("both books are ready", plan.ready.length, 2);
+    eq("nothing was skipped", plan.skipped.length, 0);
+    eq("the date came across", plan.ready[0].dateReceived, "2026-07-24");
+    eq("so did where it is", plan.ready[0].status, "counter");
+    eq("and the reading", plan.ready[0].endReading, 12);
+    eq("an empty reading is nothing, not nought", plan.ready[1].endReading, null);
+  }
+
+  // A book already on file is left alone. An import brings history in; it
+  // does not correct what is already counted.
+  {
+    const plan = planImport(file, ["1539-0847265"], {});
+    eq("a book already on file is skipped", plan.ready.length, 1);
+    eq("and says why", plan.skipped[0]?.reason, "already on file — left as it is");
+    eq("by book number, whatever its case", planImport(file, ["1539-0847265".toLowerCase()], {}).ready.length, 1);
+  }
+
+  // The catalog decides a game's price. This is the rule that stops one
+  // mistyped row redefining a game and doubling the money on every ticket.
+  {
+    const plan = planImport(file, [], { "1539": 10 });
+    eq("a row that disagrees with the catalog is refused", plan.ready.length, 1);
+    eq("and names both figures", plan.skipped[0]?.reason, "game 1539 is $10 on file, this row says $20");
+    // A game priced at nothing yet is not a disagreement.
+    eq("an unpriced game is not a conflict", planImport(file, [], { "1539": 0 }).ready.length, 2);
+  }
+
+  // The same book twice in one file is one book.
+  eq("a file that repeats itself imports once",
+     planImport([file, "1539-0847265,1539,Cash Blitz,20,30,7/24/2026,Counter,12"].join("\n"), [], {}).ready.length, 2);
+
+  // Rows that cannot become books say so rather than becoming half a book.
+  {
+    const bad = [
+      "Book #,Price,Tickets",
+      ",20,30",
+      "1111-1,0,30",
+      "1111-2,5.5,30",
+      "1111-3,20,0",
+      "1111-4,20,30",
+    ].join("\n");
+    const plan = planImport(bad, [], {}, "2026-01-01");
+    eq("only the good row is ready", plan.ready.length, 1);
+    eq("four rows are explained", plan.skipped.length, 4);
+    eq("a row with no book number says so", plan.skipped[0].reason, "no book number");
+    eq("a free book is not a price", plan.skipped[1].reason, "price of 0 is not a whole dollar");
+    eq("nor is half a dollar", plan.skipped[2].reason, "price of 5.5 is not a whole dollar");
+    eq("an empty book is not a book", plan.skipped[3].reason, "ticket count of 0 is not a whole number");
+    // The line number is the line in their file, counting the header as 1.
+    eq("a skipped row names its line", plan.skipped[0].line, 2);
+  }
+
+  // A file missing a column nothing can be built without says so up front,
+  // rather than skipping every row one at a time.
+  {
+    const plan = planImport("Game,Name\n1539,Cash Blitz", [], {});
+    eq("a file with no book number is refused whole", plan.missing.includes("bookNumber"), true);
+    eq("and nothing is planned from it", plan.ready.length, 0);
+  }
+
+  // Received date can come from the screen when the file has no column for
+  // it, because some exports simply do not carry one.
+  {
+    const noDate = "Book,Price,Tickets\n2222-1,20,30";
+    eq("a fallback date is used when the file has none",
+       planImport(noDate, [], {}, "2026-03-04").ready[0]?.dateReceived, "2026-03-04");
+    eq("and without one the row is skipped",
+       planImport(noDate, [], {}, "").skipped[0]?.reason, "no received date, and no date given to fall back on");
+  }
 }
 
 section("The counter list");

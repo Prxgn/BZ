@@ -1,0 +1,292 @@
+/**
+ * Bringing a rack over from another back-office app.
+ *
+ * A store switching to this one does not start with an empty rack. It has
+ * fifty or a hundred books out, each part-sold, and the money sitting in
+ * them is the Begin figure every day afterwards is measured from. Typing
+ * that in by hand is an evening's work and one fat finger away from a
+ * wrong opening inventory that quietly poisons every day after it.
+ *
+ * The columns are matched by MEANING rather than by a vendor's schema —
+ * the same approach the POS adapters take, and for the same reason: there
+ * is no one format. Elistars exports one shape, the next app exports
+ * another, and a store's own spreadsheet a third. A synonym table teaches
+ * every one of them at once; a parser per vendor teaches one.
+ *
+ * Nothing here writes. It reads a file and produces a PLAN — what would be
+ * created, what would be skipped and why — because importing a hundred
+ * books is not an action anybody should take blind, and because the rules
+ * it has to respect (a game's price is set in the catalog, not by whatever
+ * book arrives last) are rules where being wrong in bulk is much worse
+ * than being wrong once.
+ */
+
+export type ImportField =
+  | "bookNumber"
+  | "gameNumber"
+  | "gameName"
+  | "price"
+  | "ticketCount"
+  | "dateReceived"
+  | "dateActivated"
+  | "status"
+  | "slot"
+  | "endReading";
+
+/**
+ * What a column might be called, strongest pattern first.
+ *
+ * Order matters more than it looks. A sheet with both "Book #" and "Game #"
+ * must not bind the game column to bookNumber just because the word "number"
+ * appears in it — so the specific patterns come before the loose ones.
+ */
+export const IMPORT_SYNONYMS: Record<ImportField, RegExp[]> = {
+  bookNumber: [/^book\s*#?$/i, /^book\s*(number|no|nbr)$/i, /^pack\s*(number|no|nbr)?$/i, /^ticket\s*book$/i, /book/i],
+  gameNumber: [/^game\s*#?$/i, /^game\s*(number|no|nbr)$/i, /^gm\s*#?$/i],
+  gameName: [/^game\s*name$/i, /^name$/i, /^description$/i, /^title$/i, /^game\s*desc/i],
+  price: [/^(ticket\s*)?price$/i, /^denom(ination)?$/i, /^\$\$?$/, /^value$/i, /^cost$/i],
+  ticketCount: [/^tickets?$/i, /^ticket\s*count$/i, /^(pack|book)\s*size$/i, /^count$/i, /^qty$/i],
+  dateReceived: [/^(date\s*)?rec(ei)?v?(e)?d$/i, /^rcvd$/i, /^received\s*(on|date)$/i, /^date$/i],
+  dateActivated: [/^(date\s*)?activated$/i, /^act(ivation)?\s*date$/i, /^opened$/i],
+  status: [/^status$/i, /^location$/i, /^where$/i, /^state$/i, /^position$/i],
+  slot: [/^(box|bin|slot)\s*#?$/i, /^(box|bin|slot)\s*(number|no)$/i, /^rack\s*#?$/i],
+  endReading: [/^end(ing)?$/i, /^end\s*(ticket|number|no|reading)$/i, /^current$/i, /^last\s*sold$/i],
+};
+
+/**
+ * Split a delimited file into a header row and body rows.
+ *
+ * Written out rather than pulled in because the one thing it has to get
+ * right is the thing a naive split gets wrong: a money column exported as
+ * "1,500.00" carries a comma INSIDE its quotes, and splitting on commas
+ * turns one book into two half-books. Handles quoted fields, escaped
+ * quotes, tabs, and the BOM Excel puts at the front of everything it saves.
+ */
+export function parseDelimited(text: string): { headers: string[]; rows: string[][] } {
+  const clean = String(text ?? "").replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  if (!clean.trim()) return { headers: [], rows: [] };
+
+  // Tab or comma, whichever the first line has more of. Excel's "save as
+  // text" is tab-separated and looks nothing like its CSV.
+  const firstLine = clean.slice(0, clean.indexOf("\n") === -1 ? undefined : clean.indexOf("\n"));
+  const delim = (firstLine.match(/\t/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? "\t" : ",";
+
+  const all: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean[i];
+    if (quoted) {
+      if (c === '"') {
+        if (clean[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += c;
+      continue;
+    }
+    if (c === '"') quoted = true;
+    else if (c === delim) {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n") {
+      row.push(cell);
+      all.push(row);
+      row = [];
+      cell = "";
+    } else cell += c;
+  }
+  row.push(cell);
+  all.push(row);
+
+  // A trailing newline leaves one empty row; so does a blank line mid-file.
+  const nonEmpty = all.filter((r) => r.some((v) => String(v).trim() !== ""));
+  if (!nonEmpty.length) return { headers: [], rows: [] };
+  const [headers, ...rows] = nonEmpty;
+  return { headers: headers.map((h) => h.trim()), rows };
+}
+
+/** Which column holds which field, by the strongest pattern that matched. */
+export function matchColumns(headers: string[]): Partial<Record<ImportField, number>> {
+  const out: Partial<Record<ImportField, number>> = {};
+  const scores: Partial<Record<ImportField, number>> = {};
+
+  headers.forEach((raw, i) => {
+    const h = raw.trim();
+    if (!h) return;
+    for (const [field, patterns] of Object.entries(IMPORT_SYNONYMS) as [ImportField, RegExp[]][]) {
+      const hit = patterns.findIndex((p) => p.test(h));
+      if (hit === -1) continue;
+      // Earlier pattern = stronger. A column only takes a field off another
+      // column if it matched that field more specifically.
+      const score = patterns.length - hit;
+      if (scores[field] === undefined || score > (scores[field] as number)) {
+        scores[field] = score;
+        out[field] = i;
+      }
+      break;
+    }
+  });
+  return out;
+}
+
+/** A date as this app stores them, from the handful of ways apps write one. */
+export function normalizeImportDate(raw: string): string | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  // Already ours.
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // US, which is what every app in this trade exports: 7/24/2026, 07/24/26.
+  m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (m) {
+    const [, mo, d, y] = m;
+    const year = y.length === 2 ? 2000 + Number(y) : Number(y);
+    const month = Number(mo);
+    const day = Number(d);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+/** A money or count figure, however the exporting app dressed it up. */
+export function importNumber(raw: string): number | null {
+  const s = String(raw ?? "").replace(/[$,\s]/g, "");
+  if (!s || !/^-?\d*\.?\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Where a book is, from whatever word the other app used for it.
+ *
+ * Anything unrecognised becomes "safe" rather than being guessed at. A book
+ * filed in the wrong place is visible and takes one tap to move; a book
+ * guessed onto the counter is counted as selling and quietly changes the
+ * day's figures.
+ */
+export function normalizeStatus(raw: string): "safe" | "counter" | "vending" | "returned" {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (/return/.test(s)) return "returned";
+  if (/vend|machine|slot\s*machine/.test(s)) return "vending";
+  if (/counter|rack|shelf|active|selling|out/.test(s)) return "counter";
+  return "safe";
+}
+
+export interface DraftBook {
+  bookNumber: string;
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+  dateReceived: string;
+  dateActivated: string | null;
+  status: "safe" | "counter" | "vending" | "returned";
+  slot: number | null;
+  endReading: number | null;
+}
+
+export interface SkippedRow {
+  line: number;
+  bookNumber: string;
+  reason: string;
+}
+
+export interface ImportPlan {
+  /** Which column was read as which field, for the screen to show back. */
+  columns: Partial<Record<ImportField, number>>;
+  headers: string[];
+  ready: DraftBook[];
+  skipped: SkippedRow[];
+  /** Fields the file has no column for at all. */
+  missing: ImportField[];
+}
+
+/** Fields without which a row cannot become a book. */
+const REQUIRED: ImportField[] = ["bookNumber", "price", "ticketCount"];
+
+/**
+ * Read a file into a plan.
+ *
+ * `existing` and `games` are what the store already has. Neither is
+ * overwritten: a book already on file is skipped rather than replaced,
+ * because an import is somebody bringing history in, not correcting what
+ * is already counted — and a price that disagrees with the game catalog is
+ * refused outright, since one mistyped row must not be able to redefine a
+ * game and double the money on every ticket sold from it.
+ */
+export function planImport(
+  text: string,
+  existing: Iterable<string>,
+  games: Record<string, number> = {},
+  fallbackDate = ""
+): ImportPlan {
+  const { headers, rows } = parseDelimited(text);
+  const columns = matchColumns(headers);
+  const missing = REQUIRED.filter((f) => columns[f] === undefined);
+
+  const have = new Set([...existing].map((b) => b.trim().toUpperCase()));
+  const seen = new Set<string>();
+  const ready: DraftBook[] = [];
+  const skipped: SkippedRow[] = [];
+
+  if (!headers.length || missing.length) return { columns, headers, ready, skipped, missing };
+
+  const at = (r: string[], f: ImportField) => {
+    const i = columns[f];
+    return i === undefined ? "" : (r[i] ?? "");
+  };
+
+  rows.forEach((r, idx) => {
+    const line = idx + 2; // header is line 1, and people count from 1
+    const bookNumber = String(at(r, "bookNumber")).trim();
+    const note = (reason: string) => skipped.push({ line, bookNumber, reason });
+
+    if (!bookNumber) return note("no book number");
+    const key = bookNumber.toUpperCase();
+
+    if (have.has(key)) return note("already on file — left as it is");
+    if (seen.has(key)) return note("appears twice in this file");
+
+    const price = importNumber(at(r, "price"));
+    if (price === null) return note("no price");
+    if (!Number.isInteger(price) || price < 1) return note(`price of ${price} is not a whole dollar`);
+
+    const ticketCount = importNumber(at(r, "ticketCount"));
+    if (ticketCount === null) return note("no ticket count");
+    if (!Number.isInteger(ticketCount) || ticketCount < 1) return note(`ticket count of ${ticketCount} is not a whole number`);
+
+    const gameNumber = String(at(r, "gameNumber")).trim();
+    // The catalog decides a game's price. A row that disagrees is a typo
+    // somewhere, and importing it would redefine the game for every book.
+    const known = gameNumber ? games[gameNumber] : undefined;
+    if (known !== undefined && known > 0 && known !== price) {
+      return note(`game ${gameNumber} is $${known} on file, this row says $${price}`);
+    }
+
+    const dateReceived = normalizeImportDate(at(r, "dateReceived")) ?? fallbackDate;
+    if (!dateReceived) return note("no received date, and no date given to fall back on");
+
+    const endRaw = importNumber(at(r, "endReading"));
+    const slotRaw = importNumber(at(r, "slot"));
+
+    seen.add(key);
+    ready.push({
+      bookNumber,
+      gameNumber,
+      gameName: String(at(r, "gameName")).trim(),
+      price,
+      ticketCount,
+      dateReceived,
+      dateActivated: normalizeImportDate(at(r, "dateActivated")),
+      status: normalizeStatus(at(r, "status")),
+      slot: slotRaw !== null && Number.isInteger(slotRaw) && slotRaw > 0 ? slotRaw : null,
+      endReading: endRaw !== null && Number.isInteger(endRaw) && endRaw >= 0 && endRaw <= ticketCount ? endRaw : null,
+    });
+  });
+
+  return { columns, headers, ready, skipped, missing };
+}
