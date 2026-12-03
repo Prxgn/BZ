@@ -82,6 +82,50 @@ export interface GameCatalogEntry {
 
 export type LotteryStateCode = "FL" | "GA" | "IL" | "KY" | "NJ" | "PA" | "OTHER";
 
+/**
+ * A book that has left the rack, and which of the two ways it left by.
+ *
+ * The two are not the same thing and the store cares about the difference.
+ * A book returned to the lottery went back to the people it came from and
+ * the store gets credit for what was unsold — "L", for lotto. A book that
+ * was removed went out of the system on somebody's say-so, and the store
+ * gets nothing — "R". One is a transaction; the other is a decision, and
+ * the second is the one worth being able to look up a month later.
+ */
+/** A book taken out of the system, with the record of who took it out. */
+export interface RemovedBook extends LotteryBook {
+  /** The business date it was taken out on. */
+  removedOn: string | null;
+  /** When, to the second. */
+  removedAt: string;
+  removedBy: string | null;
+  removedReason: string | null;
+}
+
+export interface GoneBook {
+  bookNumber: string;
+  gameNumber: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+  totalValue: number;
+  /** "lotto" went back to the lottery; "removed" was taken out here. */
+  how: "lotto" | "removed";
+  /** The business date it went, YYYY-MM-DD. Empty when nobody recorded one. */
+  on: string;
+  /** Tickets counted as sold before it went. */
+  sold: number;
+  soldValue: number;
+  /** What the store gets back. Nothing at all, for a removal. */
+  credit: number;
+  /** Where it was standing when it went. */
+  lastStatus: BookStatus;
+  /** Removals only: who did it, when, and why they said. */
+  removedBy: string | null;
+  removedAt: string | null;
+  removedReason: string | null;
+}
+
 // Everything the Lottery UI needs for a store, fetched once and mutated via
 // API calls — mirrors the `state` blob ticketledger_1.html used to keep in
 // localStorage, now server-backed.
@@ -105,7 +149,12 @@ export interface LotteryData {
   };
   /** Learned barcode splits keyed by digit count: {"14":[4,7,3]}. */
   scanLayouts: Record<string, [number, number, number]>;
+  /** Whether a manager PIN has been set. Never the PIN, nor its hash. */
+  hasManagerPin: boolean;
+  /** Books still in the system. Removed ones are not in here. */
   books: LotteryBook[];
+  /** The ones taken out of the system, kept apart so no count sees them. */
+  removedBooks: RemovedBook[];
   reportsByDate: Record<string, DailyReportRow>;
   settlements: SettlementAdjustmentRow[];
   settlementWeeks: Record<string, SettlementWeekRow>;

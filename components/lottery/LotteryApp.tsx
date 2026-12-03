@@ -30,7 +30,7 @@ const CameraScanner = dynamic(() => import("./CameraScanner").then((m) => m.Came
   ssr: false,
 });
 
-export function LotteryApp({ initialData }: { initialData: LotteryData }) {
+export function LotteryApp({ initialData, role }: { initialData: LotteryData; role: "OWNER" | "CLERK" }) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
   const [appMode, setAppMode] = useState<"daily" | "office">("daily");
   const [activeTab, setActiveTab] = useState("report");
@@ -168,6 +168,7 @@ export function LotteryApp({ initialData }: { initialData: LotteryData }) {
   const ctx: LotteryCtxValue = {
     data,
     actions,
+    role,
     selectedDate,
     setSelectedDate,
     showToast,

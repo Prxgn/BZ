@@ -39,6 +39,8 @@ import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, 
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
+import { goneBooks, goneMark } from "../lib/lottery/logic";
+import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -5612,6 +5614,187 @@ section("Adapting to the window");
   // Nothing about the daily layout may go back to deciding on the viewport.
   const viewportRules = (css.match(/@media \(min-width:1100px\)\{[^}]*?(nav\.tabs|\.spread-toggle|#dailyMain \.panel)/g) ?? []);
   eq("no viewport rule decides the daily layout any more", viewportRules.length, 0);
+}
+
+
+/* ---------------------------------------------------------
+   Taking a book out of the system
+
+   The one lottery action that destroys stock on purpose, and so the one an
+   employee could use to cover a book that left in a pocket. Three things
+   have to hold, and each is checked here because each has a failure mode
+   that looks like nothing at all from the screen:
+
+     - the PIN is checked on the SERVER, on the request that does the work;
+     - the row survives the removal, with who did it on it;
+     - and a removed book is invisible to every count, exactly as a deleted
+       one was, so none of this changes a single figure.
+--------------------------------------------------------- */
+section("Taking a book out of the system");
+
+{
+  const removedBook = (over: Record<string, unknown> = {}) =>
+    ({
+      ...book({ bookNumber: "R-1", status: "safe", price: 10, ticketCount: 50, totalValue: 500 }),
+      removedOn: "2026-11-30",
+      removedAt: "2026-11-30T18:04:00.000Z",
+      removedBy: "clerk@store",
+      removedReason: "damaged",
+      ...over,
+    });
+
+  const data = {
+    books: [
+      book({ bookNumber: "L-1", status: "returned", dateReturned: "2026-12-01", returnValue: 240, returnType: "full" }),
+      book({ bookNumber: "ON-SHELF", status: "counter" }),
+    ],
+    removedBooks: [removedBook()],
+  } as unknown as LotteryData;
+
+  const gone = goneBooks(data);
+
+  eq("both ways out land in one list", gone.length, 2);
+  eq("a book still on the shelf is in neither", gone.some((g) => g.bookNumber === "ON-SHELF"), false);
+
+  const l = gone.find((g) => g.bookNumber === "L-1")!;
+  const r = gone.find((g) => g.bookNumber === "R-1")!;
+
+  eq("a book that went back to the lottery is marked L", goneMark(l), "L");
+  eq("a book taken out here is marked R", goneMark(r), "R");
+  eq("the lottery credits what was unsold", l.credit, 240);
+  // The whole difference between the two marks. A removal brings nothing
+  // back; showing a credit against one would read as money recovered.
+  eq("a removal credits nothing at all", r.credit, 0);
+
+  eq("the account that removed it rides on the row", r.removedBy, "clerk@store");
+  eq("so does the reason they gave", r.removedReason, "damaged");
+  eq("and when they did it", r.removedAt, "2026-11-30T18:04:00.000Z");
+  eq("an L row has nobody to blame", l.removedBy, null);
+
+  // Newest first — the list is read from the top for "what went lately".
+  eq("the most recent departure is first", gone[0].bookNumber, "L-1");
+
+  // A missing date is a thing to fix, not the latest news.
+  const undated = goneBooks({
+    books: [],
+    removedBooks: [removedBook({ bookNumber: "NO-DATE", removedOn: null, removedAt: "" }), removedBook()],
+  } as unknown as LotteryData);
+  eq("a departure with no date sorts to the bottom", undated[undated.length - 1].bookNumber, "NO-DATE");
+
+  // A removed book with no business date still has the timestamp to fall
+  // back on, rather than showing as undated.
+  const noOn = goneBooks({
+    books: [],
+    removedBooks: [removedBook({ removedOn: null })],
+  } as unknown as LotteryData);
+  eq("the timestamp stands in for a missing business date", noOn[0].on, "2026-11-30");
+
+  // An older store's payload has no removedBooks at all.
+  eq("a payload without the field is not a crash", goneBooks({ books: [] } as unknown as LotteryData).length, 0);
+}
+
+/* ---- The PIN itself ---- */
+{
+  eq("a PIN is digits", normalizePin("1357"), "1357");
+  eq("spaces around it do not count", normalizePin("  1357  "), "1357");
+  eq("letters are not a PIN", normalizePin("12a4"), null);
+  eq("nor is an empty box", normalizePin(""), null);
+  eq("nor nothing at all", normalizePin(undefined), null);
+  eq(`shorter than ${PIN_MIN} is refused`, normalizePin("123"), null);
+  eq(`longer than ${PIN_MAX} is refused`, normalizePin("1".repeat(PIN_MAX + 1)), null);
+  eq("the longest allowed is allowed", normalizePin("1".repeat(PIN_MAX)), "1".repeat(PIN_MAX));
+
+  // A manager who picks 1234 has set the gate to "open" while believing
+  // they locked it, which is the exact failure this whole thing exists to
+  // avoid — so it is refused rather than discouraged.
+  eq("1234 is not a PIN anybody may set", pinIsTooObvious("1234"), true);
+  eq("neither is 0000", pinIsTooObvious("0000"), true);
+  eq("an ordinary one is fine", pinIsTooObvious("4702"), false);
+}
+
+/* ---- Where the checking actually happens ---- */
+{
+  const root = findRoot();
+  const bookRoute = readFileSync(join(root, "app/api/lottery/books/[bookNumber]/route.ts"), "utf8");
+  const restoreRoute = readFileSync(join(root, "app/api/lottery/books/[bookNumber]/restore/route.ts"), "utf8");
+  const pinRoute = readFileSync(join(root, "app/api/lottery/manager-pin/route.ts"), "utf8");
+  const pinLib = readFileSync(join(root, "lib/auth/managerPin.ts"), "utf8");
+  const getData = readFileSync(join(root, "lib/lottery/getData.ts"), "utf8");
+
+  // A prompt in front of a button is a question somebody can decline to
+  // answer by not using the button. This is the request that does the work.
+  eq("removing a book checks the PIN on the server", /checkManagerPin\(\s*session\.storeId/.test(bookRoute), true);
+  eq("and putting one back checks it too", /checkManagerPin\(\s*session\.storeId/.test(restoreRoute), true);
+
+  // The row has to survive. A deleted book leaves nothing to investigate.
+  eq("removal no longer deletes the row", /prisma\.book\.delete/.test(bookRoute), false);
+  eq("it writes who, when and why instead", /removedAt:\s*new Date\(\)/.test(bookRoute) && /removedBy:/.test(bookRoute), true);
+
+  // Editing a removed book through the generic PATCH would be a way back
+  // into play that never passes the PIN.
+  eq("the generic patch refuses a removed book", /if \(book\.removedAt\)[^]*?409/.test(bookRoute), true);
+
+  // Everything under /api/lottery/ is open to a clerk by design, so this
+  // route has to say no for itself. A clerk who could set the PIN could set
+  // it to one they know, which is the same as there being no PIN.
+  eq("only an owner may set the PIN", /requireOwner\(request\)/.test(pinRoute), true);
+  eq("changing it needs the old one or a password", /provePermission\(/.test(pinRoute), true);
+
+  // Stored the way a password is stored. Nothing in the database, a backup
+  // or a response can be read back into the digits somebody types.
+  eq("the PIN is hashed, not kept", /hashPassword\(pin\)/.test(pinLib), true);
+  eq("and compared with the hashing verifier", /verifyPassword\(pin, store\.managerPinHash\)/.test(pinLib), true);
+  eq("no PIN set means nothing can be removed", /if \(!store\.managerPinHash\)[^]*?409/.test(pinLib), true);
+
+  // The hash must never leave the server. Only whether one exists.
+  eq("only the fact of a PIN reaches the client", /hasManagerPin:\s*Boolean\(store\.managerPinHash\)/.test(getData), true);
+  eq("never the hash itself", /managerPinHash:\s*store\.managerPinHash/.test(getData), false);
+
+  // The one line that keeps every count, total and settlement behaving
+  // exactly as it did when a removed book was really gone.
+  eq("removed books never reach the app's own book list",
+     /prisma\.book\.findMany\(\{ where: \{ storeId, removedAt: null \}/.test(getData), true);
+  eq("and the removed ones come back separately",
+     /removedAt: \{ not: null \}/.test(getData), true);
+}
+
+/* ---- The counter table at a narrow window ---- */
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const tsx = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+
+  // Sold and the money beside it were the first columns off the edge of a
+  // half-width window, taking the row menu with them — so a book on a
+  // narrow screen could not even be returned. The book column is the one
+  // that gives, because it is the only one that can lose characters and
+  // still say which book the row is.
+  eq("the book column is the one that absorbs the slack",
+     /#panel-counter table\.data-table th\.book-col,\s*#panel-counter table\.data-table td\.book-cell\{max-width:0;width:100%;\}/.test(css), true);
+  eq("the header is marked as that column", /<th className="left book-col">Book #<\/th>/.test(tsx), true);
+  eq("the cell clips rather than spilling over the figures", /\.book-cell\{overflow:hidden;\}/.test(css), true);
+  eq("its contents are allowed to shrink below their text", /\.book-wrap\{display:flex;[^}]*min-width:0/.test(css), true);
+  eq("the number truncates with an ellipsis", /\.book-no\{[^}]*text-overflow:ellipsis/.test(css), true);
+  eq("and it is the name that gives way first", /flex:0 12 auto;min-width:0;/.test(css), true);
+
+  // The placeholder used to run off the end of its own box mid-sentence.
+  const placeholder = tsx.match(/placeholder="(Search[^"]*)"/)?.[1] ?? "";
+  eq("the search box asks something short enough to read", placeholder.length <= 24, true);
+  eq("and says the rest where there is room for it", /title="Searches every book in the store/.test(tsx), true);
+  eq("a search shows game names whole", /table\.data-table\.searching \.book-cell \.book-game\{max-width:none/.test(css), true);
+}
+
+/* ---- The marks, where somebody reads them ---- */
+{
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const office = readFileSync(join(findRoot(), "components/lottery/OfficePanels.tsx"), "utf8");
+
+  eq("Recently Removed is a tab of its own", /\["gone", "Recently Removed"\]/.test(office), true);
+  eq("the mark on each row comes from one place", /goneMark\(g\)/.test(office), true);
+  eq("L and R are told apart by colour as well as letter",
+     /\.gone-lotto\{background:var\(--green\)/.test(css) && /\.gone-removed\{background:var\(--red-soft\)/.test(css), true);
+  // Putting a book back puts its value back on the shelf, so it is behind
+  // the same gate as taking it out.
+  eq("putting a book back asks for the PIN too", /actions\.restoreBook\(target\.bookNumber, pin\)/.test(office), true);
 }
 
 

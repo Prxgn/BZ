@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
-import { serializeBook, toUpperReturnType, toUpperStatus } from "@/lib/lottery/serialize";
+import { checkManagerPin } from "@/lib/auth/managerPin";
+import { serializeBook, serializeRemovedBook, toUpperReturnType, toUpperStatus } from "@/lib/lottery/serialize";
 import type { BookStatus, ReturnType } from "@/lib/lottery/types";
 
 const STRING_FIELDS = ["dateActivated", "dateSoldOut", "dateReturned", "dateSettled", "lastReconciledDate", "gameNumber", "packNumber", "gameName"] as const;
@@ -21,6 +22,13 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/lottery/bo
   const bookNumber = decodeURIComponent(bookNumberParam);
   const book = await prisma.book.findUnique({ where: { storeId_bookNumber: { storeId: session.storeId, bookNumber } } });
   if (!book) return NextResponse.json({ error: "Book not found" }, { status: 404 });
+
+  // A book that has been taken out is a record, not stock. Editing one
+  // would quietly bring it back into play through a route that never asks
+  // for the PIN; putting it back is its own endpoint, which does.
+  if (book.removedAt) {
+    return NextResponse.json({ error: "That book has been taken out of the system." }, { status: 409 });
+  }
 
   const patch = await request.json().catch(() => null);
   if (!patch || typeof patch !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
@@ -74,15 +82,56 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/lottery/bo
   return NextResponse.json(serializeBook(updated));
 }
 
-export async function DELETE(_request: Request, ctx: RouteContext<"/api/lottery/books/[bookNumber]">) {
-  const { session, response } = await requireSession(_request);
+/**
+ * Taking a book out of the system.
+ *
+ * Two changes from what this used to be, and both are the point.
+ *
+ * It asks for the manager PIN, checked here rather than in the screen that
+ * collected it. A prompt in front of a button stops nobody who can open the
+ * network tab, and this is the one lottery action that makes stock
+ * disappear on purpose — which is exactly the action somebody would reach
+ * for to cover a book that left the building in a pocket.
+ *
+ * And it no longer deletes the row. A $600 book leaving with nothing behind
+ * to say it ever arrived is the shape of a loss nobody can investigate. The
+ * row stays, marked, with the date, the account that did it and whatever
+ * reason they gave; `getLotteryData` filters it out of everything else, so
+ * every count, total and settlement behaves exactly as it did when the row
+ * was really gone.
+ */
+export async function DELETE(request: Request, ctx: RouteContext<"/api/lottery/books/[bookNumber]">) {
+  const { session, response } = await requireSession(request);
   if (!session) return response;
 
   const { bookNumber: bookNumberParam } = await ctx.params;
   const bookNumber = decodeURIComponent(bookNumberParam);
   const book = await prisma.book.findUnique({ where: { storeId_bookNumber: { storeId: session.storeId, bookNumber } } });
   if (!book) return NextResponse.json({ error: "Book not found" }, { status: 404 });
+  if (book.removedAt) return NextResponse.json({ error: "That book has already been taken out." }, { status: 409 });
 
-  await prisma.book.delete({ where: { id: book.id } });
-  return NextResponse.json({ ok: true });
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const check = await checkManagerPin(session.storeId, body?.pin);
+  if (!check.ok) {
+    return NextResponse.json({ error: check.error, needsPin: check.needsPin ?? false }, { status: check.status });
+  }
+
+  const who = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } });
+  const reason = String(body?.reason ?? "").trim().slice(0, 200);
+  const on = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.date ?? "")) ? String(body?.date) : null;
+
+  const removed = await prisma.book.update({
+    where: { id: book.id },
+    data: {
+      removedAt: new Date(),
+      removedOn: on,
+      removedBy: who?.email ?? null,
+      removedReason: reason || null,
+    },
+    include: { readings: true },
+  });
+  // The removed row comes back so the Recently Removed list can name the
+  // account straight away, rather than showing "unknown account" until the
+  // next page load tells it something it already knew.
+  return NextResponse.json(serializeRemovedBook(removed));
 }

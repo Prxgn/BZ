@@ -434,6 +434,8 @@ main{
 }
 .search-input{
   flex:1;
+  min-width:0;
+  text-overflow:ellipsis;
   font-family:var(--mono);
   font-size:13px;
   padding:7px 10px;
@@ -983,15 +985,56 @@ table.data-table td .flag{margin-right:5px;}
 .slot-input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .slot-input::placeholder{color:var(--ink-soft);opacity:.55;}
 
-/* Inline, so the name can sit beside the number instead of under it — a
-   block here forced the break whatever the name span was told to do. */
-.book-cell .book-line{display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;}
+/* ---- Which column gives when the window is narrow ----
+
+   Every other cell in this row is a figure: box, start, end, sold, dollars.
+   Crop one of those and the row stops being an answer — and the one that
+   went off the edge first was Sold, which is the number the whole count
+   exists to produce. The row menu went with it, so a book on a half-width
+   window could not even be returned.
+
+   The book number and the game name are the only cells that can lose a few
+   characters and still say which book the row is, so the width comes out of
+   them. `max-width:0` with `width:100%` is the table-layout idiom for "this
+   column absorbs whatever is left after the others have taken what they
+   need"; everything inside it then needs `min-width:0` to be allowed to
+   shrink below its own text, which is not the flexbox default. */
+#panel-counter table.data-table th.book-col,
+#panel-counter table.data-table td.book-cell{max-width:0;width:100%;}
+/* A flex row rather than two inline spans: inline content in a cell this
+   narrow simply spills past it, and the game name was running underneath
+   the End box. As flex items the two share the cell's width and give it
+   back in the right order — name first, number last.
+   The row is one level inside the cell, not the cell itself: `max-width:0`
+   is a hint the table layout algorithm weighs against the other columns,
+   but a literal zero to a flex box, so making the cell itself the flex row
+   collapsed the whole column to nothing. */
+.book-cell{overflow:hidden;}
+.book-wrap{display:flex;align-items:center;min-width:0;max-width:100%;overflow:hidden;}
+.book-cell .book-line{display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;min-width:0;max-width:100%;flex:0 1 auto;}
+/* The number itself, truncated last and only once the name has given up
+   everything it has — the tail of a book number is the part that tells two
+   books of the same game apart, so it is the worst thing on the row to lose. */
+.book-no{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
 /* Inline, not block. On its own line it doubled the height of a list that
    runs to fifty books on a real counter. */
 .book-cell .book-game{
   display:inline-block;vertical-align:baseline;font-size:10.5px;color:var(--ink-soft);
   margin-left:7px;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  /* Shrinks far faster than the number beside it. Flex shares a shortfall
+     out in proportion, so without this the name and the number lost width
+     together and the number — the part that tells two books of the same
+     game apart — was down to "1842-…" while the name still had eleven
+     characters it could have given up. */
+  flex:0 12 auto;min-width:0;
 }
+/* A search returns a handful of rows, so the name gets the room it needs.
+   Truncating it is fine in a rack you are counting down and useless when
+   the name is what you typed to find the book by. */
+table.data-table.searching td.book-cell{white-space:normal;overflow:visible;}
+table.data-table.searching .book-wrap{flex-wrap:wrap;overflow:visible;}
+table.data-table.searching .book-cell .book-game{max-width:none;white-space:normal;overflow:visible;}
+table.data-table.searching .book-cell .book-line{flex-wrap:wrap;}
 
 /* Start is a button now, but it must still read as a number in a column of
    numbers — no chrome until you're on it. */
@@ -3080,3 +3123,67 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   #panel-counter .slot-input{width:40px;}
   .slot-cell{width:50px;}
 }
+
+/* ---------- What left the rack: the L / R marks ---------- */
+
+/* Two ways a book leaves, one list, and the difference between them is the
+   whole point of the list. The mark is a single letter because it sits at
+   the head of a date column that is scanned, not read — and the two colours
+   say which kind without being read at all: the lottery's own green for a
+   book that went back and was credited, the warning red for one that was
+   taken out here and brought nothing back. */
+.gone-mark{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:17px;height:17px;margin-right:7px;border-radius:5px;
+  font-family:var(--mono);font-size:10.5px;font-weight:800;
+  vertical-align:middle;
+}
+.gone-lotto{background:var(--green);color:var(--gold-soft);}
+.gone-removed{background:var(--red-soft);color:var(--red);}
+
+/* Who took it out, and what they said. Stacked, because the account name is
+   the thing being looked for and the reason is the thing being read. */
+/* The two text columns are the ones that give, same as on the counter: a
+   book number and a game name can lose their tails and still say which row
+   this is, where a figure cannot. */
+/* The book column is a fixed-length mono number with a name under it, so it
+   takes what it needs and no more. The slack goes to the reason instead —
+   free text somebody typed, and the column a manager is actually reading
+   when they open this list. */
+.gone-book{max-width:17ch;overflow:hidden;}
+.gone-no{display:block;font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;}
+.gone-game{display:block;font-size:10.5px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;}
+.gone-why{max-width:0;width:100%;overflow:hidden;}
+.gone-who{display:block;font-size:11px;font-weight:700;color:var(--ink-strong);}
+.gone-reason{display:block;font-size:10.5px;color:var(--ink-soft);white-space:normal;line-height:1.4;}
+.quiet-dash{color:var(--ink-soft);opacity:.55;}
+
+/* A second rank of tabs under the first. Lighter, so the two rows read as
+   "which report" and then "which part of it" rather than as one long row. */
+.pill-tabs.sub{margin-top:-4px;}
+.pill-tabs.sub button{font-size:11px;padding:4px 10px;}
+
+/* ---------- The manager PIN ---------- */
+
+.pin-note{
+  margin-top:16px;padding:12px 14px;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--paper-dim);
+}
+.pin-note h4{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft);}
+.pin-note p{margin:0 0 10px;font-size:12.5px;line-height:1.6;color:var(--ink);}
+/* Left, not centred. Inside a bordered box the stock centred footer note
+   reads as a caption under the box rather than the last line of it. */
+.pin-note .footer-note{margin-bottom:0;text-align:left;padding:0;}
+
+/* The PIN itself is typed under a shoulder, so it is spaced out enough to
+   check against the keypad without being read across a counter. */
+.pin-input{font-family:var(--mono);letter-spacing:.45em;text-align:center;}
+
+.pin-what{
+  margin-bottom:14px;padding:12px 14px;
+  border:1px solid var(--line);border-left:3px solid var(--red);
+  border-radius:var(--radius);background:var(--paper-dim);
+  font-size:13px;line-height:1.6;
+}
+.pin-what-sub{display:block;margin-top:6px;font-size:12px;color:var(--ink-soft);}

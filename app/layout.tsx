@@ -8,16 +8,20 @@ import "./globals.css";
    read at 11 to 13px, all day, in a back room. Inter was drawn for exactly
    that: tall x-height, open letterforms, and digits that cannot be mistaken
    for each other, which matters on a screen that is mostly figures. */
+/* No weight list. Both faces are variable fonts, so a list of fixed weights
+   asks for several static files to approximate what one variable file
+   already covers — and next/font generates that list as static @font-face
+   rules whose src this version of Turbopack refuses to resolve, which takes
+   the whole app down in dev. Omitting it serves the variable font: every
+   weight the app uses, out of one file. */
 const sans = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
 });
 
 const mono = JetBrains_Mono({
   variable: "--font-mono",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {

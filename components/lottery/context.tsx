@@ -9,6 +9,8 @@ type Store = Omit<ReturnType<typeof useLotteryStore>, "data">;
 export interface LotteryCtxValue {
   data: LotteryData;
   actions: Store;
+  /** The signed-in account's role. Setting the manager PIN is the owner's. */
+  role: "OWNER" | "CLERK";
   selectedDate: string;
   setSelectedDate: (d: string) => void;
   showToast: (msg: string) => void;

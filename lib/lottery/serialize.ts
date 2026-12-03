@@ -1,5 +1,5 @@
 import type { Book, Reading, DailyReport } from "@/generated/prisma/client";
-import type { LotteryBook, DailyReportRow, BookStatus, ReturnType } from "./types";
+import type { LotteryBook, DailyReportRow, BookStatus, ReturnType, RemovedBook } from "./types";
 
 export function serializeBook(book: Book & { readings: Reading[] }): LotteryBook {
   return {
@@ -26,6 +26,19 @@ export function serializeBook(book: Book & { readings: Reading[] }): LotteryBook
     flagged: book.flagged,
     lastReconciledDate: book.lastReconciledDate,
     readings: Object.fromEntries(book.readings.map((r) => [r.date, r.endCount])),
+  };
+}
+
+/** A removed book is an ordinary book plus the record of its removal. */
+export function serializeRemovedBook(book: Book & { readings: Reading[] }): RemovedBook {
+  return {
+    ...serializeBook(book),
+    removedOn: book.removedOn,
+    // Only ever called for rows that have one; the fallback keeps the type
+    // honest rather than inventing a date.
+    removedAt: book.removedAt ? book.removedAt.toISOString() : "",
+    removedBy: book.removedBy,
+    removedReason: book.removedReason,
   };
 }
 

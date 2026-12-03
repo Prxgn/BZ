@@ -3,6 +3,9 @@
 import { useMemo, useState } from "react";
 import { useLottery } from "./context";
 import {
+  bookLabel,
+  goneBooks,
+  goneMark,
   returnedBooks,
   computeWeekTotals,
   counterBooks,
@@ -26,6 +29,7 @@ import {
   totalLiability,
 } from "@/lib/lottery/logic";
 import type { LotteryData } from "@/lib/lottery/types";
+import { ManagerPinPrompt } from "./Modals";
 
 // Books actively out selling — used everywhere the Office reports need
 // "everything currently in the field", as opposed to the Daily tabs which
@@ -255,6 +259,7 @@ const REPORT_TABS = [
   ["top", "Top Selling — 30 Days"],
   ["settled", "Settled (On Counter)"],
   ["returned", "Returned"],
+  ["gone", "Recently Removed"],
 ] as const;
 
 export function ReportsPanel() {
@@ -415,6 +420,8 @@ export function ReportsPanel() {
         <MonthlyLottery />
       ) : tab === "returned" ? (
         <ReturnedBooks />
+      ) : tab === "gone" ? (
+        <RecentlyRemoved />
       ) : (
       <div className="card">
         <div className="card-body tight">
@@ -434,6 +441,174 @@ export function ReportsPanel() {
       </div>
       )}
     </section>
+  );
+}
+
+/* ---------------------------------------------------------
+   What left the rack, and by which door
+--------------------------------------------------------- */
+
+/**
+ * Recently Removed.
+ *
+ * Two kinds of leaving in one list, because a manager scanning it is asking
+ * one question — what has gone out of this store lately — and the useful
+ * answer is the one that shows both and says which was which.
+ *
+ *   L  went back to the lottery. The store is credited for what was unsold.
+ *   R  was removed here, by a person, and nothing came back for it.
+ *
+ * An R row is the one worth a second look, so it carries who did it, when,
+ * and whatever reason they typed. Taking a book out no longer deletes it,
+ * which is what makes that possible at all: before, a removed book left no
+ * trace to put in this list.
+ */
+function RecentlyRemoved() {
+  const { data, actions, showToast } = useLottery();
+  const [only, setOnly] = useState<"all" | "lotto" | "removed">("all");
+  const [putBack, setPutBack] = useState<string | null>(null);
+
+  const all = useMemo(() => goneBooks(data), [data]);
+  const rows = useMemo(() => (only === "all" ? all : all.filter((g) => g.how === only)), [all, only]);
+
+  const removedCount = all.filter((g) => g.how === "removed").length;
+  const removedValue = all.filter((g) => g.how === "removed").reduce((t, g) => t + g.totalValue - g.soldValue, 0);
+  const creditValue = all.filter((g) => g.how === "lotto").reduce((t, g) => t + g.credit, 0);
+  const target = putBack ? data.removedBooks.find((b) => b.bookNumber === putBack) : undefined;
+
+  if (all.length === 0) {
+    return (
+      <div className="empty-state">
+        <span className="glyph">&#8617;</span>
+        <p>Nothing has left the rack yet.</p>
+        <p className="footer-note">
+          Books that go back to the lottery and books taken out of the system both land here, marked L and R.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="lm-figs">
+        <Fig k="Left the rack" v={String(all.length)} hero />
+        <Fig k="Back to lottery (L)" v={String(all.length - removedCount)} />
+        <Fig k="Removed here (R)" v={String(removedCount)} />
+        <Fig k="Credited by the lottery" v={lottoMoney(creditValue)} />
+        <Fig k="Written off by removal" v={lottoMoney(removedValue)} hero />
+      </div>
+
+      <div className="pill-tabs sub">
+        {([["all", "Both"], ["lotto", "L — back to lottery"], ["removed", "R — removed here"]] as const).map(
+          ([key, label]) => (
+            <button key={key} className={only === key ? "active" : ""} onClick={() => setOnly(key)}>
+              {label}
+            </button>
+          )
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-body tight">
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                {/* Seven columns, not nine. The game name sits under the
+                    book number and the sold count under the value left in
+                    it, because a table that needs a sideways scroll to show
+                    who removed a book is a table nobody reads that column
+                    of. */}
+                <tr>
+                  <th className="left">Went</th>
+                  <th className="left gone-book">Book</th>
+                  <th>Price</th>
+                  <th>Still in it</th>
+                  <th>Back $</th>
+                  <th className="left">Who / why</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((g) => {
+                  const mark = goneMark(g);
+                  return (
+                    <tr key={`${g.how}-${g.bookNumber}`}>
+                      <td className="left">
+                        <span className={`gone-mark gone-${g.how}`} title={g.how === "lotto" ? "Returned to the lottery" : "Removed from the system"}>
+                          {mark}
+                        </span>
+                        {g.on ? fmtDate(g.on) : <span className="rflag">no date</span>}
+                      </td>
+                      <td className="left gone-book">
+                        <span className="gone-no">{bookLabel({ gameNumber: g.gameNumber, bookNumber: g.bookNumber })}</span>
+                        <span className="gone-game">{g.gameName}</span>
+                      </td>
+                      <td>
+                        <span className={`flag ${tierClass(g.price)}`}>${g.price}</span>
+                      </td>
+                      <td>
+                        {lottoMoney(g.totalValue - g.soldValue)}
+                        <span className="hint">
+                          {g.sold}/{g.ticketCount} sold
+                        </span>
+                      </td>
+                      <td>{g.how === "lotto" ? lottoMoney(g.credit) : <span className="quiet-dash">—</span>}</td>
+                      <td className="left gone-why">
+                        {g.how === "removed" ? (
+                          <>
+                            <span className="gone-who">{g.removedBy || "unknown account"}</span>
+                            {g.removedReason ? <span className="gone-reason">{g.removedReason}</span> : null}
+                          </>
+                        ) : (
+                          <span className="quiet-dash">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {g.how === "removed" && (
+                          <button className="btn btn-ghost btn-sm" title="Put this book back on the books" onClick={() => setPutBack(g.bookNumber)}>
+                            Put back
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="helper-inline">
+            An <b>L</b> book went back to the lottery and the store was credited for the tickets still in it. An{" "}
+            <b>R</b> book was taken out here — it comes off the shelf value and nothing comes back for it, which is
+            why it needs the manager PIN and why the account that did it is kept on the row.
+          </p>
+        </div>
+      </div>
+
+      <ManagerPinPrompt
+        key={putBack ?? "none"}
+        open={Boolean(target)}
+        title="Put this book back"
+        confirmLabel="Put it back on the books"
+        onClose={() => setPutBack(null)}
+        what={
+          target ? (
+            <>
+              <strong>{bookLabel(target)}</strong> — {target.gameName || "Untitled Game"}, {lottoMoney(target.totalValue)}.
+              <span className="pin-what-sub">
+                It goes back exactly where it was standing, and its value returns to the shelf.
+              </span>
+            </>
+          ) : null
+        }
+        onConfirm={async (pin) => {
+          if (!target) return false;
+          const ok = await actions.restoreBook(target.bookNumber, pin);
+          if (!ok) return false;
+          showToast(`${target.bookNumber} put back`);
+          return true;
+        }}
+      />
+    </>
   );
 }
 

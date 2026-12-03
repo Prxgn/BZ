@@ -8,6 +8,7 @@ import type {
   LotteryData,
   LotteryBook,
   DailyReportRow,
+  GoneBook,
   SettlementWeekRow,
 } from "./types";
 import { emptyReport } from "./types";
@@ -819,6 +820,81 @@ export function returnedBooks(data: LotteryData): ReturnedBook[] {
       };
     })
     .sort((a, b) => (b.dateReturned || "").localeCompare(a.dateReturned || ""));
+}
+
+/**
+ * Everything that has left the rack lately, both ways out, newest first.
+ *
+ * Two different events in one list because the question a manager asks is
+ * one question: what has gone out of this store, and on whose say-so. A
+ * book that went back to the lottery and a book somebody took out of the
+ * system are the same shape of hole in the inventory on the day it happens;
+ * what differs is whether anything came back for it, which is exactly what
+ * the L and R marks are for.
+ *
+ * L — went back to the lottery, credited for whatever was unsold.
+ * R — removed here, by a person, for nothing.
+ */
+export function goneBooks(data: LotteryData): GoneBook[] {
+  const out: GoneBook[] = [];
+
+  for (const b of data.books) {
+    // Keyed off the date as well as the status, so a book marked returned
+    // with no date still shows — the same reason returnedBooks() does it.
+    if (b.status !== "returned" && !b.dateReturned) continue;
+    const sold = currentPosition(b);
+    const price = Number(b.price) || 0;
+    const total = Number(b.totalValue) || 0;
+    out.push({
+      bookNumber: b.bookNumber,
+      gameNumber: b.gameNumber || "",
+      gameName: b.gameName || "Untitled Game",
+      price,
+      ticketCount: Number(b.ticketCount) || 0,
+      totalValue: total,
+      how: "lotto",
+      on: b.dateReturned || "",
+      sold,
+      soldValue: sold * price,
+      credit: Number(b.returnValue != null ? b.returnValue : isFullReturn(b) ? total : 0),
+      lastStatus: b.status,
+      removedBy: null,
+      removedAt: null,
+      removedReason: null,
+    });
+  }
+
+  for (const b of data.removedBooks || []) {
+    const sold = currentPosition(b);
+    const price = Number(b.price) || 0;
+    out.push({
+      bookNumber: b.bookNumber,
+      gameNumber: b.gameNumber || "",
+      gameName: b.gameName || "Untitled Game",
+      price,
+      ticketCount: Number(b.ticketCount) || 0,
+      totalValue: Number(b.totalValue) || 0,
+      how: "removed",
+      on: b.removedOn || (b.removedAt ? b.removedAt.slice(0, 10) : ""),
+      sold,
+      soldValue: sold * price,
+      // Nothing comes back for a removal. That is the point of the mark.
+      credit: 0,
+      lastStatus: b.status,
+      removedBy: b.removedBy,
+      removedAt: b.removedAt || null,
+      removedReason: b.removedReason,
+    });
+  }
+
+  // Undated rows sort to the bottom rather than the top: a missing date is a
+  // thing to fix, not the most recent news.
+  return out.sort((x, y) => (y.on || "").localeCompare(x.on || ""));
+}
+
+/** The mark a row wears: L went back to the lottery, R was removed here. */
+export function goneMark(g: { how: "lotto" | "removed" }): "L" | "R" {
+  return g.how === "lotto" ? "L" : "R";
 }
 
 export function isFullReturn(b: LotteryBook): boolean {

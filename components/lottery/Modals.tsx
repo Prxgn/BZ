@@ -422,8 +422,125 @@ export function ReturnModal({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
+/**
+ * The gate in front of taking a book out of the system.
+ *
+ * It asks for a number rather than a yes because a yes is what an employee
+ * gives themselves. A book is six hundred dollars of stock; the one action
+ * that can make it disappear from the count without anything coming back
+ * for it is the one action worth putting a manager between.
+ *
+ * None of the checking happens here. The PIN goes to the server with the
+ * request and the server decides — this screen only collects it, and says
+ * so plainly when there is no PIN to collect against.
+ */
+export function ManagerPinPrompt({
+  open,
+  title,
+  what,
+  confirmLabel,
+  withReason,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  what: React.ReactNode;
+  confirmLabel: string;
+  withReason?: boolean;
+  onClose: () => void;
+  onConfirm: (pin: string, reason: string) => Promise<boolean | undefined>;
+}) {
+  const { data } = useLottery();
+  const [pin, setPin] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  /* No effect resets these between opens. Callers give this component a key
+     that changes with what it is being opened for, so a second open is a
+     fresh mount with empty fields — which is also the only way to be sure a
+     typed PIN never survives in a closed sheet's state. */
+  if (!open) return null;
+
+  // No PIN set is a closed door, not an open one — so the sheet says what
+  // has to happen rather than offering a field that cannot work.
+  if (!data.hasManagerPin) {
+    return (
+      <Overlay open={open} onClose={onClose} title={title}>
+        <div className="pin-note">
+          <p>
+            No manager PIN has been set for this store, and nothing can be taken out of the system until one is.
+          </p>
+          <p className="footer-note">
+            An owner sets it in Store Settings — the gear at the top right. Until then a book can be moved to the
+            safe or returned to the lottery, both of which leave it on the books.
+          </p>
+        </div>
+        <button className="btn btn-ghost btn-block" onClick={onClose}>
+          Close
+        </button>
+      </Overlay>
+    );
+  }
+
+  const submit = async () => {
+    if (busy || pin.length < 4) return;
+    setBusy(true);
+    const ok = await onConfirm(pin, reason);
+    setBusy(false);
+    if (ok) onClose();
+    else setPin("");
+  };
+
+  return (
+    <Overlay open={open} onClose={onClose} title={title}>
+      <div className="pin-what">{what}</div>
+      <div className="form-grid">
+        <div className="form-field">
+          <label>Manager PIN</label>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            className="pin-input"
+            placeholder="••••"
+            maxLength={12}
+            value={pin}
+            onChange={(e) => setPin(digitsOnly(e.target.value))}
+            onKeyDown={(e) => e.key === "Enter" && void submit()}
+          />
+        </div>
+        {withReason && (
+          <div className="form-field">
+            <label>
+              Reason <span style={{ textTransform: "none", fontWeight: 400, color: "var(--ink-soft)" }}>(optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="damaged, miscounted, sent back…"
+              maxLength={200}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void submit()}
+            />
+          </div>
+        )}
+      </div>
+      <button className="btn btn-danger btn-block" disabled={busy || pin.length < 4} onClick={() => void submit()}>
+        {busy ? "Checking…" : confirmLabel}
+      </button>
+      <p className="footer-note">
+        {withReason
+          ? "The book stays on record either way — the date, this account and the reason are kept with it."
+          : "Its removal record is cleared: a book back on the shelf is not a book that went."}
+      </p>
+    </Overlay>
+  );
+}
+
 export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string | null; onClose: () => void }) {
   const { data, selectedDate, actions, showToast, confirm } = useLottery();
+  const [removing, setRemoving] = useState(false);
   const book = bookNumber ? data.books.find((b) => b.bookNumber === bookNumber) : undefined;
 
   if (!bookNumber || !book) return null;
@@ -520,18 +637,40 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
   }
   if (book.status === "safe" || book.status === "sold" || book.status === "returned") {
     actionsList.push({
-      label: "Remove",
+      label: "Remove from system",
       icon: "&#128465;",
       danger: true,
-      run: () => {
-        confirm(`Remove ${book.bookNumber}?`, "This can't be undone.", async () => {
-          const ok = await actions.removeBook(book.bookNumber);
-          if (!ok) return;
-          showToast(`${book.bookNumber} removed`);
-          onClose();
-        });
-      },
+      run: () => setRemoving(true),
     });
+  }
+
+  if (removing) {
+    return (
+      <ManagerPinPrompt
+        open
+        title="Take this book out of the system"
+        confirmLabel="Remove this book"
+        withReason
+        onClose={() => setRemoving(false)}
+        what={
+          <>
+            <strong>{bookLabel(book)}</strong> — {book.gameName || "Untitled Game"}, {lottoMoney(book.totalValue)} on
+            the shelf.
+            <span className="pin-what-sub">
+              It comes off every count straight away and goes to Recently Removed, marked <b>R</b>, where a manager
+              can see it or put it back.
+            </span>
+          </>
+        }
+        onConfirm={async (pin, reason) => {
+          const ok = await actions.removeBook(book.bookNumber, pin, reason, selectedDate);
+          if (!ok) return false;
+          showToast(`${book.bookNumber} taken out of the system`);
+          onClose();
+          return true;
+        }}
+      />
+    );
   }
 
   return (
@@ -626,6 +765,114 @@ export function AddSettlementModal({ open, onClose }: { open: boolean; onClose: 
   );
 }
 
+/**
+ * Setting the store's manager PIN.
+ *
+ * Owner only, and it says why rather than simply not being there for a
+ * clerk — a control somebody can see and cannot reach is understood; a
+ * control that is invisible is assumed not to exist.
+ *
+ * Changing an existing PIN asks for the old one. An owner who sets a PIN
+ * and then leaves the screen unlocked should not find that whoever sits
+ * down next can change the number without knowing it.
+ */
+function ManagerPinSettings() {
+  const { data, actions, role, showToast } = useLottery();
+  const [pin, setPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (role !== "OWNER") {
+    return (
+      <div className="pin-note">
+        <h4>Manager PIN</h4>
+        <p>
+          {data.hasManagerPin
+            ? "A manager PIN is set. It is asked for before any book can be taken out of the system."
+            : "No manager PIN is set, so no book can be taken out of the system at all."}
+        </p>
+        <p className="footer-note">Only an owner account can change it.</p>
+      </div>
+    );
+  }
+
+  const save = async () => {
+    if (busy) return;
+    if (pin.length < 4) {
+      showToast("A manager PIN is 4 to 12 digits.");
+      return;
+    }
+    if (pin !== confirmPin) {
+      showToast("The two PINs don't match.");
+      return;
+    }
+    setBusy(true);
+    const ok = await actions.setManagerPin(pin, data.hasManagerPin ? { currentPin } : {});
+    setBusy(false);
+    if (!ok) return;
+    setPin("");
+    setConfirmPin("");
+    setCurrentPin("");
+    showToast(data.hasManagerPin ? "Manager PIN changed" : "Manager PIN set");
+  };
+
+  return (
+    <div className="pin-note">
+      <h4>Manager PIN</h4>
+      <p>
+        Asked for before a book is taken out of the system — the one action that makes stock disappear without
+        anything coming back for it.
+        {!data.hasManagerPin && " Until one is set, no book can be removed at all."}
+      </p>
+      <div className="form-grid">
+        {data.hasManagerPin && (
+          <div className="form-field">
+            <label>Current PIN</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              className="pin-input"
+              maxLength={12}
+              value={currentPin}
+              onChange={(e) => setCurrentPin(digitsOnly(e.target.value))}
+            />
+          </div>
+        )}
+        <div className="form-field">
+          <label>{data.hasManagerPin ? "New PIN" : "PIN"}</label>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            className="pin-input"
+            placeholder="4 to 12 digits"
+            maxLength={12}
+            value={pin}
+            onChange={(e) => setPin(digitsOnly(e.target.value))}
+          />
+        </div>
+        <div className="form-field">
+          <label>Again</label>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            className="pin-input"
+            maxLength={12}
+            value={confirmPin}
+            onChange={(e) => setConfirmPin(digitsOnly(e.target.value))}
+          />
+        </div>
+      </div>
+      <button className="btn btn-ghost btn-block" disabled={busy} onClick={() => void save()}>
+        {busy ? "Saving…" : data.hasManagerPin ? "Change the PIN" : "Set the PIN"}
+      </button>
+    </div>
+  );
+}
+
 export function StoreSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data, actions } = useLottery();
   const [name, setName] = useState(data.storeName);
@@ -673,6 +920,7 @@ export function StoreSettingsModal({ open, onClose }: { open: boolean; onClose: 
       <button className="btn btn-primary btn-block" onClick={save}>
         Save
       </button>
+      <ManagerPinSettings />
     </Overlay>
   );
 }

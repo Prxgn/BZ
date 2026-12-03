@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { LotteryBook, LotteryData } from "./types";
+import type { LotteryBook, LotteryData, RemovedBook } from "./types";
 import { currentPosition, remainingValue, todayStr } from "./logic";
 import * as api from "./client";
 import { parseLayouts } from "./scan/profiles";
@@ -321,11 +321,59 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     [guarded, updateBook]
   );
 
+  /**
+   * Takes a book out of the system.
+   *
+   * The book moves from `books` to `removedBooks` rather than vanishing,
+   * which is the whole point: nothing that counts stock can see it any
+   * more, and the Recently Removed list can.
+   */
   const removeBook = useCallback(
-    (bookNumber: string) =>
+    (bookNumber: string, pin: string, reason: string, date: string) =>
       guarded(async () => {
-        await api.deleteBook(bookNumber);
-        setData((d) => ({ ...d, books: d.books.filter((b) => b.bookNumber !== bookNumber) }));
+        // The server's own version of the row, so the list shows the
+        // account that did it without waiting for a reload.
+        const gone = (await api.deleteBook(bookNumber, pin, reason, date)) as RemovedBook;
+        setData((d) => ({
+          ...d,
+          books: d.books.filter((b) => b.bookNumber !== bookNumber),
+          removedBooks: [gone, ...(d.removedBooks || [])],
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  /** Puts one back, behind the same PIN. */
+  const restoreBook = useCallback(
+    (bookNumber: string, pin: string) =>
+      guarded(async () => {
+        const back = (await api.restoreBook(bookNumber, pin)) as LotteryBook;
+        setData((d) => ({
+          ...d,
+          removedBooks: (d.removedBooks || []).filter((b) => b.bookNumber !== bookNumber),
+          books: [...d.books, back],
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  const setManagerPin = useCallback(
+    (pin: string, proof: { currentPin?: string; password?: string }) =>
+      guarded(async () => {
+        await api.setManagerPin(pin, proof);
+        setData((d) => ({ ...d, hasManagerPin: true }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  const clearManagerPin = useCallback(
+    (proof: { currentPin?: string; password?: string }) =>
+      guarded(async () => {
+        await api.clearManagerPin(proof);
+        setData((d) => ({ ...d, hasManagerPin: false }));
         return true;
       }),
     [guarded]
@@ -408,6 +456,9 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     toggleBookSettled,
     setBookFlag,
     removeBook,
+    restoreBook,
+    setManagerPin,
+    clearManagerPin,
     addSettlementAdjustment,
     toggleSettlementAdjustment,
     removeSettlementAdjustment,

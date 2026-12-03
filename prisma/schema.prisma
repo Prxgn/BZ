@@ -103,6 +103,14 @@ model Store {
   scanPackDigits   Int?
   scanTicketDigits Int?
 
+  /// The manager's PIN, scrypt-hashed exactly as a password is — salt:hash,
+  /// one way, nothing recoverable from it. It gates taking a book out of the
+  /// system, which is the one lottery action that destroys stock on purpose
+  /// and so the one an employee could use to cover a missing book. Null
+  /// until a manager sets one, and while it is null nothing can be removed
+  /// at all: no PIN is a closed door, not an open one.
+  managerPinHash String?
+
   // How this store likes its daily panels arranged, as JSON:
   //   [{"id":"report","wide":false},{"id":"counter","wide":true},...]
   // Null means the stock order. Set once in Setup by a manager; everybody
@@ -231,11 +239,31 @@ model Book {
   flagged            Boolean @default(false)
   lastReconciledDate String?
 
+  /// Taken out of the system — the row stays.
+  ///
+  /// This used to be a real DELETE, which is the wrong shape for the thing
+  /// it is: a book worth $600 leaving the building with nothing left behind
+  /// to say it ever arrived. Keeping the row costs nothing and means the
+  /// removal is a fact somebody can look at later — who did it, when, and
+  /// what the book was worth — rather than an absence nobody can tell from
+  /// a book that was never received.
+  ///
+  /// A removed book is filtered out before the data ever reaches the app,
+  /// so every count, total and settlement behaves exactly as it did when the
+  /// row was deleted outright.
+  removedAt     DateTime?
+  /// The business date it was taken out on, as the app writes dates.
+  removedOn     String?
+  /// The account that did it.
+  removedBy     String?
+  removedReason String?
+
   readings Reading[]
 
   @@unique([storeId, bookNumber])
   @@index([storeId, status])
   @@index([storeId, packNumber])
+  @@index([storeId, removedAt])
 }
 
 // Per-day ticket-count reading for a book — replaces

@@ -223,7 +223,7 @@ export function AppShell({
 
   const body =
     selected === "lottery" ? (
-      <LotteryApp initialData={initialData} />
+      <LotteryApp initialData={initialData} role={role} />
     ) : (
       <div className="module-body">
         <h1 className="module-title">{current.label}</h1>

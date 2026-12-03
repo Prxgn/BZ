@@ -690,13 +690,18 @@ function TicketTableRows({
               )}
             </td>
             <td className="left book-cell">
+              {/* One flex row inside the cell rather than two loose spans.
+                  The cell itself has to stay a table cell for the column to
+                  size at all, so the row that shares out its width lives a
+                  level in. */}
+              <span className="book-wrap">
               <span className="book-line">
                 {bandStart ? (
                   <span className={`flag ${tierClass(b.price)}`}>${b.price}</span>
                 ) : (
                   <span className={`flag-tick ${tierClass(b.price)}`} title={`$${b.price}`} aria-hidden />
                 )}
-                {bookLabel(b)}
+                <span className="book-no">{bookLabel(b)}</span>
                 {b.settled && <span className="badge-settled">SET</span>}
                 {/* Spelled out, not a letter. "R" already meant "received
                     today" two lines down, so a returned book was wearing the
@@ -726,6 +731,7 @@ function TicketTableRows({
               <span className="book-game">
                 {b.gameName || `Game ${b.gameNumber || "\u2014"}`}
                 {showLocation && <span className={`loc-chip loc-${b.status}`}>{whereLabel(b)}</span>}
+              </span>
               </span>
             </td>
             <td className="start-cell">
@@ -1080,7 +1086,9 @@ export function CounterPanel({
         <div className="list-toolbar">
           <input
             className="search-input"
-            placeholder="Search book, game # or name — finds every book, returned and sold out included"
+            placeholder="Search any book"
+            aria-label="Search every book — returned and sold out included"
+            title="Searches every book in the store, wherever it is — counter, vending, safe, returned and sold out alike."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -1092,11 +1100,16 @@ export function CounterPanel({
         </div>
         <div className="card-body tight">
           <div className="table-scroll">
-            <table className="data-table" id="counterTable">
+            {/* Searching shows a handful of rows, not fifty, so the book
+                cell can have as many lines as the name needs. Cropping a
+                game name to "Ultimate Millio…" is tolerable in a rack you
+                are counting down; it is useless when the name is the thing
+                you typed to find it by. */}
+            <table className={`data-table${searching ? " searching" : ""}`} id="counterTable">
               <thead>
                 <tr>
                   <th className="left">Box</th>
-                  <th className="left">Book #</th>
+                  <th className="left book-col">Book #</th>
                   <th>Start</th>
                   <th>End</th>
                   <th>Sold</th>
