@@ -75,11 +75,11 @@ export function patchBook(
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
-/** Marks a book removed. Reversible, but behind the manager PIN. */
-export function deleteBook(bookNumber: string, pin: string, reason: string, date: string) {
+/** Marks a book removed. Reversible, and no PIN: see the route's comment. */
+export function deleteBook(bookNumber: string, reason: string, date: string) {
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, {
     method: "DELETE",
-    body: JSON.stringify({ pin, reason, date }),
+    body: JSON.stringify({ reason, date }),
   });
 }
 

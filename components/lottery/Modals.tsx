@@ -423,17 +423,17 @@ export function ReturnModal({ open, onClose }: { open: boolean; onClose: () => v
 }
 
 /**
- * The gate in front of a book leaving the books.
+ * The gate in front of deleting a book for good.
  *
- * It asks for a number rather than a yes, because a yes is what an employee
- * gives themselves. Both the steps behind it stop stock counting: removing
- * a book takes six hundred dollars off the shelf value, and deleting one
- * leaves nothing behind to say it was ever in the building.
+ * It asks for a number rather than a yes because a yes is what an employee
+ * gives themselves. Marking a book removed is free and reversible and shows
+ * up on the day's own report; wiping the row is the step that leaves nothing
+ * behind to say a six-hundred-dollar book was ever in the building, and that
+ * is the step worth putting a manager between.
  *
  * None of the checking happens here. The PIN goes to the server with the
  * request and the server decides — this screen only collects it, and says
- * so plainly when there is no PIN to collect against. A prompt in front of
- * a button stops nobody who can open the network tab.
+ * so plainly when there is no PIN to collect against.
  */
 export function ManagerPinPrompt({
   open,
@@ -472,10 +472,10 @@ export function ManagerPinPrompt({
     return (
       <Overlay open={open} onClose={onClose} title={title}>
         <div className="pin-note">
-          <p>No manager PIN has been set for this store, and no book can be taken off the books until one is.</p>
+          <p>No manager PIN has been set for this store, and nothing can be deleted for good until one is.</p>
           <p className="footer-note">
-            An owner sets it in Store Settings — the gear at the top right. Until then a book can still be moved to
-            the safe or returned to the lottery, both of which leave it counted.
+            An owner sets it in Store Settings — the gear at the top right. Until then a book can still be marked
+            removed, which takes it off every count and leaves the record intact.
           </p>
         </div>
         <button className="btn btn-ghost btn-block" onClick={onClose}>
@@ -539,6 +539,7 @@ export function ManagerPinPrompt({
 export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string | null; onClose: () => void }) {
   const { data, selectedDate, actions, showToast, confirm } = useLottery();
   const [removing, setRemoving] = useState(false);
+  const [reason, setReason] = useState("");
   const book = bookNumber ? data.books.find((b) => b.bookNumber === bookNumber) : undefined;
 
   if (!bookNumber || !book) return null;
@@ -649,33 +650,52 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
     });
   }
 
+  /* No PIN on this one. It is reversible and it is loud — the book lands in
+     Recently Removed on the day's own report, under the stock balance. The
+     manager PIN guards the step after, wiping the row for good. */
   if (removing) {
     return (
-      <ManagerPinPrompt
-        open
-        title="Remove this book"
-        confirmLabel="Remove this book"
-        withReason
-        note="The book stays on record — the date, this account and the reason are kept with it. Erasing it for good is a separate step."
-        onClose={() => setRemoving(false)}
-        what={
-          <>
-            <strong>{bookLabel(book)}</strong> — {book.gameName || "Untitled Game"}, {lottoMoney(book.totalValue)} on
-            the shelf.
-            <span className="pin-what-sub">
-              It comes off every count straight away and appears under Recently Removed on the day&apos;s report,
-              marked <b>R</b>, where it can be put back in one tap.
-            </span>
-          </>
-        }
-        onConfirm={async (pin, reason) => {
-          const ok = await actions.removeBook(book.bookNumber, pin, reason, selectedDate);
-          if (!ok) return false;
-          showToast(`${book.bookNumber} removed`);
-          onClose();
-          return true;
-        }}
-      />
+      <Overlay open onClose={() => setRemoving(false)} title="Remove this book">
+        <div className="pin-what">
+          <strong>{bookLabel(book)}</strong> — {book.gameName || "Untitled Game"}, {lottoMoney(book.totalValue)} on
+          the shelf.
+          <span className="pin-what-sub">
+            It comes off every count straight away and appears under Recently Removed on today&apos;s report, marked{" "}
+            <b>R</b>, where it can be put back in one tap.
+          </span>
+        </div>
+        <div className="form-grid">
+          <div className="form-field">
+            <label>
+              Reason{" "}
+              <span style={{ textTransform: "none", fontWeight: 400, color: "var(--ink-soft)" }}>(optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="damaged, miscounted, sent back…"
+              maxLength={200}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+        </div>
+        <button
+          className="btn btn-danger btn-block"
+          onClick={async () => {
+            const ok = await actions.removeBook(book.bookNumber, reason, selectedDate);
+            if (!ok) return;
+            showToast(`${book.bookNumber} removed from the day`);
+            setRemoving(false);
+            onClose();
+          }}
+        >
+          Remove this book
+        </button>
+        <p className="footer-note">
+          Nothing is deleted. The date, this account and the reason stay on the book — deleting it for good is a
+          separate step, and that one needs the manager PIN.
+        </p>
+      </Overlay>
     );
   }
 
