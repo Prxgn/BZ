@@ -59,21 +59,6 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
   const [visited, setVisited] = useState<Set<StepId>>(() => new Set<StepId>(["report"]));
   const [closing, setClosing] = useState(false);
 
-  // How the day's panels are arranged on a wide screen. "fit" reflows so
-  // nothing is ever cropped; "wide" forces all five into one row for anyone
-  // who'd rather scan across than down, and accepts a scrollbar to do it.
-  const [spread, setSpread] = useState<SpreadMode>("fit");
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(SPREAD_KEY);
-    if (saved === "fit" || saved === "wide") setSpread(saved);
-  }, []);
-
-  const changeSpread = useCallback((mode: SpreadMode) => {
-    setSpread(mode);
-    window.localStorage.setItem(SPREAD_KEY, mode);
-  }, []);
-
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -293,14 +278,11 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
         />
       )}
 
-      {appMode === "daily" && started && (
-        <DailySpreadToggle
-          value={spread}
-          onChange={changeSpread}
-          onBack={() => setForceLanding(true)}
-          dayMode={dayMode}
-          onDayMode={setDayMode}
-        />
+      {/* Only once the sequence is done. While it runs, the step rail above
+          carries its own way out, and two back arrows stacked is the thing
+          this bar was supposed to fix. */}
+      {appMode === "daily" && started && dayMode === "all" && (
+        <DayBackBar onBack={() => setForceLanding(true)} />
       )}
 
       {appMode === "daily" && started && dayMode === "all" && closedAt && (
@@ -330,7 +312,7 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
         // the inactive ones via .panel/.panel.active.
         <main
           id="dailyMain"
-          className={`${spread === "wide" ? "spread-wide" : ""}${dayMode === "steps" ? " guided" : ""}${slots ? " custom-order" : ""}`}
+          className={`${dayMode === "steps" ? "guided" : ""}${slots ? " custom-order" : ""}`}
         >
           {dayMode === "steps" && stepId === "close" && (
             <CloseStep
@@ -583,63 +565,32 @@ function FinishDayModal({
   );
 }
 
-type SpreadMode = "fit" | "wide";
-const SPREAD_KEY = "tl.daily.spread";
-
-// Desktop-only. Fit is the default because a cropped panel behind a scrollbar
-// is worse than a shorter row — but forcing everything side by side is a
-// legitimate preference when you want the whole day in one glance, so it's
-// offered rather than decided.
-function DailySpreadToggle({
-  value,
-  onChange,
-  onBack,
-  dayMode,
-  onDayMode,
-}: {
-  value: SpreadMode;
-  onChange: (m: SpreadMode) => void;
-  onBack: () => void;
-  dayMode: "steps" | "all";
-  onDayMode: (m: "steps" | "all") => void;
-}) {
+/**
+ * The way out of a started day.
+ *
+ * It used to be a row of four choices — the sequence or everything at once,
+ * then fit or side by side — and offering them is what made the screen hard
+ * to read. Walking the day and reviewing it are not two ways of looking at
+ * the same thing a person picks between; one is the job and the other is
+ * what you get when the job is done. Putting them side by side as settings
+ * asked everybody to decide something that the state of the day already
+ * answers, and it put the answer somewhere they then had to go and change.
+ *
+ * So the sequence runs when you start the day and ends when you close it,
+ * and this bar is only a way back. Fit-to-screen is not a preference any
+ * more either: a layout that crops a panel behind a scrollbar is not a
+ * legitimate alternative to one that does not, whatever the screen.
+ *
+ * It lives here rather than in the tab row because that row is display:none
+ * above 1100px, which is every desktop — which is how starting a day became
+ * a one-way door on the screen everybody actually uses.
+ */
+function DayBackBar({ onBack }: { onBack: () => void }) {
   return (
-    <div className="spread-toggle">
-      {/* The way out.
-
-          There has always been one, in the tab row — and the tab row is
-          display:none above 1100px, which is every desktop. So on the screen
-          everybody actually uses, starting a day was a one-way door. */}
-      <button className="spread-back" onClick={onBack} title="Back to the day's starting screen">
+    <div className="daybar">
+      <button className="daybar-back" onClick={onBack} title="Back to the day's starting screen">
         &#8592; Back
       </button>
-      <span className="spread-label">View</span>
-      {/* The sequence, or everything at once. Somebody who knows the job
-          cold should not be made to click Next five times. */}
-      <button
-        className={dayMode === "steps" ? "active" : ""}
-        onClick={() => onDayMode("steps")}
-        title="One step at a time, in order, ending on a check"
-      >
-        Step by step
-      </button>
-      <button
-        className={dayMode === "all" ? "active" : ""}
-        onClick={() => onDayMode("all")}
-        title="Every panel on screen together"
-      >
-        All at once
-      </button>
-      {dayMode === "all" && (
-        <>
-          <button className={value === "fit" ? "active" : ""} onClick={() => onChange("fit")} title="Reflow panels so nothing is cropped">
-            Fit to screen
-          </button>
-          <button className={value === "wide" ? "active" : ""} onClick={() => onChange("wide")} title="All five panels in one row, scrolling sideways if needed">
-            Side by side
-          </button>
-        </>
-      )}
     </div>
   );
 }

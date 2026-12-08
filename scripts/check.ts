@@ -2570,8 +2570,8 @@ section("Getting back out");
   // The narrow-screen one still exists.
   eq("the tab row still carries a back button", shell.includes('className="tab-back-btn"'), true);
   // And the wide screen has its own, outside the row that gets hidden.
-  eq("the desktop toolbar carries one too", shell.includes("spread-back") || app.includes("spread-back"), true);
-  eq("and the stylesheet knows about it", css.includes(".spread-back"), true);
+  eq("the desktop toolbar carries one too", app.includes("daybar-back"), true);
+  eq("and the stylesheet knows about it", css.includes(".daybar-back"), true);
 
   // Both have to actually do something. The flag was read in one place and
   // set in another, and a grep that missed the capital letter nearly had me
@@ -5617,10 +5617,10 @@ section("Adapting to the window");
   // a hidden toolbar is a one-way door, which is exactly the bug this
   // stylesheet already carries a comment about.
   eq("the toolbar that holds Back appears with the columns",
-     /@container mainarea \(min-width:760px\)\{\s*\.spread-toggle\{/.test(css), true);
+     /@container mainarea \(min-width:760px\)\{[^]{0,400}?\.daybar\{/.test(css), true);
 
   // Nothing about the daily layout may go back to deciding on the viewport.
-  const viewportRules = (css.match(/@media \(min-width:1100px\)\{[^}]*?(nav\.tabs|\.spread-toggle|#dailyMain \.panel)/g) ?? []);
+  const viewportRules = (css.match(/@media \(min-width:1100px\)\{[^}]*?(nav\.tabs|\.daybar|#dailyMain \.panel)/g) ?? []);
   eq("no viewport rule decides the daily layout any more", viewportRules.length, 0);
 }
 
@@ -5927,6 +5927,37 @@ section("The customer board");
   eq("and so is a detector that reads nothing", pickNativeFormats([]), null);
   // The rest of the list is a bonus; ITF alone is still worth having.
   eq("ITF on its own is enough", pickNativeFormats(["itf"]), ["itf"]);
+}
+
+/* ---------------------------------------------------------
+   Walking the day is not a view of it
+
+   The toolbar offered four choices: the sequence or everything at once,
+   then fit or side by side. Two of those were a question the state of the
+   day already answers — you are either closing it or looking at a closed
+   one — and asking it as a setting put the answer somewhere people then had
+   to go and change. The other two offered a layout that crops a panel
+   behind a scrollbar as an equal alternative to one that does not.
+--------------------------------------------------------- */
+section("One way through the day");
+
+{
+  const app = readFileSync(join(findRoot(), "components/lottery/LotteryApp.tsx"), "utf8");
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  eq("no button offers the sequence as a view", /Step by step/.test(app), false);
+  eq("nor everything at once as the other one", /All at once/.test(app), false);
+  eq("side by side is gone", /Side by side/.test(app) || /spread-wide/.test(css), false);
+  eq("and fit to screen is not a choice either", /Fit to screen/.test(app), false);
+  eq("nothing remembers a layout preference", /tl\.daily\.spread/.test(app), false);
+
+  // The sequence is still a sequence: entered by starting the day, left by
+  // closing it or by moving to another date. None of that is a setting.
+  eq("starting the day enters the sequence", /enterSequence\("report"\)/.test(app), true);
+  eq("closing it leaves the sequence", /setDayMode\("all"\)/.test(app), true);
+  // One back arrow, not two: while the rail is up it carries its own.
+  eq("the back bar waits until the sequence is done",
+     /dayMode === "all" && \(\s*<DayBackBar/.test(app), true);
 }
 
 /* ---- Today's removals, on today's report ---- */

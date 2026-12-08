@@ -1710,42 +1710,30 @@ table.data-table td.quiet{color:transparent;}
   @page{margin:1.5cm;}
 }
 
-/* ---------- Daily view: fit vs side-by-side ---------- */
-.spread-toggle{display:none;}
+/* ---------- Daily view: the way back ----------
+
+   What was here was a row of four buttons: the sequence or everything at
+   once, then fit or side by side. Two of them were a question the state of
+   the day already answers, and the other two offered a layout that crops a
+   panel behind a scrollbar as an equal alternative to one that does not.
+   The grid reflows to whatever the screen is, always, and what is left of
+   this bar is the way out of a started day. */
+.daybar{display:none;}
 @container mainarea (min-width:760px){
-  .spread-toggle{
-    display:flex;align-items:center;gap:6px;
+  /* It lives here rather than in the tab row because that row is hidden at
+     this width, which is how starting a day became a one-way door on every
+     desktop. */
+  .daybar{
+    display:flex;align-items:center;
     max-width:1900px;padding:10px 20px 0;
   }
-  /* The way out of a started day. It lives here rather than in the tab row
-     because that row is hidden at this width, which is how starting a day
-     became a one-way door on every desktop. */
-  .spread-back{
+  .daybar-back{
     display:inline-flex;align-items:center;gap:4px;
-    padding:3px 10px;margin-right:10px;
+    padding:3px 10px;
     background:var(--card);border:1px solid var(--line);border-radius:14px;
     font-size:11.5px;font-weight:700;color:var(--ink-strong);cursor:pointer;
   }
-  .spread-back:hover{background:var(--paper-dim);}
-  .spread-label{
-    font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;
-    color:var(--ink-soft);margin-right:2px;
-  }
-  .spread-toggle button{
-    font:inherit;font-size:12px;font-weight:700;
-    padding:5px 12px;border-radius:999px;cursor:pointer;
-    border:1px solid var(--line);background:var(--card);color:var(--ink-soft);
-  }
-  .spread-toggle button:hover{border-color:var(--gold);color:var(--ink);}
-  .spread-toggle button.active{background:var(--green);border-color:var(--green);color:var(--gold-soft);}
-
-  /* Side by side is opt-in, so a scrollbar here is a choice the user made
-     rather than something the layout imposed on them. */
-  #dailyMain.spread-wide{
-    grid-template-columns:repeat(3,minmax(300px,1fr));
-    grid-template-areas:"report counter receive";
-  }
-  .side-main:has(#dailyMain.spread-wide){overflow-x:auto;}
+  .daybar-back:hover{background:var(--paper-dim);}
 }
 
 /* ---------- Manager-only modules, as a clerk sees them ---------- */
