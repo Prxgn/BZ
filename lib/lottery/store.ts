@@ -329,11 +329,11 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
    * more, and the Recently Removed list can.
    */
   const removeBook = useCallback(
-    (bookNumber: string, reason: string, date: string) =>
+    (bookNumber: string, pin: string, reason: string, date: string) =>
       guarded(async () => {
         // The server's own version of the row, so the list shows the
         // account that did it without waiting for a reload.
-        const gone = (await api.deleteBook(bookNumber, reason, date)) as RemovedBook;
+        const gone = (await api.deleteBook(bookNumber, pin, reason, date)) as RemovedBook;
         setData((d) => ({
           ...d,
           books: d.books.filter((b) => b.bookNumber !== bookNumber),

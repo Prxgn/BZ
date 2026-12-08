@@ -5187,7 +5187,7 @@ section("A quieter lottery screen");
   eq("nor a return step to walk through",
      CLOSE_STEPS.map((x) => x.id).includes("return" as never), false);
   eq("returning a book is a row action",
-     /label: "Return to Lotto"/.test(readFileSync(join(findRoot(), "components/lottery/Modals.tsx"), "utf8")), true);
+     /label: "Return",/.test(readFileSync(join(findRoot(), "components/lottery/Modals.tsx"), "utf8")), true);
   // A saved arrangement naming the panel that went must not take the whole
   // layout down with it — the parser drops what it does not know.
   const repaired = parseLayout('[{"id":"return"},{"id":"counter"}]').map((b) => b.id);
@@ -5736,22 +5736,20 @@ section("Taking a book out of the system");
   const pinLib = readFileSync(join(root, "lib/auth/managerPin.ts"), "utf8");
   const getData = readFileSync(join(root, "lib/lottery/getData.ts"), "utf8");
 
-  /* Where the gate is, and — just as importantly — where it is not.
+  /* Where the gate is, and where it is not.
 
-     Marking a book removed is free: it is reversible, and it prints itself
-     on the day's own report under the stock balance, so it cannot be done
-     quietly. Putting one back is free for the same reason. Asking a clerk
-     to fetch a manager before they can mark a damaged book is how you get
-     clerks who stop marking damaged books.
+     Both steps that stop stock counting ask for the PIN: removing a book
+     takes its value off the shelf, and deleting one leaves nothing behind
+     to say it was ever here. Both are checked on the SERVER, on the request
+     that does the work — a prompt in front of a button is a question
+     somebody can decline to answer by not using the button.
 
-     The PIN is on the one step that destroys the record — after which
-     nothing is left to say a $600 book was ever in the building. And it is
-     checked on the SERVER, on the request that does the work: a prompt in
-     front of a button is a question somebody can decline to answer by not
-     using the button. */
-  eq("deleting a book for good checks the PIN on the server", /checkManagerPin\(\s*session\.storeId/.test(purgeRoute), true);
-  eq("marking one removed does not ask for it", /checkManagerPin/.test(bookRoute), false);
-  eq("nor does putting one back", /checkManagerPin/.test(restoreRoute), false);
+     Putting a book BACK is free. The gate is on stock leaving, not on
+     somebody undoing their own mis-tap, and making the undo harder than
+     the thing it undoes only produces clerks who leave mistakes standing. */
+  eq("removing a book checks the PIN on the server", /checkManagerPin\(\s*session\.storeId/.test(bookRoute), true);
+  eq("so does deleting one for good", /checkManagerPin\(\s*session\.storeId/.test(purgeRoute), true);
+  eq("putting one back does not", /checkManagerPin/.test(restoreRoute), false);
   // Only a book already marked removed can be purged, so the step always
   // passes in front of a manager's report before anyone can erase it.
   eq("a book on the shelf cannot be deleted outright", /if \(!book\.removedAt\)[^]*?409/.test(purgeRoute), true);
@@ -5978,10 +5976,16 @@ section("One way through the day");
      move it to the safe first, so the record then said it was in the safe
      when it was in a bin. */
   const sheet = modals.slice(modals.indexOf("export function BookActionsSheet"));
-  const removeAt = sheet.indexOf('label: "Remove from the day"');
-  eq("a book can be removed from the day", removeAt > -1, true);
+  const removeAt = sheet.indexOf('label: "Remove",');
+  eq("a book can be removed", removeAt > -1, true);
+  // The menu is already open on one book, so the labels say what the button
+  // does rather than where you are.
+  eq("the labels do not repeat where you already are",
+     /Remove from the day|Return to Lotto/.test(sheet), false);
+  eq("and removing one goes through the PIN prompt",
+     /<ManagerPinPrompt[^]*?onConfirm=\{async \(pin, reason\) => \{\s*const ok = await actions\.removeBook/.test(sheet), true);
   eq("wherever it is standing",
-     /if \(book\.status === "safe" \|\| book\.status === "sold" \|\| book\.status === "returned"\) \{\s*actionsList\.push\(\{\s*label: "Remove from the day"/.test(sheet),
+     /if \(book\.status === "safe" \|\| book\.status === "sold" \|\| book\.status === "returned"\) \{\s*actionsList\.push\(\{\s*label: "Remove"/.test(sheet),
      false);
 }
 

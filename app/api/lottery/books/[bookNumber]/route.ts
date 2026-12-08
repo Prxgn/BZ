@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
+import { checkManagerPin } from "@/lib/auth/managerPin";
 import { serializeBook, serializeRemovedBook, toUpperReturnType, toUpperStatus } from "@/lib/lottery/serialize";
 import type { BookStatus, ReturnType } from "@/lib/lottery/types";
 
@@ -84,22 +85,25 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/lottery/bo
 /**
  * Taking a book out of the day.
  *
- * This no longer deletes anything. A $600 book leaving with nothing behind
- * to say it ever arrived is the shape of a loss nobody can investigate, so
- * the row stays — marked, with the date, the account that did it and
- * whatever reason they gave. `getLotteryData` filters it out of everything
- * else, so every count, total and settlement behaves exactly as it did when
- * the row was really deleted.
+ * Two things guard it, and they do different jobs.
  *
- * No PIN here, deliberately. This step is reversible and, more to the
- * point, LOUD: the book appears in Recently Removed on the day's own report
- * panel, under the stock balance, where a manager looks every evening. A
- * clerk who has to fetch somebody to mark a damaged book is a clerk who
- * stops marking damaged books, and a removal nobody records is worse than
- * one recorded in the open.
+ * The manager PIN, checked here on the request that does the work rather
+ * than in the screen that collected it — a prompt in front of a button
+ * stops nobody who can open the network tab. Removing a book is what makes
+ * six hundred dollars of stock stop counting, which is exactly the move
+ * somebody would reach for to cover a book that left in a pocket.
  *
- * The gate is on the step after this one — purging the row for good, which
- * is the step that destroys the evidence.
+ * And the row survives it. This used to be a real DELETE; a book leaving
+ * with nothing behind to say it ever arrived is the shape of a loss nobody
+ * can investigate. The row stays, marked, with the date, the account that
+ * did it and whatever reason they gave, and it prints itself on the day's
+ * own report under the stock balance. `getLotteryData` filters it out of
+ * everything else, so every count, total and settlement behaves exactly as
+ * it did when the row was really deleted.
+ *
+ * Putting one back is free, because the gate is on stock leaving, not on
+ * somebody undoing their own mis-tap. Erasing the row for good is a
+ * separate endpoint behind the same PIN.
  */
 export async function DELETE(request: Request, ctx: RouteContext<"/api/lottery/books/[bookNumber]">) {
   const { session, response } = await requireSession(request);
@@ -112,6 +116,10 @@ export async function DELETE(request: Request, ctx: RouteContext<"/api/lottery/b
   if (book.removedAt) return NextResponse.json({ error: "That book has already been taken out." }, { status: 409 });
 
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const check = await checkManagerPin(session.storeId, body?.pin);
+  if (!check.ok) {
+    return NextResponse.json({ error: check.error, needsPin: check.needsPin ?? false }, { status: check.status });
+  }
 
   const who = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } });
   const reason = String(body?.reason ?? "").trim().slice(0, 200);
