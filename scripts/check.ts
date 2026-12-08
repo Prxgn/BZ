@@ -39,7 +39,7 @@ import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, 
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
-import { goneBooks, goneMark } from "../lib/lottery/logic";
+import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
@@ -5717,14 +5717,32 @@ section("Taking a book out of the system");
   const root = findRoot();
   const bookRoute = readFileSync(join(root, "app/api/lottery/books/[bookNumber]/route.ts"), "utf8");
   const restoreRoute = readFileSync(join(root, "app/api/lottery/books/[bookNumber]/restore/route.ts"), "utf8");
+  const purgeRoute = readFileSync(join(root, "app/api/lottery/books/[bookNumber]/purge/route.ts"), "utf8");
   const pinRoute = readFileSync(join(root, "app/api/lottery/manager-pin/route.ts"), "utf8");
   const pinLib = readFileSync(join(root, "lib/auth/managerPin.ts"), "utf8");
   const getData = readFileSync(join(root, "lib/lottery/getData.ts"), "utf8");
 
-  // A prompt in front of a button is a question somebody can decline to
-  // answer by not using the button. This is the request that does the work.
-  eq("removing a book checks the PIN on the server", /checkManagerPin\(\s*session\.storeId/.test(bookRoute), true);
-  eq("and putting one back checks it too", /checkManagerPin\(\s*session\.storeId/.test(restoreRoute), true);
+  /* Where the gate is, and — just as importantly — where it is not.
+
+     Marking a book removed is free: it is reversible, and it prints itself
+     on the day's own report under the stock balance, so it cannot be done
+     quietly. Putting one back is free for the same reason. Asking a clerk
+     to fetch a manager before they can mark a damaged book is how you get
+     clerks who stop marking damaged books.
+
+     The PIN is on the one step that destroys the record — after which
+     nothing is left to say a $600 book was ever in the building. And it is
+     checked on the SERVER, on the request that does the work: a prompt in
+     front of a button is a question somebody can decline to answer by not
+     using the button. */
+  eq("deleting a book for good checks the PIN on the server", /checkManagerPin\(\s*session\.storeId/.test(purgeRoute), true);
+  eq("marking one removed does not ask for it", /checkManagerPin/.test(bookRoute), false);
+  eq("nor does putting one back", /checkManagerPin/.test(restoreRoute), false);
+  // Only a book already marked removed can be purged, so the step always
+  // passes in front of a manager's report before anyone can erase it.
+  eq("a book on the shelf cannot be deleted outright", /if \(!book\.removedAt\)[^]*?409/.test(purgeRoute), true);
+  eq("and that check comes before the PIN is even read",
+     purgeRoute.indexOf("!book.removedAt") < purgeRoute.indexOf("await checkManagerPin"), true);
 
   // The row has to survive. A deleted book leaves nothing to investigate.
   eq("removal no longer deletes the row", /prisma\.book\.delete/.test(bookRoute), false);
@@ -5756,6 +5774,38 @@ section("Taking a book out of the system");
      /prisma\.book\.findMany\(\{ where: \{ storeId, removedAt: null \}/.test(getData), true);
   eq("and the removed ones come back separately",
      /removedAt: \{ not: null \}/.test(getData), true);
+}
+
+/* ---- Today's removals, on today's report ---- */
+{
+  const tsx = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+
+  // This placement is what makes an un-gated removal safe: the book that
+  // left is printed directly under the balance it moved, on the screen
+  // somebody has open at the end of a shift. Between the stock tape and
+  // the save bar, in that order.
+  const after = tsx.indexOf("<RemovedToday />");
+  eq("the day's report shows what left the rack", after > -1, true);
+  eq("directly under the stock balance", tsx.lastIndexOf('<TapeTotal label="End"', after) > -1, true);
+  eq("and above the save bar", tsx.indexOf('className={`save-bar', after) > after, true);
+  eq("it reads the selected day, not all of history", /goneOnDate\(data, selectedDate\)/.test(tsx), true);
+  eq("a day with nothing to say says nothing", /if \(rows\.length === 0\) return null;/.test(tsx), true);
+  eq("each row wears the same L or R mark", /goneMark\(g\)/.test(tsx), true);
+}
+
+{
+  const data = {
+    books: [book({ bookNumber: "L-1", status: "returned", dateReturned: "2026-12-03", returnValue: 100 })],
+    removedBooks: [
+      { ...book({ bookNumber: "R-TODAY" }), removedOn: "2026-12-03", removedAt: "2026-12-03T10:00:00.000Z", removedBy: "x", removedReason: null },
+      { ...book({ bookNumber: "R-YESTERDAY" }), removedOn: "2026-12-02", removedAt: "2026-12-02T10:00:00.000Z", removedBy: "x", removedReason: null },
+    ],
+  } as unknown as LotteryData;
+
+  const today = goneOnDate(data, "2026-12-03");
+  eq("a day shows what went on that day", today.map((g) => g.bookNumber).sort(), ["L-1", "R-TODAY"]);
+  eq("and not what went on another", goneOnDate(data, "2026-12-02").map((g) => g.bookNumber), ["R-YESTERDAY"]);
+  eq("a quiet day is empty", goneOnDate(data, "2026-12-01").length, 0);
 }
 
 /* ---- The counter table at a narrow window ---- */
@@ -5792,9 +5842,8 @@ section("Taking a book out of the system");
   eq("the mark on each row comes from one place", /goneMark\(g\)/.test(office), true);
   eq("L and R are told apart by colour as well as letter",
      /\.gone-lotto\{background:var\(--green\)/.test(css) && /\.gone-removed\{background:var\(--red-soft\)/.test(css), true);
-  // Putting a book back puts its value back on the shelf, so it is behind
-  // the same gate as taking it out.
-  eq("putting a book back asks for the PIN too", /actions\.restoreBook\(target\.bookNumber, pin\)/.test(office), true);
+  eq("a removed book can be put back in one tap", /actions\.restoreBook\(g\.bookNumber\)/.test(office), true);
+  eq("and deleted for good behind the PIN", /actions\.purgeBook\(target\.bookNumber, pin\)/.test(office), true);
 }
 
 

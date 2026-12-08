@@ -892,6 +892,18 @@ export function goneBooks(data: LotteryData): GoneBook[] {
   return out.sort((x, y) => (y.on || "").localeCompare(x.on || ""));
 }
 
+/**
+ * What left the rack on one particular day.
+ *
+ * The daily report is a day's account of itself, so the removals belong on
+ * it beside the figures they moved — a book marked removed is the reason
+ * the shelf balance above it dropped, and the two being on the same screen
+ * is what makes the drop explicable rather than mysterious.
+ */
+export function goneOnDate(data: LotteryData, date: string): GoneBook[] {
+  return goneBooks(data).filter((g) => g.on === date);
+}
+
 /** The mark a row wears: L went back to the lottery, R was removed here. */
 export function goneMark(g: { how: "lotto" | "removed" }): "L" | "R" {
   return g.how === "lotto" ? "L" : "R";

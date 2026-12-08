@@ -75,20 +75,26 @@ export function patchBook(
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
-/**
- * Takes a book out of the system. The PIN travels with the request because
- * the server is what checks it — a prompt on this side is a courtesy, not
- * a control.
- */
-export function deleteBook(bookNumber: string, pin: string, reason: string, date: string) {
+/** Marks a book removed. Reversible, and no PIN: see the route's comment. */
+export function deleteBook(bookNumber: string, reason: string, date: string) {
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, {
     method: "DELETE",
-    body: JSON.stringify({ pin, reason, date }),
+    body: JSON.stringify({ reason, date }),
   });
 }
 
-export function restoreBook(bookNumber: string, pin: string) {
-  return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}/restore`, {
+export function restoreBook(bookNumber: string) {
+  return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}/restore`, { method: "POST" });
+}
+
+/**
+ * Deletes a removed book for good.
+ *
+ * The PIN travels with the request because the server is what checks it —
+ * a prompt on this side is a courtesy, not a control.
+ */
+export function purgeBook(bookNumber: string, pin: string) {
+  return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}/purge`, {
     method: "POST",
     body: JSON.stringify({ pin }),
   });

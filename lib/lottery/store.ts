@@ -329,11 +329,11 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
    * more, and the Recently Removed list can.
    */
   const removeBook = useCallback(
-    (bookNumber: string, pin: string, reason: string, date: string) =>
+    (bookNumber: string, reason: string, date: string) =>
       guarded(async () => {
         // The server's own version of the row, so the list shows the
         // account that did it without waiting for a reload.
-        const gone = (await api.deleteBook(bookNumber, pin, reason, date)) as RemovedBook;
+        const gone = (await api.deleteBook(bookNumber, reason, date)) as RemovedBook;
         setData((d) => ({
           ...d,
           books: d.books.filter((b) => b.bookNumber !== bookNumber),
@@ -344,15 +344,29 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     [guarded]
   );
 
-  /** Puts one back, behind the same PIN. */
+  /** Puts one back. */
   const restoreBook = useCallback(
-    (bookNumber: string, pin: string) =>
+    (bookNumber: string) =>
       guarded(async () => {
-        const back = (await api.restoreBook(bookNumber, pin)) as LotteryBook;
+        const back = (await api.restoreBook(bookNumber)) as LotteryBook;
         setData((d) => ({
           ...d,
           removedBooks: (d.removedBooks || []).filter((b) => b.bookNumber !== bookNumber),
           books: [...d.books, back],
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  /** Deletes a removed book for good. The one step behind the manager PIN. */
+  const purgeBook = useCallback(
+    (bookNumber: string, pin: string) =>
+      guarded(async () => {
+        await api.purgeBook(bookNumber, pin);
+        setData((d) => ({
+          ...d,
+          removedBooks: (d.removedBooks || []).filter((b) => b.bookNumber !== bookNumber),
         }));
         return true;
       }),
@@ -457,6 +471,7 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     setBookFlag,
     removeBook,
     restoreBook,
+    purgeBook,
     setManagerPin,
     clearManagerPin,
     addSettlementAdjustment,

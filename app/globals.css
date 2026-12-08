@@ -3187,3 +3187,33 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   font-size:13px;line-height:1.6;
 }
 .pin-what-sub{display:block;margin-top:6px;font-size:12px;color:var(--ink-soft);}
+
+/* ---------- What left the rack today, on the day's own report ---------- */
+
+/* Drawn as another tape block so it reads as part of the same account the
+   stock balance above it belongs to, rather than as a widget bolted under
+   it. Absent entirely on a day when nothing went — an empty heading on
+   every report for the one day a month it has something to say is worse
+   than no heading. */
+.removed-today{margin-top:14px;}
+.rt-row{
+  display:flex;align-items:center;gap:8px;
+  padding:7px 0;border-bottom:1px solid var(--line);
+}
+.rt-row:last-of-type{border-bottom:none;}
+/* The book, and under it whatever explains it. The flexible one, so the
+   figure and the button beside it are never the things that get cropped. */
+.rt-book{display:flex;flex-direction:column;min-width:0;flex:1 1 auto;}
+.rt-no{font-family:var(--mono);font-size:12.5px;color:var(--ink-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rt-sub{font-size:10.5px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rt-val{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--ink-strong);white-space:nowrap;}
+.rt-note{margin:10px 0 0;font-size:11px;line-height:1.6;color:var(--ink-soft);}
+
+/* Two buttons in one cell on the Office list: put it back, or end it.
+   Stacked, not side by side — side by side they pushed the table wide
+   enough to need a sideways scroll, which put the reason column (the one
+   somebody opened this list to read) off the edge. */
+.gone-acts{white-space:nowrap;width:1%;}
+.gone-acts .btn{display:block;width:100%;}
+.gone-acts .btn + .btn{margin-top:4px;}
+.btn-ghost.danger{color:var(--red);}

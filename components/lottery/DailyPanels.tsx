@@ -23,6 +23,8 @@ import {
   fullReturnTodayCount,
   fullReturnTodayValue,
   getReport,
+  goneMark,
+  goneOnDate,
   instantSalesTodayTotal,
   totalDollarsForBooks,
   moneyFromInput,
@@ -494,6 +496,8 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
         <TapeTotal label="End" value={lottoMoney(endVal)} lead />
       </div>
 
+      <RemovedToday />
+
       {/* Explicit save, because these are typed figures rather than scans. */}
       <div className={`save-bar${dirty ? " dirty" : ""}`}>
         <span className="save-note">{dirty ? "Unsaved changes" : "All changes saved"}</span>
@@ -504,6 +508,75 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
 
       <p className="footer-note">All figures for the selected date. Switch dates above — Begin auto-fills from the prior day&apos;s End.</p>
     </section>
+  );
+}
+
+/**
+ * What left the rack today, under the day's own stock balance.
+ *
+ * It sits here rather than only in the Office because this is the screen
+ * somebody has open at the end of a shift, and a book leaving is the reason
+ * the balance directly above it moved. A manager who sees the End figure
+ * drop three hundred dollars and nothing explaining it has to go looking;
+ * a manager who sees the book that left, with the reason typed next to it,
+ * does not.
+ *
+ * It is also what makes removal safe to leave un-gated. Marking a book
+ * removed costs nothing and asks nobody, because it cannot be done quietly
+ * — it prints itself on the day. The manager PIN guards the step that would
+ * erase this row.
+ *
+ * Nothing shows on a day when nothing went, rather than an empty heading on
+ * every report for the one day a month it has something to say.
+ */
+function RemovedToday() {
+  const { data, selectedDate, actions, showToast } = useLottery();
+  const rows = useMemo(() => goneOnDate(data, selectedDate), [data, selectedDate]);
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="tape removed-today">
+      <div className="tape-head">
+        <h3>Recently removed</h3>
+        <span className="tape-from">left the rack today</span>
+      </div>
+      {rows.map((g) => (
+        <div className="rt-row" key={`${g.how}-${g.bookNumber}`}>
+          <span
+            className={`gone-mark gone-${g.how}`}
+            title={g.how === "lotto" ? "Returned to the lottery" : "Removed from the day"}
+          >
+            {goneMark(g)}
+          </span>
+          <span className="rt-book">
+            <span className="rt-no">{bookLabel({ gameNumber: g.gameNumber, bookNumber: g.bookNumber })}</span>
+            <span className="rt-sub">
+              {g.gameName}
+              {g.how === "removed" && g.removedReason ? ` · ${g.removedReason}` : ""}
+              {g.how === "removed" && g.removedBy ? ` · ${g.removedBy}` : ""}
+              {g.how === "lotto" ? ` · back to the lottery` : ""}
+            </span>
+          </span>
+          <span className="rt-val">{lottoMoney(g.how === "lotto" ? g.credit : g.totalValue - g.soldValue)}</span>
+          {g.how === "removed" && (
+            <button
+              className="btn btn-ghost btn-sm"
+              title="Put this book back on the books"
+              onClick={async () => {
+                const ok = await actions.restoreBook(g.bookNumber);
+                if (ok) showToast(`${g.bookNumber} put back`);
+              }}
+            >
+              Put back
+            </button>
+          )}
+        </div>
+      ))}
+      <p className="rt-note">
+        <b>L</b> went back to the lottery, <b>R</b> was taken out here. Deleting one for good is done in Lottery
+        Office &rarr; Reports &rarr; Recently Removed, and needs the manager PIN.
+      </p>
+    </div>
   );
 }
 

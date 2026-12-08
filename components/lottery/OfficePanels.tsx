@@ -466,7 +466,7 @@ export function ReportsPanel() {
 function RecentlyRemoved() {
   const { data, actions, showToast } = useLottery();
   const [only, setOnly] = useState<"all" | "lotto" | "removed">("all");
-  const [putBack, setPutBack] = useState<string | null>(null);
+  const [purging, setPurging] = useState<string | null>(null);
 
   const all = useMemo(() => goneBooks(data), [data]);
   const rows = useMemo(() => (only === "all" ? all : all.filter((g) => g.how === only)), [all, only]);
@@ -474,7 +474,7 @@ function RecentlyRemoved() {
   const removedCount = all.filter((g) => g.how === "removed").length;
   const removedValue = all.filter((g) => g.how === "removed").reduce((t, g) => t + g.totalValue - g.soldValue, 0);
   const creditValue = all.filter((g) => g.how === "lotto").reduce((t, g) => t + g.credit, 0);
-  const target = putBack ? data.removedBooks.find((b) => b.bookNumber === putBack) : undefined;
+  const target = purging ? data.removedBooks.find((b) => b.bookNumber === purging) : undefined;
 
   if (all.length === 0) {
     return (
@@ -563,11 +563,29 @@ function RecentlyRemoved() {
                           <span className="quiet-dash">—</span>
                         )}
                       </td>
-                      <td>
+                      <td className="gone-acts">
                         {g.how === "removed" && (
-                          <button className="btn btn-ghost btn-sm" title="Put this book back on the books" onClick={() => setPutBack(g.bookNumber)}>
-                            Put back
-                          </button>
+                          <>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              title="Put this book back on the books"
+                              onClick={async () => {
+                                const ok = await actions.restoreBook(g.bookNumber);
+                                if (ok) showToast(`${g.bookNumber} put back`);
+                              }}
+                            >
+                              Put back
+                            </button>
+                            {/* The only step that destroys the record, and
+                                so the only one behind the manager PIN. */}
+                            <button
+                              className="btn btn-ghost btn-sm danger"
+                              title="Delete this book and its record for good — needs the manager PIN"
+                              onClick={() => setPurging(g.bookNumber)}
+                            >
+                              Delete
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -579,32 +597,36 @@ function RecentlyRemoved() {
           <p className="helper-inline">
             An <b>L</b> book went back to the lottery and the store was credited for the tickets still in it. An{" "}
             <b>R</b> book was taken out here — it comes off the shelf value and nothing comes back for it, which is
-            why it needs the manager PIN and why the account that did it is kept on the row.
+            why the account that did it is kept on the row. Putting one back costs nothing;{" "}
+            <b>Delete</b> wipes the book and its record for good, and that is the step the manager PIN guards.
           </p>
         </div>
       </div>
 
       <ManagerPinPrompt
-        key={putBack ?? "none"}
+        key={purging ?? "none"}
         open={Boolean(target)}
-        title="Put this book back"
-        confirmLabel="Put it back on the books"
-        onClose={() => setPutBack(null)}
+        title="Delete this book for good"
+        confirmLabel="Delete it permanently"
+        note="This cannot be undone. Putting the book back instead keeps both the book and the record of its removal."
+        onClose={() => setPurging(null)}
         what={
           target ? (
             <>
-              <strong>{bookLabel(target)}</strong> — {target.gameName || "Untitled Game"}, {lottoMoney(target.totalValue)}.
+              <strong>{bookLabel(target)}</strong> — {target.gameName || "Untitled Game"},{" "}
+              {lottoMoney(target.totalValue)}.
               <span className="pin-what-sub">
-                It goes back exactly where it was standing, and its value returns to the shelf.
+                The book and everything recorded about it go — who removed it, when, why, and every reading ever
+                taken on it. Nothing will be left to say it was here.
               </span>
             </>
           ) : null
         }
         onConfirm={async (pin) => {
           if (!target) return false;
-          const ok = await actions.restoreBook(target.bookNumber, pin);
+          const ok = await actions.purgeBook(target.bookNumber, pin);
           if (!ok) return false;
-          showToast(`${target.bookNumber} put back`);
+          showToast(`${target.bookNumber} deleted for good`);
           return true;
         }}
       />
