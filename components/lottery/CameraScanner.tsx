@@ -5,6 +5,7 @@ import {
   CAMERA_FORMATS,
   newGateState,
   offerFrame,
+  pickNativeFormats,
   scanSupport,
   type ScanSupport,
 } from "@/lib/lottery/scan/camera";
@@ -37,11 +38,23 @@ async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
   if (support === "native") {
     const Detector = (
       window as unknown as {
-        BarcodeDetector: new (o: unknown) => { detect: (s: CanvasImageSource) => Promise<{ rawValue: string }[]> };
+        BarcodeDetector: (new (o: unknown) => {
+          detect: (s: CanvasImageSource) => Promise<{ rawValue: string }[]>;
+        }) & { getSupportedFormats?: () => Promise<string[]> };
       }
     ).BarcodeDetector;
-    const detector = new Detector({ formats: [...CAMERA_FORMATS] });
-    return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
+
+    /* Ask what it can actually read before trusting it with the job. A
+       detector that exists but cannot do ITF is worse than no detector:
+       every frame rejects, the loop reads that as "nothing in shot", and
+       the camera looks like it is simply never finding the barcode. */
+    const supported = await Detector.getSupportedFormats?.().catch(() => [] as string[]);
+    const formats = pickNativeFormats(supported ?? [...CAMERA_FORMATS]);
+    if (formats) {
+      const detector = new Detector({ formats });
+      return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
+    }
+    // Falls through to the library below, which reads ITF everywhere.
   }
 
   const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } = await import("@zxing/library");
@@ -145,6 +158,10 @@ export function CameraScanner({
         const caps = (track?.getCapabilities?.() ?? {}) as { torch?: boolean };
         setCanTorch(Boolean(caps.torch));
 
+        const startedAt = Date.now();
+        let decodes = 0;
+        let errors = 0;
+
         timer = setInterval(async () => {
           const v = videoRef.current;
           if (!v || v.readyState < 2) return;
@@ -152,7 +169,25 @@ export function CameraScanner({
           // decoder choked on a blur. The next one is 120ms away, and on the
           // fallback path "nothing here" arrives as a thrown exception on
           // every single empty frame, which is most of them.
-          const found = await decode(v).catch(() => [] as string[]);
+          const found = await decode(v).catch(() => {
+            errors++;
+            return [] as string[];
+          });
+          decodes++;
+
+          /* A decoder that has never once succeeded, and has thrown on
+             nearly every frame it was given, is not a person holding the
+             phone badly — it is a decoder that cannot read this symbology.
+             That used to look identical to a bad angle and so went on
+             looking like a bad angle forever. Say it instead. */
+          if (found.length === 0 && decodes > 80 && errors > decodes * 0.9 && Date.now() - startedAt > 10_000) {
+            setError(
+              "This browser's barcode reader cannot read lottery books. Try Chrome on an Android phone, or use the scanner on the counter."
+            );
+            if (timer) clearInterval(timer);
+            return;
+          }
+
           for (const value of found) {
             const r = offerFrame(gateRef.current, value, Date.now());
             if (r.accepted) {

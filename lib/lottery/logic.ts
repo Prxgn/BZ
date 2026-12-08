@@ -507,11 +507,41 @@ export function getReport(data: LotteryData, date: string): DailyReportRow {
   return data.reportsByDate[date] || emptyReport(date);
 }
 
+/**
+ * A book that was not out yet on the day being looked at.
+ *
+ * Status is what a book IS, today. A day in the past is what it WAS. Four
+ * books activated on the 7th were showing on the 6th's counter, because the
+ * only thing the list asked was "is this book on the counter" — present
+ * tense — and the answer on the 7th is yes for a book that spent the 6th in
+ * the safe. The 6th then counted a rack of 53 that had 49 books on it, and
+ * the safe beneath it was four light.
+ *
+ * It costs nothing on today's screen, where nothing has been activated
+ * later than today, and it is the whole difference on any earlier one.
+ */
+function notOutYetOn(b: LotteryBook, on?: string): boolean {
+  return Boolean(on && b.dateActivated && (b.dateActivated as string) > (on as string));
+}
+
+/** And a book the store did not have yet. */
+function notHereYetOn(b: LotteryBook, on?: string): boolean {
+  return Boolean(on && b.dateReceived && (b.dateReceived as string) > (on as string));
+}
+
 export function safeBooks(data: LotteryData, on?: string): LotteryBook[] {
   return data.books
-    // A book sent back straight out of the safe never reached a counter, so
-    // this is the only list its last day could appear in.
-    .filter((b) => b.status === "safe" || (goneButSellingOn(b, on) && placeOf(b) === "safe"))
+    // Not in the building yet is not in the safe.
+    .filter((b) => !notHereYetOn(b, on))
+    .filter(
+      (b) =>
+        b.status === "safe" ||
+        // A book sent back straight out of the safe never reached a counter,
+        // so this is the only list its last day could appear in.
+        (goneButSellingOn(b, on) && placeOf(b) === "safe") ||
+        // Out now, but it was still in the safe on this day.
+        notOutYetOn(b, on)
+    )
     .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
 }
 // A book that sold out is off the counter from the next day — but on the day
@@ -562,6 +592,7 @@ export function returnedOnDate(b: LotteryBook, on?: string): boolean {
 
 export function counterBooks(data: LotteryData, on?: string): LotteryBook[] {
   return data.books
+    .filter((b) => !notOutYetOn(b, on))
     .filter((b) => b.status === "counter" || (goneButSellingOn(b, on) && placeOf(b) === "counter"))
     .sort((a, b) => a.bookNumber.localeCompare(b.bookNumber));
 }
@@ -573,6 +604,7 @@ export function freeBooks(data: LotteryData): LotteryBook[] {
 }
 export function vendingBooks(data: LotteryData, machine?: number, soldOutOn?: string): LotteryBook[] {
   return data.books
+    .filter((b) => !notOutYetOn(b, soldOutOn))
     .filter((b) => b.status === "vending" || (goneButSellingOn(b, soldOutOn) && placeOf(b) === "vending"))
     // Machine 1 absorbs anything with no machine recorded — books activated
     // before the store had more than one, which would otherwise disappear

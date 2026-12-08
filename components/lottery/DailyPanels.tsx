@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLottery } from "./context";
 import { NewBookFromScan, type PendingScan } from "./NewBookFromScan";
+import { ManagerPinPrompt } from "./Modals";
 import { useScannerCapture } from "./useScannerCapture";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
@@ -531,7 +532,9 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
  */
 function RemovedToday() {
   const { data, selectedDate, actions, showToast } = useLottery();
+  const [purging, setPurging] = useState<string | null>(null);
   const rows = useMemo(() => goneOnDate(data, selectedDate), [data, selectedDate]);
+  const target = purging ? data.removedBooks.find((b) => b.bookNumber === purging) : undefined;
   if (rows.length === 0) return null;
 
   return (
@@ -559,23 +562,63 @@ function RemovedToday() {
           </span>
           <span className="rt-val">{lottoMoney(g.how === "lotto" ? g.credit : g.totalValue - g.soldValue)}</span>
           {g.how === "removed" && (
-            <button
-              className="btn btn-ghost btn-sm"
-              title="Put this book back on the books"
-              onClick={async () => {
-                const ok = await actions.restoreBook(g.bookNumber);
-                if (ok) showToast(`${g.bookNumber} put back`);
-              }}
-            >
-              Put back
-            </button>
+            <span className="rt-acts">
+              <button
+                className="btn btn-ghost btn-sm"
+                title="Put this book back on the books"
+                onClick={async () => {
+                  const ok = await actions.restoreBook(g.bookNumber);
+                  if (ok) showToast(`${g.bookNumber} put back`);
+                }}
+              >
+                Put back
+              </button>
+              {/* The one step that destroys the record, so the one behind
+                  the manager PIN — and it is here, on the screen the book
+                  was removed from, rather than only in the Office. */}
+              <button
+                className="btn btn-ghost btn-sm danger"
+                title="Delete this book and its record for good — needs the manager PIN"
+                onClick={() => setPurging(g.bookNumber)}
+              >
+                Delete
+              </button>
+            </span>
           )}
         </div>
       ))}
       <p className="rt-note">
-        <b>L</b> went back to the lottery, <b>R</b> was taken out here. Deleting one for good is done in Lottery
-        Office &rarr; Reports &rarr; Recently Removed, and needs the manager PIN.
+        <b>L</b> went back to the lottery, <b>R</b> was taken out here. Put back costs nothing; <b>Delete</b> wipes
+        the book and its record for good, and needs the manager PIN.
       </p>
+
+      <ManagerPinPrompt
+        key={purging ?? "none"}
+        open={Boolean(target)}
+        title="Delete this book for good"
+        confirmLabel="Delete it permanently"
+        note="This cannot be undone. Putting the book back instead keeps both the book and the record of its removal."
+        onClose={() => setPurging(null)}
+        what={
+          target ? (
+            <>
+              <strong>{bookLabel(target)}</strong> — {target.gameName || "Untitled Game"},{" "}
+              {lottoMoney(target.totalValue)}.
+              <span className="pin-what-sub">
+                The book and everything recorded about it go — who removed it, when, why, and every reading ever
+                taken on it. Nothing will be left to say it was here.
+              </span>
+            </>
+          ) : null
+        }
+        onConfirm={async (pin) => {
+          if (!target) return false;
+          const ok = await actions.purgeBook(target.bookNumber, pin);
+          if (!ok) return false;
+          showToast(`${target.bookNumber} deleted for good`);
+          return true;
+        }}
+      />
     </div>
   );
 }

@@ -3217,3 +3217,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .gone-acts .btn{display:block;width:100%;}
 .gone-acts .btn + .btn{margin-top:4px;}
 .btn-ghost.danger{color:var(--red);}
+/* Put back, or end it. Stacked for the same reason as the Office list: side
+   by side they push the row wide enough to crop the reason beside them. */
+.rt-acts{display:flex;flex-direction:column;gap:4px;}
+.rt-acts .btn{white-space:nowrap;}

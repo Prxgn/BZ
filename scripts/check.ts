@@ -37,7 +37,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { newGateState, offerFrame, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
+import { newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
@@ -5399,8 +5399,15 @@ section("Scanning with a camera");
   eq("and never pulled in statically beside it",
      /^import \{ CameraScanner \}/m.test(app), false);
   eq("it does not render on the server either", /ssr: false/.test(app), true);
-  eq("both decoders are asked for the same symbologies",
-     /BarcodeFormat\.ITF,/.test(cam) && /formats: \[\.\.\.CAMERA_FORMATS\]/.test(cam), true);
+  // Both start from the same list; the native one then takes only what the
+  // browser admits it can read, which is the check that stopped the camera
+  // from running happily against a detector with no ITF in it.
+  eq("both decoders start from the same symbologies",
+     /BarcodeFormat\.ITF,/.test(cam) && /pickNativeFormats\(/.test(cam), true);
+  eq("the native one is asked what it can read first",
+     /getSupportedFormats\?\.\(\)/.test(cam), true);
+  eq("and the library takes over when it cannot read books",
+     cam.indexOf("pickNativeFormats(") < cam.indexOf('await import("@zxing/library")'), true);
   // One paced loop and one gate, whichever decoder is behind it.
   eq("one loop serves both", (cam.match(/setInterval\(/g) ?? []).length, 1);
   eq("and one gate", (cam.match(/offerFrame\(/g) ?? []).length, 1);
@@ -5774,6 +5781,82 @@ section("Taking a book out of the system");
      /prisma\.book\.findMany\(\{ where: \{ storeId, removedAt: null \}/.test(getData), true);
   eq("and the removed ones come back separately",
      /removedAt: \{ not: null \}/.test(getData), true);
+}
+
+/* ---------------------------------------------------------
+   A day in the past is what the rack WAS
+
+   The lists asked "is this book on the counter" in the present tense, so a
+   book activated on the 7th appeared on the 6th's counter and was missing
+   from the 6th's safe. On one real store that put 53 books on a rack that
+   had 49, with the safe beneath it four light — which is exactly the gap
+   somebody notices when they hold this app next to the one they are
+   leaving.
+--------------------------------------------------------- */
+section("The rack as it was on the day");
+
+{
+  const later = book({
+    bookNumber: "LATE-1",
+    status: "counter",
+    dateReceived: "2026-12-01",
+    dateActivated: "2026-12-07",
+  });
+  const already = book({
+    bookNumber: "EARLY-1",
+    status: "counter",
+    dateReceived: "2026-12-01",
+    dateActivated: "2026-12-05",
+  });
+  const arrivedLater = book({
+    bookNumber: "NEW-1",
+    status: "safe",
+    dateReceived: "2026-12-07",
+    dateActivated: null,
+  });
+  const data = { books: [later, already, arrivedLater], removedBooks: [] } as unknown as LotteryData;
+
+  eq("a book put out later is not on an earlier day's counter",
+     counterBooks(data, "2026-12-06").map((b) => b.bookNumber), ["EARLY-1"]);
+  eq("it is in that day's safe instead",
+     safeBooks(data, "2026-12-06").map((b) => b.bookNumber), ["LATE-1"]);
+  eq("and it is on the counter from the day it went out",
+     counterBooks(data, "2026-12-07").map((b) => b.bookNumber).sort(), ["EARLY-1", "LATE-1"]);
+  eq("by then it has left the safe", safeBooks(data, "2026-12-07").map((b) => b.bookNumber), ["NEW-1"]);
+
+  // A book the store did not have yet is in no list at all.
+  eq("a book not received yet is not in the safe",
+     safeBooks(data, "2026-12-06").some((b) => b.bookNumber === "NEW-1"), false);
+
+  // Vending answers the same question.
+  const vend = {
+    books: [
+      book({ bookNumber: "V-LATE", status: "vending", vendingMachine: 1, dateActivated: "2026-12-07" }),
+      book({ bookNumber: "V-EARLY", status: "vending", vendingMachine: 1, dateActivated: "2026-12-01" }),
+    ],
+    removedBooks: [],
+  } as unknown as LotteryData;
+  eq("a machine loaded later is not in an earlier day's machine",
+     vendingBooks(vend, 1, "2026-12-06").map((b) => b.bookNumber), ["V-EARLY"]);
+
+  // Asked without a date the question really is "right now", and the answer
+  // must not change — every total built on the live rack depends on it.
+  eq("asked about now, nothing is filtered out", counterBooks(data).length, 2);
+  eq("and the safe is the safe", safeBooks(data).map((b) => b.bookNumber), ["NEW-1"]);
+}
+
+/* ---- The camera reads what a lottery book is printed in ---- */
+{
+  // Chrome on Android. ITF is there, so the native detector does the work.
+  eq("a detector that reads ITF is used",
+     pickNativeFormats(["itf", "code_128", "qr_code", "ean_13"]), ["itf", "code_128"]);
+  // Chrome on macOS. The object exists; Apple's Vision backend has no ITF,
+  // so every frame rejected and the camera silently never read anything.
+  eq("one that cannot is refused outright",
+     pickNativeFormats(["code_128", "qr_code", "ean_13", "pdf417"]), null);
+  eq("and so is a detector that reads nothing", pickNativeFormats([]), null);
+  // The rest of the list is a bonus; ITF alone is still worth having.
+  eq("ITF on its own is enough", pickNativeFormats(["itf"]), ["itf"]);
 }
 
 /* ---- Today's removals, on today's report ---- */

@@ -90,6 +90,31 @@ export function offerFrame(state: GateState, decoded: string, now: number): Gate
  */
 export type ScanSupport = "native" | "fallback" | "none";
 
+/**
+ * Whether the native detector is any use for a lottery book.
+ *
+ * `BarcodeDetector` existing is not the same as `BarcodeDetector` being able
+ * to read the thing we point it at, and this is where the camera quietly
+ * failed. Chrome on Android decodes ITF. Chrome and Edge on macOS expose the
+ * same object but hand the work to Apple's Vision framework, which does not
+ * do ITF at all — so the detector was built, the camera opened, the
+ * viewfinder filled with a perfectly sharp barcode, and `detect()` rejected
+ * on every single frame. The loop treats a rejection as "no barcode in this
+ * frame", which is the right rule for a blurred one and the reason nobody
+ * ever saw an error: it looked exactly like holding the phone wrong.
+ *
+ * So the decision is made on what the browser SAYS it can read, not on
+ * whether the object exists, and ITF is the one that has to be there —
+ * every lottery book in the app is printed in it.
+ */
+export function pickNativeFormats(supported: readonly string[]): string[] | null {
+  const usable = CAMERA_FORMATS.filter((f) => supported.includes(f));
+  // No ITF, no use: the rest of the list is a bonus on top of the one
+  // symbology this app actually exists to read.
+  if (!usable.includes("itf")) return null;
+  return usable;
+}
+
 export function scanSupport(win: {
   BarcodeDetector?: unknown;
   isSecureContext?: boolean;
