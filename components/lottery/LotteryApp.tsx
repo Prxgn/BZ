@@ -255,11 +255,17 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
             enterSequence("report");
             actions.startDay(selectedDate);
           }}
+          /* Manual is a mode, not a shortcut into the sequence.
+             It used to drop you at the Counter step of the same guided walk,
+             which is the wrong shape for it: the sequence exists to order a
+             scan, and somebody typing End numbers off a rack wants the whole
+             day in front of them — the report they are keying, the books
+             they are counting and the safe, all at once. */
           onStartManual={() => {
             setManualMode(true);
             setActiveTab("counter");
-            // No scanner means the counting is the job, so it starts there.
-            enterSequence("counter");
+            setForceLanding(false);
+            setDayMode("all");
             actions.startDay(selectedDate);
           }}
           onReceive={() => setReceiveOpen(true)}
@@ -282,7 +288,13 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
           carries its own way out, and two back arrows stacked is the thing
           this bar was supposed to fix. */}
       {appMode === "daily" && started && dayMode === "all" && (
-        <DayBackBar onBack={() => setForceLanding(true)} />
+        <DayBackBar
+          onBack={() => setForceLanding(true)}
+          onScanMode={() => {
+            setManualMode(false);
+            enterSequence("report");
+          }}
+        />
       )}
 
       {appMode === "daily" && started && dayMode === "all" && closedAt && (
@@ -585,11 +597,17 @@ function FinishDayModal({
  * above 1100px, which is every desktop — which is how starting a day became
  * a one-way door on the screen everybody actually uses.
  */
-function DayBackBar({ onBack }: { onBack: () => void }) {
+function DayBackBar({ onBack, onScanMode }: { onBack: () => void; onScanMode: () => void }) {
   return (
     <div className="daybar">
       <button className="daybar-back" onClick={onBack} title="Back to the day's starting screen">
         &#8592; Back
+      </button>
+      {/* Not a view toggle: it starts the guided scan, the same thing Start
+          End of Day does. It is here because the way into the sequence from
+          a day already open was otherwise Back, then start it again. */}
+      <button className="daybar-scan" onClick={onScanMode} title="Walk the day one step at a time, scanning">
+        &#9638; Scan mode
       </button>
     </div>
   );

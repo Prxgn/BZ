@@ -634,7 +634,14 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
       },
     });
   }
-  if (book.status === "safe" || book.status === "sold" || book.status === "returned") {
+  /* Any book, wherever it is standing.
+     This used to be offered only for the safe, sold and returned — which
+     left the one place a book is most likely to go missing from, the
+     counter, with no way to say so. A clerk with a torn book on the rack
+     had to move it to the safe first and then remove it, so the record
+     said the book was in the safe when it was in a bin. It is reversible
+     and it shows on the day's own report either way. */
+  {
     actionsList.push({
       label: "Remove from the day",
       icon: "&#128465;",

@@ -527,15 +527,16 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
  * — it prints itself on the day. The manager PIN guards the step that would
  * erase this row.
  *
- * Nothing shows on a day when nothing went, rather than an empty heading on
- * every report for the one day a month it has something to say.
+ * It stays on the report on a quiet day rather than vanishing. An empty
+ * heading is a small cost on the days nothing went; a section that is only
+ * there when it has something to say is one nobody knows exists, and the
+ * first person to look for it concluded the app could not do it.
  */
 function RemovedToday() {
   const { data, selectedDate, actions, showToast } = useLottery();
   const [purging, setPurging] = useState<string | null>(null);
   const rows = useMemo(() => goneOnDate(data, selectedDate), [data, selectedDate]);
   const target = purging ? data.removedBooks.find((b) => b.bookNumber === purging) : undefined;
-  if (rows.length === 0) return null;
 
   return (
     <div className="tape removed-today">
@@ -543,6 +544,12 @@ function RemovedToday() {
         <h3>Recently removed</h3>
         <span className="tape-from">left the rack today</span>
       </div>
+      {rows.length === 0 && (
+        <p className="rt-empty">
+          Nothing has left the rack today. A book returned to the lottery or taken out of the day lands here, from
+          the &#8942; menu on any row.
+        </p>
+      )}
       {rows.map((g) => (
         <div className="rt-row" key={`${g.how}-${g.bookNumber}`}>
           <span
@@ -587,10 +594,12 @@ function RemovedToday() {
           )}
         </div>
       ))}
-      <p className="rt-note">
-        <b>L</b> went back to the lottery, <b>R</b> was taken out here. Put back costs nothing; <b>Delete</b> wipes
-        the book and its record for good, and needs the manager PIN.
-      </p>
+      {rows.length > 0 && (
+        <p className="rt-note">
+          <b>L</b> went back to the lottery, <b>R</b> was taken out here. Put back costs nothing; <b>Delete</b> wipes
+          the book and its record for good, and needs the manager PIN.
+        </p>
+      )}
 
       <ManagerPinPrompt
         key={purging ?? "none"}

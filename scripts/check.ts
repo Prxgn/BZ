@@ -2483,7 +2483,13 @@ section("Sequence scope");
   // startDay is a no-op there and nothing else moved.
   const enter = app.slice(app.indexOf("const enterSequence"), app.indexOf("const goToStep"));
   eq("entering the sequence leaves the landing", enter.includes("setForceLanding(false)"), true);
-  eq("and so does entering it by hand", onStart.includes('enterSequence("counter")'), true);
+  /* Entering by hand leaves the landing too — but it does NOT enter the
+     sequence. Manual is its own mode: the sequence exists to order a scan,
+     and somebody typing End numbers off a rack wants the report, the books
+     and the safe in front of them at once. */
+  eq("entering by hand leaves the landing too", onStart.includes("setForceLanding(false)"), true);
+  eq("but it does not start the guided walk", onStart.includes('enterSequence("counter")'), false);
+  eq("it opens the day whole instead", /onStartManual=\{\(\) => \{[^]*?setDayMode\("all"\)/.test(onStart), true);
 }
 
 /* ---------------------------------------------------------
@@ -5946,6 +5952,9 @@ section("One way through the day");
   const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
 
   eq("no button offers the sequence as a view", /Step by step/.test(app), false);
+  // Scan mode is an action, not a view: it starts the same guided walk that
+  // Start End of Day does, from a day that is already open.
+  eq("but there is a way into the walk from an open day", /daybar-scan/.test(app), true);
   eq("nor everything at once as the other one", /All at once/.test(app), false);
   eq("side by side is gone", /Side by side/.test(app) || /spread-wide/.test(css), false);
   eq("and fit to screen is not a choice either", /Fit to screen/.test(app), false);
@@ -5958,6 +5967,22 @@ section("One way through the day");
   // One back arrow, not two: while the rail is up it carries its own.
   eq("the back bar waits until the sequence is done",
      /dayMode === "all" && \(\s*<DayBackBar/.test(app), true);
+}
+
+{
+  const modals = readFileSync(join(findRoot(), "components/lottery/Modals.tsx"), "utf8");
+  /* A book can be taken out of the day wherever it is standing.
+     This was offered only for the safe, sold and returned, which left the
+     counter — the one place a book is most likely to go missing from — with
+     no way to say so at all. A clerk with a torn book on the rack had to
+     move it to the safe first, so the record then said it was in the safe
+     when it was in a bin. */
+  const sheet = modals.slice(modals.indexOf("export function BookActionsSheet"));
+  const removeAt = sheet.indexOf('label: "Remove from the day"');
+  eq("a book can be removed from the day", removeAt > -1, true);
+  eq("wherever it is standing",
+     /if \(book\.status === "safe" \|\| book\.status === "sold" \|\| book\.status === "returned"\) \{\s*actionsList\.push\(\{\s*label: "Remove from the day"/.test(sheet),
+     false);
 }
 
 /* ---- Today's removals, on today's report ---- */
@@ -5973,7 +5998,11 @@ section("One way through the day");
   eq("directly under the stock balance", tsx.lastIndexOf('<TapeTotal label="End"', after) > -1, true);
   eq("and above the save bar", tsx.indexOf('className={`save-bar', after) > after, true);
   eq("it reads the selected day, not all of history", /goneOnDate\(data, selectedDate\)/.test(tsx), true);
-  eq("a day with nothing to say says nothing", /if \(rows\.length === 0\) return null;/.test(tsx), true);
+  /* It stays on a quiet day. A section that is only there when it has
+     something to say is one nobody knows exists — the first person to go
+     looking for it concluded the app could not do it at all. */
+  eq("a quiet day still shows the section", /if \(rows\.length === 0\) return null;/.test(tsx), false);
+  eq("and says so rather than sitting blank", /rt-empty/.test(tsx), true);
   eq("each row wears the same L or R mark", /goneMark\(g\)/.test(tsx), true);
 }
 
