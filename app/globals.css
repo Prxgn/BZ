@@ -3227,9 +3227,17 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 /* A tile with artwork is the ticket itself, so the picture gets the room and
    the words sit under it. The name stays, because the artwork is how a
    customer finds a game and the name is how they ask for it. */
+/* Smaller than the column it sits in.
+   A tile stretched to a seventh of a wall screen is a poster of one ticket;
+   the rack it replaces holds dozens, and the whole point of the board is
+   seeing them together. So the artwork is capped and centred in its column:
+   the column count stays whatever the store set, and the squares stop
+   growing past the size a ticket actually reads at. */
 .lotto-tile.art{
   padding:0;overflow:hidden;gap:0;justify-content:flex-start;
   background:#0d1420;position:relative;
+  width:100%;max-width:clamp(62px,7.4cqw,116px);justify-self:center;
+  min-height:0;
 }
 .lotto-art{
   display:block;width:100%;aspect-ratio:1;object-fit:cover;
@@ -3238,24 +3246,39 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   object-position:center top;
 }
 .lotto-tile.art .lotto-bin{
-  position:absolute;top:5px;left:5px;z-index:2;
-  min-width:clamp(18px,2.1cqw,34px);
-  padding:1px 5px;border-radius:7px;
+  position:absolute;top:3px;left:3px;z-index:2;
+  min-width:clamp(15px,1.7cqw,26px);
+  padding:0 4px;border-radius:6px;
   background:rgba(8,14,24,.84);color:#fff;
-  font-size:clamp(11px,1.5cqw,24px);
+  font-size:clamp(10px,1.15cqw,18px);
 }
-.lotto-tile.art .lotto-tile-name,
+/* The picture, and the name under it. Nothing else takes a row of its own —
+   the End # is for staff and the low-stock warning is a glance, so both sit
+   on the artwork rather than making every square taller for the one tile in
+   twenty that needs them. */
+.lotto-tile.art .lotto-tile-name{
+  width:100%;padding:3px 5px 4px;color:#f3f5f8;
+  font-size:clamp(9px,.95cqw,14px);line-height:1.2;-webkit-line-clamp:2;
+}
+/* The square itself, so everything laid over the ticket is measured
+   against the ticket rather than against a tile that is taller than it. */
+.lotto-shot{display:block;position:relative;width:100%;}
 .lotto-tile.art .lotto-tile-foot{
-  width:100%;padding:3px 6px;color:#f3f5f8;
+  position:absolute;left:0;right:0;bottom:3px;z-index:2;
+  display:flex;justify-content:flex-end;gap:4px;padding:0 4px;
+  font-size:clamp(9px,.8cqw,12px);pointer-events:none;
 }
-.lotto-tile.art .lotto-tile-name{font-size:clamp(9px,1.05cqw,16px);-webkit-line-clamp:1;}
-.lotto-tile.art .lotto-end{color:#9fb0c4;}
+.lotto-tile.art .lotto-end{
+  color:#dfe6ef;background:rgba(8,14,24,.78);
+  border-radius:5px;padding:0 4px;
+}
+.lotto-tile.art .lotto-low{padding:0 5px;}
 
 /* A book advertised from the safe is in the store but not on the rack, and
    saying so is the difference between "we have it" and "here it is". */
 .lotto-where{
-  position:absolute;top:5px;right:5px;z-index:2;
-  padding:1px 6px;border-radius:999px;
+  position:absolute;top:3px;right:3px;z-index:2;
+  padding:0 5px;border-radius:999px;
   background:rgba(217,164,65,.94);color:#16243A;
   font-size:clamp(9px,.85cqw,13px);font-weight:800;letter-spacing:.03em;
 }

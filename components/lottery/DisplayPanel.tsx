@@ -530,17 +530,36 @@ function Board({
                      picture keeps the old coloured tile rather than leaving
                      a hole in the grid. */
                   <div key={t.bookNumber} className={`lotto-tile${t.imageUrl ? " art" : ""}`}>
-                    {t.imageUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img className="lotto-art" src={t.imageUrl} alt="" loading="lazy" />
+                    {t.imageUrl ? (
+                      /* The picture, with everything else ON it, and the
+                         name underneath. The bin, the End # and the
+                         low-stock warning are a glance each; giving any of
+                         them a row of its own makes every square in the
+                         grid taller for the one tile in twenty that has
+                         something to say. */
+                      <span className="lotto-shot">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img className="lotto-art" src={t.imageUrl} alt="" loading="lazy" />
+                        {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
+                        {t.where === "safe" && <span className="lotto-where">in the safe</span>}
+                        <span className="lotto-tile-foot">
+                          {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
+                          {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+                        </span>
+                      </span>
+                    ) : (
+                      <>
+                        {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
+                        {t.where === "safe" && <span className="lotto-where">in the safe</span>}
+                      </>
                     )}
-                    {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
-                    {t.where === "safe" && <span className="lotto-where">in the safe</span>}
                     <span className="lotto-tile-name">{t.gameName}</span>
-                    <span className="lotto-tile-foot">
-                      {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
-                      {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
-                    </span>
+                    {!t.imageUrl && (
+                      <span className="lotto-tile-foot">
+                        {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
+                        {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
