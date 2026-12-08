@@ -55,7 +55,10 @@ export async function getLotteryData(storeId: string): Promise<LotteryData | nul
       weeks.map((w) => [w.weekStart, { weekStart: w.weekStart, settled: w.settled, dateSettled: w.dateSettled }])
     ),
     games: Object.fromEntries(
-      games.map((g) => [g.gameNumber, { gameNumber: g.gameNumber, gameName: g.gameName, price: g.price, ticketCount: g.ticketCount }])
+      games.map((g) => [
+        g.gameNumber,
+        { gameNumber: g.gameNumber, gameName: g.gameName, price: g.price, ticketCount: g.ticketCount, imageUrl: g.imageUrl },
+      ])
     ),
   };
 }

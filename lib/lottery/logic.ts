@@ -92,7 +92,19 @@ export function lottoMoney(n: number | null | undefined): string {
 
 export interface DisplayOptions {
   includeVending: boolean;
+  /** Books still in the safe — what the store HAS, not only what is out. */
+  includeSafe?: boolean;
   hideSoldOut: boolean;
+  /**
+   * A hand-picked set of book numbers.
+   *
+   * Empty or absent means "everything the sources allow", which is what the
+   * board always did — a store that never opens the picker sees no change.
+   * Non-empty narrows to exactly these, and still only to books the sources
+   * above would have shown: picking a book and then switching its source off
+   * must not put it back on the screen.
+   */
+  picked?: readonly string[];
 }
 
 export interface DisplayTile {
@@ -106,7 +118,9 @@ export interface DisplayTile {
   /** Tickets left in the book. Zero means the bin needs refilling. */
   remaining: number;
   soldOut: boolean;
-  where: "counter" | "vending" | "free";
+  where: "counter" | "vending" | "free" | "safe";
+  /** The ticket's own artwork, when the state publishes one. */
+  imageUrl: string | null;
 }
 
 /**
@@ -125,10 +139,20 @@ export interface DisplayTile {
  * is still stock a customer can buy.
  */
 export function displayTiles(data: LotteryData, opts: DisplayOptions, date: string): DisplayTile[] {
-  const wanted = new Set<string>(["counter", "free", ...(opts.includeVending ? ["vending"] : [])]);
+  const wanted = new Set<string>([
+    "counter",
+    "free",
+    ...(opts.includeVending ? ["vending"] : []),
+    ...(opts.includeSafe ? ["safe"] : []),
+  ]);
+  const picked = opts.picked && opts.picked.length ? new Set(opts.picked) : null;
 
   return data.books
     .filter((b) => wanted.has(b.status) || (!opts.hideSoldOut && b.status === "sold" && b.dateSoldOut === date))
+    // A pick list narrows what the sources allow; it never widens it. A book
+    // picked and then un-sourced must leave the screen, or turning vending
+    // off would quietly leave yesterday's picks up there.
+    .filter((b) => !picked || picked.has(b.bookNumber))
     .map((b): DisplayTile => {
       const endNumber = currentPosition(b);
       const remaining = Math.max(0, (b.ticketCount || 0) - endNumber);
@@ -141,7 +165,11 @@ export function displayTiles(data: LotteryData, opts: DisplayOptions, date: stri
         endNumber,
         remaining,
         soldOut: b.status === "sold" || remaining === 0,
-        where: b.status === "vending" ? "vending" : b.status === "free" ? "free" : "counter",
+        where:
+          b.status === "vending" ? "vending" : b.status === "free" ? "free" : b.status === "safe" ? "safe" : "counter",
+        // The catalogue holds the artwork, so one picture serves every book
+        // of that game and a new book of a known game arrives with its own.
+        imageUrl: data.games?.[b.gameNumber]?.imageUrl ?? null,
       };
     })
     .filter((t) => !(opts.hideSoldOut && t.soldOut))

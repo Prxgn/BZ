@@ -3221,3 +3221,89 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    by side they push the row wide enough to crop the reason beside them. */
 .rt-acts{display:flex;flex-direction:column;gap:4px;}
 .rt-acts .btn{white-space:nowrap;}
+
+/* ---------- The board, with the tickets on it ---------- */
+
+/* A tile with artwork is the ticket itself, so the picture gets the room and
+   the words sit under it. The name stays, because the artwork is how a
+   customer finds a game and the name is how they ask for it. */
+.lotto-tile.art{
+  padding:0;overflow:hidden;gap:0;justify-content:flex-start;
+  background:#0d1420;position:relative;
+}
+.lotto-art{
+  display:block;width:100%;aspect-ratio:1;object-fit:cover;
+  /* The onsert is the ticket face. Nothing is cropped away at the top,
+     which is where the game's name is printed on most of them. */
+  object-position:center top;
+}
+.lotto-tile.art .lotto-bin{
+  position:absolute;top:5px;left:5px;z-index:2;
+  min-width:clamp(18px,2.1cqw,34px);
+  padding:1px 5px;border-radius:7px;
+  background:rgba(8,14,24,.84);color:#fff;
+  font-size:clamp(11px,1.5cqw,24px);
+}
+.lotto-tile.art .lotto-tile-name,
+.lotto-tile.art .lotto-tile-foot{
+  width:100%;padding:3px 6px;color:#f3f5f8;
+}
+.lotto-tile.art .lotto-tile-name{font-size:clamp(9px,1.05cqw,16px);-webkit-line-clamp:1;}
+.lotto-tile.art .lotto-end{color:#9fb0c4;}
+
+/* A book advertised from the safe is in the store but not on the rack, and
+   saying so is the difference between "we have it" and "here it is". */
+.lotto-where{
+  position:absolute;top:5px;right:5px;z-index:2;
+  padding:1px 6px;border-radius:999px;
+  background:rgba(217,164,65,.94);color:#16243A;
+  font-size:clamp(9px,.85cqw,13px);font-weight:800;letter-spacing:.03em;
+}
+
+/* ---------- Choosing which tickets go up ---------- */
+
+.pick-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+.pick-note{font-size:11.5px;color:var(--ink-soft);}
+.pick-lane{margin-top:12px;}
+.pick-lane-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+.pick-lane-count{font-size:11px;color:var(--ink-soft);font-weight:700;}
+.pick-grid{
+  display:grid;gap:8px;
+  grid-template-columns:repeat(auto-fill,minmax(96px,1fr));
+}
+/* Picked reads as lit, not as outlined: at a glance across sixty tickets the
+   eye finds brightness long before it finds a border. */
+.pick-card{
+  display:flex;flex-direction:column;gap:3px;padding:0 0 6px;
+  border:1px solid var(--line);border-radius:9px;overflow:hidden;
+  background:var(--sunken);color:var(--ink);cursor:pointer;text-align:left;
+  opacity:.45;filter:saturate(.35);transition:opacity .12s,filter .12s,border-color .12s;
+}
+.pick-card.on{opacity:1;filter:none;border-color:var(--gold);}
+.pick-card:hover{opacity:.85;}
+.pick-card.on:hover{opacity:1;}
+.pick-art{position:relative;display:block;width:100%;aspect-ratio:1;background:var(--paper-dim);}
+.pick-art img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top;}
+.pick-art-fallback{
+  display:flex;align-items:center;justify-content:center;width:100%;height:100%;
+  color:#fff;font-weight:900;font-size:20px;
+}
+.pick-check{
+  position:absolute;top:4px;right:4px;
+  width:18px;height:18px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--gold);color:var(--green);font-size:11px;font-weight:900;
+}
+.pick-card:not(.on) .pick-check{background:rgba(255,255,255,.7);color:transparent;border:1px solid var(--line);}
+.pick-name{
+  padding:0 6px;font-size:11px;font-weight:700;line-height:1.25;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+}
+.pick-sub{padding:0 6px;font-size:10px;color:var(--ink-soft);}
+.pick-art-fallback.band-1{background:#3f6f4e;}
+.pick-art-fallback.band-2{background:#2f6b7a;}
+.pick-art-fallback.band-5{background:#2a5ea8;}
+.pick-art-fallback.band-10{background:#6a3fa0;}
+.pick-art-fallback.band-20{background:#a8452a;}
+.pick-art-fallback.band-30{background:#8a2f5e;}
+.pick-art-fallback.band-50{background:#1f3350;}

@@ -1172,6 +1172,14 @@ model LotteryDisplay {
   // Which books appear. Counter books always do; vending is optional because
   // a customer cannot take those off the rack themselves.
   includeVending Boolean @default(false)
+  /// Books still in the safe. Off by default: a customer cannot buy what is
+  /// not on the rack yet. On, for a store that wants the board to advertise
+  /// everything it has rather than only what is out.
+  includeSafe    Boolean @default(false)
+  /// A hand-picked list of book numbers, as JSON. Null or empty means
+  /// "everything the sources above allow", which is what the board has
+  /// always done — so a store that never opens the picker sees no change.
+  pickedBooks    String?
   // A sold-out book still occupies its bin until it is replaced, and leaving
   // it up tells customers to ask for something that isn't there.
   hideSoldOut    Boolean @default(true)

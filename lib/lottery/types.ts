@@ -78,6 +78,8 @@ export interface GameCatalogEntry {
   gameName: string;
   price: number;
   ticketCount: number;
+  /** Ticket artwork for the customer board. Null falls back to a colour. */
+  imageUrl?: string | null;
 }
 
 export type LotteryStateCode = "FL" | "GA" | "IL" | "KY" | "NJ" | "PA" | "OTHER";

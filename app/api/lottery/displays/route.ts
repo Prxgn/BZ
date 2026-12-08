@@ -14,6 +14,11 @@ const h = crudHandlers({
     "columns",
     "orientation",
     "includeVending",
+    "includeSafe",
+    // A JSON array of book numbers. Stored as text and read back with a
+    // repair, so a half-written one costs a default rather than a blank
+    // screen above a counter.
+    "pickedBooks",
     "hideSoldOut",
     "showPriceFilter",
     "showEndNumbers",
@@ -21,7 +26,7 @@ const h = crudHandlers({
     "active",
   ],
   intFields: ["columns"],
-  booleanFields: ["includeVending", "hideSoldOut", "showPriceFilter", "showEndNumbers", "showBinNumbers", "active"],
+  booleanFields: ["includeVending", "includeSafe", "hideSoldOut", "showPriceFilter", "showEndNumbers", "showBinNumbers", "active"],
   orderBy: { createdAt: "asc" },
 });
 

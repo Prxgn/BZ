@@ -25,6 +25,7 @@ import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeR
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
+import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
@@ -5843,6 +5844,75 @@ section("The rack as it was on the day");
   // must not change — every total built on the live rack depends on it.
   eq("asked about now, nothing is filtered out", counterBooks(data).length, 2);
   eq("and the safe is the safe", safeBooks(data).map((b) => b.bookNumber), ["NEW-1"]);
+}
+
+/* ---------------------------------------------------------
+   The board shows the tickets
+--------------------------------------------------------- */
+section("The customer board");
+
+{
+  const data = {
+    books: [
+      book({ bookNumber: "C-1", status: "counter", gameNumber: "1807", slot: 1 }),
+      book({ bookNumber: "S-1", status: "safe", gameNumber: "1808", dateActivated: null }),
+      book({ bookNumber: "V-1", status: "vending", gameNumber: "1809", vendingMachine: 1 }),
+      book({ bookNumber: "N-1", status: "counter", gameNumber: "9999", slot: 2 }),
+    ],
+    removedBooks: [],
+    games: {
+      "1807": { gameNumber: "1807", gameName: "Festive", price: 5, ticketCount: 100, imageUrl: "https://x/1807.jpg" },
+      "1808": { gameNumber: "1808", gameName: "Snow", price: 5, ticketCount: 100, imageUrl: "https://x/1808.jpg" },
+      "1809": { gameNumber: "1809", gameName: "Bright", price: 5, ticketCount: 100, imageUrl: null },
+    },
+  } as unknown as LotteryData;
+
+  const base = { includeVending: false, hideSoldOut: true };
+  const on = (o: object) => displayTiles(data, { ...base, ...o } as never, "2026-12-08").map((t) => t.bookNumber).sort();
+
+  eq("the counter is always on the board", on({}), ["C-1", "N-1"]);
+  eq("the safe is off by default", on({}).includes("S-1"), false);
+  eq("and on when the store wants to advertise it", on({ includeSafe: true }).includes("S-1"), true);
+  eq("vending is still its own switch", on({ includeVending: true }).includes("V-1"), true);
+
+  // The artwork is the point of the redraw: a rack of dispensers shows the
+  // tickets, so a board standing in for one has to as well.
+  const tiles = displayTiles(data, { ...base, includeSafe: true } as never, "2026-12-08");
+  eq("a tile carries its ticket's artwork",
+     tiles.find((t) => t.bookNumber === "C-1")?.imageUrl, "https://x/1807.jpg");
+  eq("a game with no picture says so rather than guessing",
+     tiles.find((t) => t.bookNumber === "N-1")?.imageUrl, null);
+  eq("a safe book knows it is in the safe",
+     tiles.find((t) => t.bookNumber === "S-1")?.where, "safe");
+
+  // Picking narrows what the sources allow; it must never widen it, or
+  // switching vending off would leave yesterday's picks on the wall.
+  eq("picking nothing means everything", on({ picked: [] }), ["C-1", "N-1"]);
+  eq("picking narrows to the picks", on({ picked: ["C-1"] }), ["C-1"]);
+  eq("a pick cannot put back a book the sources exclude",
+     on({ picked: ["V-1", "C-1"] }), ["C-1"]);
+  eq("and it can once the source is on",
+     on({ includeVending: true, picked: ["V-1", "C-1"] }), ["C-1", "V-1"]);
+}
+
+{
+  // Pennsylvania names its artwork after the game number printed on the
+  // ticket, which is the same number the barcode carries — so the join
+  // needs no name matching and cannot be wrong.
+  eq("a Pennsylvania game finds its own ticket", paArtworkSource("1807")?.includes("PA-1807_"), true);
+  eq("the bytes come from the Lottery's own site",
+     paArtworkSource("1807")?.startsWith("https://www.palottery.pa.gov/"), true);
+  /* But the page asks this app for them. The board's CSP is img-src 'self',
+     and widening a real control so a tile can have a picture on it is a bad
+     trade — so the indirection is the point, not an implementation detail. */
+  eq("and the board loads them from this app, not from there",
+     paArtwork("1807"), "/api/lottery/art/1807");
+  eq("nothing on a customer screen points off-site",
+     paArtwork("1807")?.startsWith("http"), false);
+  eq("a game it does not publish gets nothing rather than a guess", paArtwork("9999"), null);
+  eq("and so does no game at all", paArtwork(""), null);
+  eq("every entry is a game number and a URL",
+     Object.entries(PA_ARTWORK).every(([g, u]) => /^\d{4}$/.test(g) && u.includes(`PA-${g}_`)), true);
 }
 
 /* ---- The camera reads what a lottery book is printed in ---- */
