@@ -5961,6 +5961,53 @@ section("The board on a television");
 }
 
 {
+  /* The number on the board IS the box number off the counter, straight
+     through, with nothing in between to fall out of step. A board that
+     keeps its own copy of where a book sits is a second set of numbers to
+     maintain, and the first time they disagree the screen is sending
+     customers to the wrong bin. */
+  const data = {
+    books: [
+      book({ bookNumber: "A", status: "counter", slot: 4, gameNumber: "1807" }),
+      book({ bookNumber: "B", status: "counter", slot: null, gameNumber: "1807" }),
+    ],
+    removedBooks: [],
+    games: {},
+  } as unknown as LotteryData;
+
+  const got = displayTiles(data, { includeVending: false, hideSoldOut: true }, "2026-12-09");
+  eq("the board's number is the counter's box", got.find((t) => t.bookNumber === "A")?.bin, 4);
+  eq("a book with no box number claims none", got.find((t) => t.bookNumber === "B")?.bin, null);
+
+  // Typing a box number is the only thing that moves a tile, so changing it
+  // has to move the tile and nothing else.
+  const moved = displayTiles(
+    { ...data, books: data.books.map((b) => (b.bookNumber === "A" ? { ...b, slot: 9 } : b)) } as LotteryData,
+    { includeVending: false, hideSoldOut: true },
+    "2026-12-09"
+  );
+  eq("changing the box moves the tile", moved.find((t) => t.bookNumber === "A")?.bin, 9);
+  eq("and moves it in the rack", rackSlots(moved).findIndex((x) => x.tile?.bookNumber === "A"), 8);
+  eq("where it was before", rackSlots(got).findIndex((x) => x.tile?.bookNumber === "A"), 3);
+}
+
+{
+  // The television cannot be reloaded by hand, so it reloads itself often
+  // enough that a clerk who types a box number and turns round finds the
+  // wall already agreeing with them.
+  const refresh = readFileSync(join(findRoot(), "app/board/[id]/BoardRefresh.tsx"), "utf8");
+  const every = Number(/EVERY_MS = ([\d_]+)/.exec(refresh)?.[1]?.replace(/_/g, "") ?? 0);
+  eq("the board refreshes itself", every > 0, true);
+  eq(`and does it within a minute (every ${every / 1000}s)`, every <= 60_000, true);
+  // A screen that was switched off comes back stale and should not sit out
+  // the rest of its interval showing yesterday.
+  eq("it also catches up when the screen comes back", /visibilitychange/.test(refresh), true);
+  // Every refresh must actually re-read, or it would serve its own cache.
+  const page = readFileSync(join(findRoot(), "app/board/[id]/page.tsx"), "utf8");
+  eq("and each refresh really re-reads the books", /dynamic = "force-dynamic"/.test(page), true);
+}
+
+{
   /* The board is the rack, so position on screen is box number — not
      "however many books happen to come before this one". */
   const tile = (bin: number | null, bookNumber = `B${bin}`) =>
