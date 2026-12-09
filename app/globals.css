@@ -2125,7 +2125,16 @@ tr.row-soldout .book-cell{opacity:.75;}
 .board-head-actions select{padding:5px 8px;font-size:12px;}
 
 .lotto-board{border-radius:14px;padding:16px;container-type:inline-size;overflow:hidden;}
-.lotto-board.full{position:fixed;inset:0;z-index:70;border-radius:0;padding:2.2vw;overflow:auto;}
+/* A board that scrolls is a board somebody has to walk up to and swipe.
+   It is being mirrored onto a television across a shop, so the whole rack
+   has to be on it at once: the grid takes the height that is left after the
+   banner and shares it out between the rows. */
+.lotto-board.full{
+  position:fixed;inset:0;z-index:70;border-radius:0;padding:1.6vw;overflow:hidden;
+  display:flex;flex-direction:column;
+}
+.lotto-board.full .lotto-board-bar{margin-bottom:1vw;flex:0 0 auto;}
+.lotto-board.full .lotto-grid{flex:1 1 auto;min-height:0;}
 
 .lotto-board-bar{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap;}
 .lotto-board-title{font-size:clamp(20px,3.2cqw,52px);font-weight:900;letter-spacing:-.5px;line-height:1.05;}
@@ -2138,24 +2147,15 @@ tr.row-soldout .book-cell{opacity:.75;}
 .lotto-board-exit{background:rgba(0,0,0,.4);color:#fff;border:0;border-radius:8px;width:34px;height:34px;font-size:16px;cursor:pointer;}
 .lotto-board-empty{font-size:14px;opacity:.85;padding:20px 4px;margin:0;}
 
-.lotto-lanes{display:flex;flex-direction:column;gap:clamp(8px,1cqw,16px);}
-.lotto-lane{
-  display:grid;grid-template-columns:clamp(62px,7cqw,120px) 1fr;
-  border-radius:12px;overflow:hidden;background:rgba(255,255,255,.07);
+/* One grid, like the rack. Rows share whatever height is going, so adding
+   a game makes every ticket slightly smaller rather than pushing the last
+   row off the bottom of the screen. */
+.lotto-grid{
+  display:grid;gap:clamp(4px,.55cqw,10px);
+  grid-auto-rows:minmax(0,1fr);
 }
-.lotto-lane-rail{
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
-  padding:clamp(8px,1cqw,16px) 6px;color:#fff;
-}
-.lotto-lane-price{font-size:clamp(20px,2.9cqw,46px);font-weight:900;line-height:1;letter-spacing:-1px;}
-.lotto-lane-count{font-size:clamp(9px,.95cqw,14px);font-weight:700;opacity:.85;text-transform:uppercase;letter-spacing:.4px;}
-
-.lotto-lane-tiles{display:grid;gap:clamp(5px,.7cqw,11px);padding:clamp(5px,.7cqw,11px);}
 .lotto-tile{
-  background:#f7f6f2;color:#16211a;
-  border-radius:9px;padding:clamp(6px,.85cqw,13px);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-  min-height:clamp(64px,7.5cqw,128px);text-align:center;
+  display:flex;flex-direction:column;min-height:0;min-width:0;text-align:center;
 }
 .lotto-bin{
   font-size:clamp(15px,2cqw,32px);font-weight:900;line-height:1;
@@ -2171,17 +2171,16 @@ tr.row-soldout .book-cell{opacity:.75;}
 
 /* Price bands. Saturated rail colours, each paired with white and checked for
    contrast. Never used behind a game name — that stays dark on near-white. */
-.band-1 .lotto-lane-rail,.lotto-tier.band-1{background:#3f6f4e;}
-.band-2 .lotto-lane-rail,.lotto-tier.band-2{background:#2f6b7a;}
-.band-5 .lotto-lane-rail,.lotto-tier.band-5{background:#2a5ea8;}
-.band-10 .lotto-lane-rail,.lotto-tier.band-10{background:#6a3fa0;}
-.band-20 .lotto-lane-rail,.lotto-tier.band-20{background:#a8452a;}
-.band-30 .lotto-lane-rail,.lotto-tier.band-30{background:#8a2f5e;}
-.band-50 .lotto-lane-rail,.lotto-tier.band-50{background:#1f3350;}
+.lotto-tier.band-1,.lotto-price.band-1,.lotto-shot.plain.band-1{background:#3f6f4e;}
+.lotto-tier.band-2,.lotto-price.band-2,.lotto-shot.plain.band-2{background:#2f6b7a;}
+.lotto-tier.band-5,.lotto-price.band-5,.lotto-shot.plain.band-5{background:#2a5ea8;}
+.lotto-tier.band-10,.lotto-price.band-10,.lotto-shot.plain.band-10{background:#6a3fa0;}
+.lotto-tier.band-20,.lotto-price.band-20,.lotto-shot.plain.band-20{background:#a8452a;}
+.lotto-tier.band-30,.lotto-price.band-30,.lotto-shot.plain.band-30{background:#8a2f5e;}
+.lotto-tier.band-50,.lotto-price.band-50,.lotto-shot.plain.band-50{background:#1f3350;}
 
 @container (max-width: 560px){
-  .lotto-lane{grid-template-columns:52px 1fr;}
-  .lotto-lane-tiles{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}
+  .lotto-grid{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}
 }
 
 /* ---------------------------------------------------------
@@ -3223,52 +3222,66 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 /* A tile with artwork is the ticket itself, so the picture gets the room and
    the words sit under it. The name stays, because the artwork is how a
    customer finds a game and the name is how they ask for it. */
-/* Smaller than the column it sits in.
-   A tile stretched to a seventh of a wall screen is a poster of one ticket;
-   the rack it replaces holds dozens, and the whole point of the board is
-   seeing them together. So the artwork is capped and centred in its column:
-   the column count stays whatever the store set, and the squares stop
-   growing past the size a ticket actually reads at. */
-.lotto-tile.art{
-  padding:0;overflow:hidden;gap:0;justify-content:flex-start;
-  background:#0d1420;position:relative;
-  width:100%;max-width:clamp(62px,7.4cqw,116px);justify-self:center;
-  min-height:0;
-}
+/* The ticket takes the height going; the name takes one line under it. */
+.lotto-tile.art{overflow:hidden;}
 .lotto-art{
-  display:block;width:100%;aspect-ratio:1;object-fit:cover;
-  /* The onsert is the ticket face. Nothing is cropped away at the top,
-     which is where the game's name is printed on most of them. */
-  object-position:center top;
+  /* Contained, not cropped. The onsert IS the ticket face — the game's name
+     is printed across it — so cutting a side off to fill a cell defeats the
+     only job this picture has. */
+  display:block;width:100%;height:100%;object-fit:contain;
 }
-.lotto-tile.art .lotto-bin{
-  position:absolute;top:3px;left:3px;z-index:2;
+.lotto-tile .lotto-bin{
+  position:absolute;top:4%;left:4%;z-index:3;
   min-width:clamp(15px,1.7cqw,26px);
   padding:0 4px;border-radius:6px;
-  background:rgba(8,14,24,.84);color:#fff;
-  font-size:clamp(10px,1.15cqw,18px);
+  background:rgba(8,14,24,.84);color:#fff;line-height:1.35;
+  font-size:clamp(10px,1.15cqw,18px);font-weight:900;
 }
 /* The picture, and the name under it. Nothing else takes a row of its own —
    the End # is for staff and the low-stock warning is a glance, so both sit
    on the artwork rather than making every square taller for the one tile in
    twenty that needs them. */
-.lotto-tile.art .lotto-tile-name{
-  width:100%;padding:3px 5px 4px;color:#f3f5f8;
-  font-size:clamp(9px,.95cqw,14px);line-height:1.2;-webkit-line-clamp:2;
+.lotto-tile .lotto-tile-name{
+  flex:0 0 auto;width:100%;padding:3px 4px 0;color:#f3f5f8;
+  font-size:clamp(9px,.9cqw,14px);line-height:1.15;-webkit-line-clamp:1;
+  font-weight:700;
 }
 /* The square itself, so everything laid over the ticket is measured
-   against the ticket rather than against a tile that is taller than it. */
-.lotto-shot{display:block;position:relative;width:100%;}
-.lotto-tile.art .lotto-tile-foot{
+   against the ticket rather than against a tile that is taller than it.
+   It takes the row's leftover height and the picture sits inside it whole:
+   a cropped ticket face is the one thing a rack display cannot do. */
+.lotto-shot{
+  display:block;position:relative;
+  /* Square, like the ticket. The grid works out how many fit across, so
+     the cell is already close to this shape; holding the square exactly
+     is what stops a letterbox of dead space above and below the art. */
+  flex:1 1 auto;min-height:0;aspect-ratio:1;max-width:100%;align-self:center;
+  border-radius:8px;overflow:hidden;background:#0d1420;
+}
+/* A game the state publishes no picture for. The price band fills the
+   square so the grid keeps its shape rather than showing a hole. */
+.lotto-shot.plain{display:flex;align-items:center;justify-content:center;}
+
+/* The price, in the corner of the ticket. */
+.lotto-price{
+  position:absolute;top:4%;right:4%;z-index:3;
+  display:flex;align-items:center;justify-content:center;
+  aspect-ratio:1;min-width:2.6em;
+  border-radius:50%;border:2px solid rgba(255,255,255,.9);
+  color:#fff;font-weight:900;line-height:1;
+  font-size:clamp(10px,1.15cqw,20px);
+  box-shadow:0 1px 6px rgba(0,0,0,.45);
+}
+.lotto-tile .lotto-tile-foot{
   position:absolute;left:0;right:0;bottom:3px;z-index:2;
   display:flex;justify-content:flex-end;gap:4px;padding:0 4px;
   font-size:clamp(9px,.8cqw,12px);pointer-events:none;
 }
-.lotto-tile.art .lotto-end{
+.lotto-tile .lotto-end{
   color:#dfe6ef;background:rgba(8,14,24,.78);
   border-radius:5px;padding:0 4px;
 }
-.lotto-tile.art .lotto-low{padding:0 5px;}
+.lotto-tile .lotto-low{padding:0 5px;}
 
 /* A book advertised from the safe is in the store but not on the rack, and
    saying so is the difference between "we have it" and "here it is". */
@@ -3330,3 +3343,13 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    the report than as a thing that appears, because a section that is only
    there when it has something to say is one nobody knows exists. */
 .rt-empty{margin:4px 0 0;font-size:11.5px;line-height:1.6;color:var(--ink-soft);}
+
+/* ---------- The link a television sits on ---------- */
+.tv-card{margin-top:14px;}
+.tv-note{margin:0 0 10px;font-size:12.5px;line-height:1.6;color:var(--ink);}
+.tv-url{display:flex;gap:8px;align-items:center;}
+.tv-url input{
+  flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;
+  padding:7px 10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--sunken);color:var(--ink);
+}

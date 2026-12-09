@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLottery } from "./context";
-import { displayPriceTiers, displayTiles, type DisplayTile } from "@/lib/lottery/logic";
+import { displayPriceTiers, displayTiles } from "@/lib/lottery/logic";
+import { Board, bandFor } from "./Board";
 
 // The customer-facing board — the screen above the counter that replaces the
 // plastic ticket dispensers.
@@ -58,6 +59,8 @@ export function DisplayPanel() {
   const [saving, setSaving] = useState(false);
   const [priceFilter, setPriceFilter] = useState<number | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [tvUrl, setTvUrl] = useState<string | null>(null);
 
   // The shared CRUD factory wraps its payloads as { rows } and { row } — the
   // same envelope every other module's list endpoint uses.
@@ -90,6 +93,42 @@ export function DisplayPanel() {
   }, []);
 
   const board = boards?.find((b) => b.id === activeId) ?? null;
+
+  /**
+   * The link a television can sit on.
+   *
+   * A TV has a remote, not a keyboard, so what it needs is a URL somebody
+   * can type once — not a sign-in. The server mints a long random key for
+   * this board; the page it opens shows exactly what is configured here
+   * and is no way into anything else.
+   */
+  async function share() {
+    if (!board) return;
+    setSharing(true);
+    try {
+      const res = await fetch(`/api/lottery/displays/${board.id}/share`, { method: "POST" });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(d.error || "Couldn't make the link");
+        return;
+      }
+      const { path } = (await res.json()) as { path: string };
+      setTvUrl(`${window.location.origin}${path}`);
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  async function stopSharing() {
+    if (!board) return;
+    const res = await fetch(`/api/lottery/displays/${board.id}/share`, { method: "DELETE" });
+    if (!res.ok) {
+      showToast("Couldn't turn the link off");
+      return;
+    }
+    setTvUrl(null);
+    showToast("That link no longer works");
+  }
 
   async function createBoard() {
     setSaving(true);
@@ -199,8 +238,11 @@ export function DisplayPanel() {
             <button className="btn btn-sm btn-ghost" onClick={createBoard} disabled={saving}>
               + Board
             </button>
-            <button className="btn btn-sm btn-gold" onClick={() => setFullScreen(true)}>
-              Show on screen
+            <button className="btn btn-sm btn-ghost" onClick={() => setFullScreen(true)}>
+              Full screen
+            </button>
+            <button className="btn btn-sm btn-gold" onClick={() => void share()} disabled={sharing}>
+              {sharing ? "Making a link…" : "Show on a TV"}
             </button>
           </div>
         </div>
@@ -241,19 +283,6 @@ export function DisplayPanel() {
               <label>Header colour</label>
               <input type="color" value={board.headerColor} onChange={(e) => patch({ headerColor: e.target.value })} />
             </div>
-            <div className="field-row">
-              <label>Columns<span className="hint">Tiles across the screen</span></label>
-              <input
-                type="number"
-                min="2"
-                max="12"
-                step="1"
-                inputMode="numeric"
-                className="no-spin"
-                value={board.columns}
-                onChange={(e) => patch({ columns: Math.min(12, Math.max(2, Math.round(Number(e.target.value) || 7))) })}
-              />
-            </div>
 
             <div className="ticket-divider" />
 
@@ -263,6 +292,41 @@ export function DisplayPanel() {
             <Toggle label="Include vending books" hint="Off by default — a customer can't take those off the rack" on={board.includeVending} onChange={(v) => patch({ includeVending: v })} />
             <Toggle label="Include books still in the safe" hint="Advertises what the store has, not only what is out" on={board.includeSafe} onChange={(v) => patch({ includeSafe: v })} />
             <Toggle label="Hide sold-out games" hint="Leaving them up tells customers to ask for what isn't there" on={board.hideSoldOut} onChange={(v) => patch({ hideSoldOut: v })} />
+          </div>
+        </div>
+      )}
+
+      {!fullScreen && tvUrl && (
+        <div className="card tv-card">
+          <div className="card-head">
+            <h3>On a TV</h3>
+            <button className="btn btn-ghost btn-sm" onClick={() => void stopSharing()}>
+              Turn the link off
+            </button>
+          </div>
+          <div className="card-body">
+            <p className="tv-note">
+              Open this on the television&apos;s own browser, or cast a tab showing it. It needs no sign-in, shows
+              only this board, and keeps itself up to date — leave it open.
+            </p>
+            <div className="tv-url">
+              <input readOnly value={tvUrl} onFocus={(e) => e.currentTarget.select()} />
+              <button
+                className="btn btn-sm btn-gold"
+                onClick={() => {
+                  navigator.clipboard?.writeText(tvUrl).then(
+                    () => showToast("Link copied"),
+                    () => showToast("Select the link and copy it")
+                  );
+                }}
+              >
+                Copy
+              </button>
+            </div>
+            <p className="footer-note">
+              Anybody with the link can see the board, so treat it like the screen itself. Turning it off stops it
+              working everywhere.
+            </p>
           </div>
         </div>
       )}
@@ -449,144 +513,4 @@ function Toggle({ label, hint, on, onChange }: { label: string; hint?: string; o
       </button>
     </div>
   );
-}
-
-function Board({
-  board,
-  tiles,
-  tiers,
-  priceFilter,
-  onPriceFilter,
-  fullScreen,
-  onExit,
-}: {
-  board: DisplayConfig;
-  tiles: DisplayTile[];
-  tiers: number[];
-  priceFilter: number | null;
-  onPriceFilter: (p: number | null) => void;
-  fullScreen: boolean;
-  onExit: () => void;
-}) {
-  // Grouped into price lanes rather than one uniform grid.
-  //
-  // Nobody walks up to a lottery counter and reads every ticket in order.
-  // They ask for a price — "what fives have you got?" — and a board laid out
-  // as one undifferentiated wall of artwork makes them do the sorting
-  // themselves. A lane per price answers the question they actually asked,
-  // and it gives the clerk somewhere definite to point.
-  const lanes = [...new Set(tiles.map((t) => t.price))]
-    .sort((a, b) => b - a)
-    .map((price) => ({ price, tiles: tiles.filter((t) => t.price === price) }));
-
-  return (
-    <div className={`lotto-board${fullScreen ? " full" : ""}`} style={{ background: board.background }}>
-      <div className="lotto-board-bar">
-        {board.headerText && (
-          <span className="lotto-board-title" style={{ color: board.headerColor }}>
-            {board.headerText}
-          </span>
-        )}
-        {board.showPriceFilter && tiers.length > 0 && (
-          <span className="lotto-board-tiers">
-            {tiers.map((p) => (
-              <button
-                key={p}
-                className={`lotto-tier band-${bandFor(p)}${priceFilter === p ? " on" : ""}`}
-                onClick={() => onPriceFilter(priceFilter === p ? null : p)}
-              >
-                ${p}
-              </button>
-            ))}
-          </span>
-        )}
-        {fullScreen && (
-          <button className="lotto-board-exit" onClick={onExit} aria-label="Leave full screen">
-            &#10005;
-          </button>
-        )}
-      </div>
-
-      {tiles.length === 0 ? (
-        <p className="lotto-board-empty" style={{ color: board.headerColor }}>
-          No books on the counter for this day yet — activate a book and it appears here.
-        </p>
-      ) : (
-        <div className="lotto-lanes">
-          {lanes.map((lane) => (
-            <div className={`lotto-lane band-${bandFor(lane.price)}`} key={lane.price}>
-              <div className="lotto-lane-rail">
-                <span className="lotto-lane-price">${lane.price}</span>
-                <span className="lotto-lane-count">
-                  {lane.tiles.length} game{lane.tiles.length === 1 ? "" : "s"}
-                </span>
-              </div>
-              <div className="lotto-lane-tiles" style={{ gridTemplateColumns: `repeat(${board.columns}, minmax(0, 1fr))` }}>
-                {lane.tiles.map((t) => (
-                  /* The ticket, not a label for it. A rack of plastic
-                     dispensers shows the artwork, and the artwork is what a
-                     customer is already scanning for — the name is how they
-                     ask for it once they have found it. A game with no
-                     picture keeps the old coloured tile rather than leaving
-                     a hole in the grid. */
-                  <div key={t.bookNumber} className={`lotto-tile${t.imageUrl ? " art" : ""}`}>
-                    {t.imageUrl ? (
-                      /* The picture, with everything else ON it, and the
-                         name underneath. The bin, the End # and the
-                         low-stock warning are a glance each; giving any of
-                         them a row of its own makes every square in the
-                         grid taller for the one tile in twenty that has
-                         something to say. */
-                      <span className="lotto-shot">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img className="lotto-art" src={t.imageUrl} alt="" loading="lazy" />
-                        {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
-                        {t.where === "safe" && <span className="lotto-where">in the safe</span>}
-                        <span className="lotto-tile-foot">
-                          {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
-                          {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
-                        </span>
-                      </span>
-                    ) : (
-                      <>
-                        {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
-                        {t.where === "safe" && <span className="lotto-where">in the safe</span>}
-                      </>
-                    )}
-                    <span className="lotto-tile-name">{t.gameName}</span>
-                    {!t.imageUrl && (
-                      <span className="lotto-tile-foot">
-                        {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
-                        {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * Which colour band a price belongs to.
- *
- * Its own scale rather than the app's tierClass: those are tiny inline badges
- * tuned to be quiet next to body text, and a wall screen needs the opposite —
- * separation you can read across a shop. Each band below is a saturated rail
- * colour paired with white, checked for contrast; the tiles themselves stay
- * near-white with dark text, which is the highest-contrast pairing there is
- * and the reason the game names are legible at a distance.
- */
-function bandFor(price: number): string {
-  if (price >= 50) return "50";
-  if (price >= 30) return "30";
-  if (price >= 20) return "20";
-  if (price >= 10) return "10";
-  if (price >= 5) return "5";
-  if (price >= 2) return "2";
-  return "1";
 }

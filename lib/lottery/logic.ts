@@ -181,6 +181,47 @@ export function displayTiles(data: LotteryData, opts: DisplayOptions, date: stri
     });
 }
 
+/**
+ * How many tickets across, so that all of them fit on the screen at once.
+ *
+ * A board is mirrored onto a television bolted above a counter. Nobody
+ * walks up to it and scrolls, so "fits" is not a nicety — a row below the
+ * fold is a row that does not exist. The stored column count could not do
+ * this: seven across is right for forty games and absurd for eight, and a
+ * store that adds a game should not have to go and change a number.
+ *
+ * So it is solved rather than configured. For each possible column count,
+ * work out how big a ticket could be if the rows were shared out over the
+ * height available, and keep the count that makes the ticket biggest. That
+ * is the arrangement a person would reach by trial and error, found in
+ * one pass over at most a few dozen options.
+ *
+ * `aspect` is how tall a tile is against its width — the ticket is square
+ * and the name under it adds a little — so the height each row needs is
+ * the ticket's width times that.
+ */
+export function fitColumns(count: number, width: number, height: number, aspect = 1.18): number {
+  if (count <= 0) return 1;
+  // Before the first measurement there is nothing to solve against. A
+  // square-ish guess beats both 1 and some arbitrary default, and it is
+  // replaced the moment the board has a size.
+  if (!(width > 0) || !(height > 0)) return Math.max(1, Math.ceil(Math.sqrt(count)));
+
+  let best = 1;
+  let bestSize = 0;
+  for (let cols = 1; cols <= count; cols++) {
+    const rows = Math.ceil(count / cols);
+    // The ticket can be no wider than its column and no taller than its
+    // row; whichever runs out first is the size.
+    const size = Math.min(width / cols, height / rows / aspect);
+    if (size > bestSize) {
+      bestSize = size;
+      best = cols;
+    }
+  }
+  return best;
+}
+
 /** The price buttons along the top of a board, smallest first. */
 export function displayPriceTiers(tiles: DisplayTile[]): number[] {
   return [...new Set(tiles.map((t) => t.price))].filter((p) => p > 0).sort((a, b) => a - b);

@@ -24,7 +24,7 @@ import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
-import { displayTiles, displayPriceTiers, digitsOnly } from "../lib/lottery/logic";
+import { displayTiles, displayPriceTiers, digitsOnly, fitColumns } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
@@ -1398,22 +1398,27 @@ section("Board legibility");
   eq("contrast of black on white", Math.round(contrast("#000000", "#ffffff")), 21);
   eq("contrast of a colour with itself", Math.round(contrast("#4488cc", "#4488cc")), 1);
 
-  // The tile is where the game name lives. Dark ink on near-white is the
-  // highest-contrast pairing there is, and the reason it reads at a distance.
-  const tile = /\.lotto-tile\{[^}]*background:(#[0-9a-fA-F]{6});color:(#[0-9a-fA-F]{6})/.exec(css);
-  eq("the tile declares its own background and text colour", tile !== null, true);
-  if (tile) {
-    const r = contrast(tile[2], tile[1]);
-    eq(`game names clear 7:1 on the tile (got ${r.toFixed(1)}:1)`, r >= 7, true);
+  /* The game name sits under the ticket, on the board's own background —
+     a television across a shop, so it has to read from the door. The
+     default background is the one a store gets without touching anything,
+     which is the one worth holding to a standard. */
+  const panel = readFileSync(join(findRoot(), "components/lottery/DisplayPanel.tsx"), "utf8");
+  const boardBg = /background: "(#[0-9a-fA-F]{6})"/.exec(panel)?.[1] ?? "";
+  const nameInk = /\.lotto-tile \.lotto-tile-name\{[^}]*color:(#[0-9a-fA-F]{6})/.exec(css)?.[1] ?? "";
+  eq("the board has a default background and the name an ink", Boolean(boardBg && nameInk), true);
+  if (boardBg && nameInk) {
+    const r = contrast(nameInk, boardBg);
+    eq(`game names clear 7:1 on the board (got ${r.toFixed(1)}:1)`, r >= 7, true);
   }
 
-  // Every price rail carries white text, so each band colour has to hold up
-  // against white on its own.
-  const bands = [...css.matchAll(/\.band-(\d+) \.lotto-lane-rail[^{]*\{background:(#[0-9a-fA-F]{6})/g)];
-  eq("every price band has a rail colour", bands.length >= 7, true);
+  /* The price moved off a rail down the side of a whole row and onto the
+     ticket, in a circle in its corner. It still carries white text, so
+     each band colour still has to hold up against white on its own. */
+  const bands = [...css.matchAll(/\.lotto-price\.band-(\d+)[^{]*\{background:(#[0-9a-fA-F]{6})/g)];
+  eq("every price band has a colour", bands.length >= 7, true);
   for (const [, band, colour] of bands) {
     const r = contrast("#ffffff", colour);
-    eq(`the $${band} rail clears 3:1 against white (got ${r.toFixed(1)}:1)`, r >= 3, true);
+    eq(`the $${band} price circle clears 3:1 against white (got ${r.toFixed(1)}:1)`, r >= 3, true);
   }
 
   // Type that scales all the way down is a board that is technically laid out
@@ -5919,6 +5924,82 @@ section("The customer board");
   eq("and so does no game at all", paArtwork(""), null);
   eq("every entry is a game number and a URL",
      Object.entries(PA_ARTWORK).every(([g, u]) => /^\d{4}$/.test(g) && u.includes(`PA-${g}_`)), true);
+}
+
+/* ---------------------------------------------------------
+   The board fits the screen it is mirrored onto
+--------------------------------------------------------- */
+section("The board on a television");
+
+{
+  /* A television above a counter is never scrolled, so a row below the
+     fold is a row that does not exist. The arrangement is solved against
+     the space available rather than stored as a number: seven across is
+     right for forty games and absurd for eight. */
+  const wide = (n: number) => fitColumns(n, 1920, 1080);
+  eq("eight tickets on a 16:9 screen go four across", wide(8), 4);
+  eq("one ticket does not get a grid", wide(1), 1);
+  eq("more tickets means more columns", wide(50) > wide(8), true);
+
+  // Whatever it picks has to actually fit, which is the only promise the
+  // board makes: every row on the screen, nothing below the fold.
+  for (const n of [1, 2, 5, 8, 13, 24, 40, 63, 120]) {
+    const cols = fitColumns(n, 1920, 1080);
+    const rows = Math.ceil(n / cols);
+    const size = Math.min(1920 / cols, 1080 / rows / 1.18);
+    eq(`${n} tickets fit in one screen (${cols} across, ${rows} down)`, rows * size * 1.18 <= 1081, true);
+  }
+
+  // A tall screen takes fewer across than a wide one with the same count.
+  eq("a portrait screen stacks rather than spreads", fitColumns(12, 1080, 1920) < fitColumns(12, 1920, 1080), true);
+
+  // Before the first measurement there is nothing to solve against, and a
+  // board that renders one tile per row until the observer fires would be
+  // a visible lurch on every load.
+  eq("an unmeasured board still guesses squarely", fitColumns(16, 0, 0), 4);
+  eq("and an empty one asks for nothing", fitColumns(0, 1920, 1080), 1);
+}
+
+{
+  const root = findRoot();
+  const page = readFileSync(join(root, "app/board/[id]/page.tsx"), "utf8");
+  const share = readFileSync(join(root, "app/api/lottery/displays/[id]/share/route.ts"), "utf8");
+  const board = readFileSync(join(root, "components/lottery/Board.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+
+  /* The television page takes a key instead of a session, because a TV has
+     a remote rather than a keyboard. That makes the key the whole of the
+     authorization, so it has to be compared properly and lead nowhere
+     else. */
+  eq("the board page checks the key", /sameKey\(k, board\.shareKey\)/.test(page), true);
+  eq("and compares it without leaking where it differs", /timingSafeEqual/.test(page), true);
+  eq("a board nobody shared is not readable", /!board\?\.shareKey/.test(page), true);
+  // The store comes from the board, never from the request: there is no
+  // parameter on this page that could point it at another store or day.
+  eq("the store comes from the board, not the caller", /getLotteryData\(board\.storeId\)/.test(page), true);
+  eq("and the day is today, not whatever was asked for", /const date = todayStr\(\)/.test(page), true);
+
+  // Minting a URL that needs no sign-in is a disclosure, and disclosures
+  // are the owner's to make — everything under /api/lottery/ is otherwise
+  // open to a clerk by design.
+  eq("only an owner can mint the link", /requireOwner\(request\)/.test(share), true);
+  eq("a board from another store cannot be shared", /board\.storeId !== session\.storeId/.test(share), true);
+  eq("the key is random, not derived", /randomBytes\(32\)/.test(share), true);
+  eq("and it can be turned off again", /export async function DELETE/.test(share), true);
+  // Asking twice must not break a television already showing the first one.
+  eq("minting twice keeps the same key", /board\.shareKey \?\? randomBytes/.test(share), true);
+
+  /* One board component, two pages. A board that previews differently from
+     the thing on the wall is worse than having no preview. */
+  eq("the panel and the television render the same board", /from "@\/components\/lottery\/Board"/.test(page), true);
+  eq("its handlers are optional, since a server page has none",
+     /onPriceFilter\?: /.test(board) && /onExit\?: /.test(board), true);
+
+  // The price moved onto the ticket; the lanes that wasted most of a
+  // television on empty rail are gone.
+  eq("no price lanes remain", /lotto-lane/.test(css) || /lotto-lane/.test(board), false);
+  eq("the price is a circle on the ticket", /\.lotto-price\{[^}]*border-radius:50%/.test(css), true);
+  eq("and the board does not scroll", /\.lotto-board\.full\{[^}]*overflow:hidden/.test(css), true);
 }
 
 /* ---- The camera reads what a lottery book is printed in ---- */

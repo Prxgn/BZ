@@ -23,15 +23,34 @@ import { paArtworkSource } from "@/lib/lottery/scan/paArtwork";
  * input that reaches `fetch` at all.
  */
 export async function GET(request: Request, ctx: RouteContext<"/api/lottery/art/[gameNumber]">) {
-  const { session, response } = await requireSession(request);
-  if (!session) return response;
+  /* Two ways to be allowed in, because two very different things ask.
+     The app asks with a session. A television asks with a board's share
+     key in the URL, because it has a remote rather than a keyboard — and
+     the pictures are the same ticket faces that television is already
+     showing the whole shop. A key names exactly one board, which names
+     exactly one store, so it is as scoped as a session is. */
+  const key = new URL(request.url).searchParams.get("k");
+  let storeId: string | null = null;
+
+  if (key) {
+    const board = await prisma.lotteryDisplay.findUnique({
+      where: { shareKey: key },
+      select: { storeId: true },
+    });
+    storeId = board?.storeId ?? null;
+    if (!storeId) return NextResponse.json({ error: "No artwork for that game" }, { status: 404 });
+  } else {
+    const { session, response } = await requireSession(request);
+    if (!session) return response;
+    storeId = session.storeId;
+  }
 
   /* Pennsylvania's tickets, to a Pennsylvania store. Game numbers are only
      unique within a state — Georgia has a 1807 too, and it is a different
      ticket — so serving these to anyone who asks would eventually put the
      wrong ticket on somebody's wall. */
   const store = await prisma.store.findUnique({
-    where: { id: session.storeId },
+    where: { id: storeId },
     select: { lotteryState: true },
   });
   if (store?.lotteryState !== "PA") {

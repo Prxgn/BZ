@@ -1188,6 +1188,16 @@ model LotteryDisplay {
   showEndNumbers  Boolean @default(true)
   showBinNumbers  Boolean @default(true)
 
+  /// A secret in the URL, so a television can show this board without
+  /// anybody signing in on it. Null until somebody asks for the link.
+  ///
+  /// A TV has a remote, not a keyboard, and the board is the one screen in
+  /// this app whose whole purpose is being read by strangers — so the thing
+  /// it needs is a long URL it can sit on, not an account. The key is
+  /// random, per board, and rotatable, and the page it opens shows only
+  /// what the board is configured to show.
+  shareKey  String?  @unique
+
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
