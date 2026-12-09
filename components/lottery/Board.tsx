@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { fitColumns, type DisplayTile } from "@/lib/lottery/logic";
+import { fitColumns, rackSlots, type DisplayTile } from "@/lib/lottery/logic";
 
 /**
  * The board itself, apart from the screen that configures it.
@@ -76,7 +76,11 @@ export function Board({
     return () => ro.disconnect();
   }, []);
 
-  const cols = fitColumns(tiles.length, area.w, area.h, TILE_ASPECT);
+  /* Boxes, not books. The grid is the rack, so an empty box takes its own
+     place in it and every number after it stays where the clerk says it
+     is. The fit is solved against the slots for the same reason. */
+  const slots = rackSlots(tiles);
+  const cols = fitColumns(slots.length, area.w, area.h, TILE_ASPECT);
 
   return (
     <div className={`lotto-board${fullScreen ? " full" : ""}`} style={{ background: board.background }}>
@@ -116,32 +120,43 @@ export function Board({
           className="lotto-grid"
           style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
         >
-          {tiles.map((t) => (
-            /* The ticket, not a label for it. A rack of plastic dispensers
-               shows the artwork, and the artwork is what a customer is
-               already scanning for — the name is how they ask for it once
-               they have found it. A game with no picture keeps a coloured
-               tile rather than leaving a hole in the grid. */
-            <div key={t.bookNumber} className={`lotto-tile${t.imageUrl ? " art" : ""}`}>
-              <span className={`lotto-shot${t.imageUrl ? "" : ` plain band-${bandFor(t.price)}`}`}>
-                {t.imageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img className="lotto-art" src={t.imageUrl} alt="" loading="lazy" />
-                )}
-                {/* The price, where it is on the ticket anyway. It used to
-                    be a rail down the side of a whole row, which gave one
-                    $50 game a full-width lane on a television. */}
-                <span className={`lotto-price band-${bandFor(t.price)}`}>${t.price}</span>
-                {board.showBinNumbers && <span className="lotto-bin">{t.bin ?? "\u2013"}</span>}
-                {t.where === "safe" && <span className="lotto-where">in the safe</span>}
-                <span className="lotto-tile-foot">
-                  {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
-                  {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+          {slots.map(({ bin, tile: t }, i) =>
+            t === null ? (
+              /* An empty box. It is on the wall as an empty box, and
+                 leaving it out would slide every number after it up one. */
+              <div key={`empty-${bin ?? i}`} className="lotto-tile">
+                <span className="lotto-shot empty">
+                  {board.showBinNumbers && bin !== null && <span className="lotto-bin dim">{bin}</span>}
                 </span>
-              </span>
-              <span className="lotto-tile-name">{t.gameName}</span>
-            </div>
-          ))}
+                <span className="lotto-tile-name" />
+              </div>
+            ) : (
+              /* The ticket, not a label for it. A rack of plastic
+                 dispensers shows the artwork, and the artwork is what a
+                 customer is already scanning for — the name is how they
+                 ask for it once they have found it. A game with no picture
+                 keeps a coloured tile rather than leaving a hole. */
+              <div key={t.bookNumber} className={`lotto-tile${t.imageUrl ? " art" : ""}`}>
+                <span className={`lotto-shot${t.imageUrl ? "" : ` plain band-${bandFor(t.price)}`}`}>
+                  {t.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img className="lotto-art" src={t.imageUrl} alt="" loading="lazy" />
+                  )}
+                  {/* The price, where it is on the ticket anyway. It used
+                      to be a rail down the side of a whole row, which gave
+                      one $50 game a full-width lane on a television. */}
+                  <span className={`lotto-price band-${bandFor(t.price)}`}>${t.price}</span>
+                  {board.showBinNumbers && bin !== null && <span className="lotto-bin">{bin}</span>}
+                  {t.where === "safe" && <span className="lotto-where">in the safe</span>}
+                  <span className="lotto-tile-foot">
+                    {board.showEndNumbers && <span className="lotto-end">at #{t.endNumber}</span>}
+                    {t.remaining > 0 && t.remaining <= 5 && <span className="lotto-low">{t.remaining} left</span>}
+                  </span>
+                </span>
+                <span className="lotto-tile-name">{t.gameName}</span>
+              </div>
+            )
+          )}
         </div>
       )}
     </div>

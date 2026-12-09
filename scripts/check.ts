@@ -24,7 +24,7 @@ import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
-import { displayTiles, displayPriceTiers, digitsOnly, fitColumns } from "../lib/lottery/logic";
+import { displayTiles, displayPriceTiers, digitsOnly, fitColumns, rackSlots } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
@@ -5958,6 +5958,40 @@ section("The board on a television");
   // a visible lurch on every load.
   eq("an unmeasured board still guesses squarely", fitColumns(16, 0, 0), 4);
   eq("and an empty one asks for nothing", fitColumns(0, 1920, 1080), 1);
+}
+
+{
+  /* The board is the rack, so position on screen is box number — not
+     "however many books happen to come before this one". */
+  const tile = (bin: number | null, bookNumber = `B${bin}`) =>
+    ({ bookNumber, bin, gameName: "G", price: 5, endNumber: 0, remaining: 10, soldOut: false, where: "counter", gameNumber: "1", imageUrl: null }) as never;
+
+  const gappy = rackSlots([tile(17), tile(19), tile(20)]);
+  eq("the rack runs from box one", gappy.length, 20);
+  eq("box 19 is in the nineteenth place", gappy[18]?.tile?.bookNumber, "B19");
+  // The bug this fixes: packed, box 19 landed eighteenth and a customer
+  // told "19" was looking at 20.
+  eq("not the eighteenth, where packing put it", gappy[17]?.tile, null);
+  eq("an empty box is still a box", gappy[17]?.bin, 18);
+  eq("and boxes below the first book are empty too", gappy[0]?.tile, null);
+
+  // Stock with no box is real stock; it goes on the end rather than away.
+  const loose = rackSlots([tile(2), tile(null, "NOBOX")]);
+  eq("a book with no box still appears", loose.some((x) => x.tile?.bookNumber === "NOBOX"), true);
+  eq("after the numbered ones", loose[loose.length - 1]?.tile?.bookNumber, "NOBOX");
+  // Two books in one box is somebody mid-swap, not a thing to hide.
+  const shared = rackSlots([tile(1, "FIRST"), tile(1, "SECOND")]);
+  eq("two books in one box both show", shared.filter((x) => x.tile).length, 2);
+
+  // A board with no box numbers at all is a list, not a rack.
+  const unnumbered = rackSlots([tile(null, "A"), tile(null, "B")]);
+  eq("no box numbers means no empty boxes invented", unnumbered.length, 2);
+
+  /* One finger slip in a field that takes 999 would otherwise turn a rack
+     of forty into a grid of four hundred, nearly all of it empty. */
+  const typo = rackSlots([tile(1), tile(2), tile(3), tile(400)]);
+  eq("a mistyped box number does not empty the screen", typo.length, 4);
+  eq("and the books are all still on it", typo.filter((x) => x.tile).length, 4);
 }
 
 {

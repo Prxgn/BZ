@@ -182,6 +182,71 @@ export function displayTiles(data: LotteryData, opts: DisplayOptions, date: stri
 }
 
 /**
+ * One slot on the board: a box on the rack, and whatever is in it.
+ *
+ * `tile` is null for a box that is empty today.
+ */
+export interface RackSlot {
+  bin: number | null;
+  tile: DisplayTile | null;
+}
+
+/**
+ * Lay the board out the way the rack is laid out.
+ *
+ * The board already showed each book's box number, and it already put them
+ * in box order — and that is not the same as being the rack. If boxes 17
+ * and 19 have books in them and 18 is empty, a board that simply lists what
+ * it has puts 19 in the eighteenth position. A clerk says "number 19", the
+ * customer counts to the nineteenth picture and is looking at number 20.
+ * Every missing box shifts everything after it by one, and the numbers are
+ * the entire point of the screen.
+ *
+ * So the grid is indexed by box number rather than packed: box 19 is in the
+ * nineteenth place whatever is or is not in the eighteenth, and an empty box
+ * shows as an empty box, which is also what it looks like on the wall.
+ *
+ * Books with no box number go on the end — they are real stock and dropping
+ * them would be worse — and so does a second book sharing a box, which is
+ * somebody mid-swap rather than a thing to hide.
+ */
+export function rackSlots(tiles: DisplayTile[]): RackSlot[] {
+  const numbered = tiles.filter((t) => t.bin !== null && t.bin > 0);
+  const loose = tiles.filter((t) => t.bin === null || t.bin <= 0);
+  if (numbered.length === 0) return loose.map((t) => ({ bin: null, tile: t }));
+
+  const byBin = new Map<number, DisplayTile>();
+  const sharing: DisplayTile[] = [];
+  for (const t of numbered) {
+    const b = t.bin as number;
+    if (byBin.has(b)) sharing.push(t);
+    else byBin.set(b, t);
+  }
+
+  const highest = Math.max(...byBin.keys());
+
+  /* A typed box number is somebody's finger on a keyboard, and the field
+     takes anything up to 999. One book filed in box 400 would otherwise
+     turn a rack of forty into a grid of four hundred, almost all of it
+     empty, and the screen would be useless until somebody found the typo.
+     So there is a ceiling on empty boxes rather than a ratio: a counted
+     number is predictable, where a ratio quietly packs a real rack whose
+     books happen to sit high up it. Two dozen gaps is more rack than
+     anyone runs with holes in; past that they are more likely wrong. */
+  const MOST_EMPTY_BOXES = 24;
+  if (highest - byBin.size > MOST_EMPTY_BOXES) {
+    return [...numbered, ...loose]
+      .sort((a, b) => (a.bin ?? Number.MAX_SAFE_INTEGER) - (b.bin ?? Number.MAX_SAFE_INTEGER))
+      .map((t) => ({ bin: t.bin ?? null, tile: t }));
+  }
+
+  const out: RackSlot[] = [];
+  for (let b = 1; b <= highest; b++) out.push({ bin: b, tile: byBin.get(b) ?? null });
+  for (const t of [...sharing, ...loose]) out.push({ bin: t.bin ?? null, tile: t });
+  return out;
+}
+
+/**
  * How many tickets across, so that all of them fit on the screen at once.
  *
  * A board is mirrored onto a television bolted above a counter. Nobody

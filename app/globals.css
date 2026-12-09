@@ -3353,3 +3353,11 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   padding:7px 10px;border:1px solid var(--line);border-radius:6px;
   background:var(--sunken);color:var(--ink);
 }
+/* An empty box on the rack. Quiet enough that a customer reads past it and
+   definite enough that the numbering still counts through it — which is the
+   whole reason it is drawn at all. */
+.lotto-shot.empty{
+  background:rgba(255,255,255,.045);
+  border:1px dashed rgba(255,255,255,.14);
+}
+.lotto-bin.dim{background:rgba(8,14,24,.45);color:rgba(255,255,255,.42);}
