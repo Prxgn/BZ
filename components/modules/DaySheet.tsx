@@ -376,15 +376,18 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="v">{money(totalOut)}</span>
           </div>
         </div>
-      </div>
-
-      <div className="cs-bar">
-        <span className="cs-progress">
-          {filled} of {shown.length} lines entered
-        </span>
-        <button className={`btn btn-sm ${editing ? "btn-gold" : "btn-ghost"}`} onClick={() => setEditing((v) => !v)}>
-          {editing ? "Done" : "Edit lines"}
-        </button>
+        {/* The progress and the way into editing live on the same strip as
+            the verdict rather than on a second one under it. Two full-width
+            bars above the figures cost a third of the screen between them
+            and neither was worth that much of it. */}
+        <div className="cs-bar">
+          <span className="cs-progress">
+            {filled} of {shown.length} entered
+          </span>
+          <button className={`btn btn-sm ${editing ? "btn-gold" : "btn-ghost"}`} onClick={() => setEditing((v) => !v)}>
+            {editing ? "Done" : "Edit lines"}
+          </button>
+        </div>
       </div>
 
       {/* Left is what the day produced, right is what can be shown for it.

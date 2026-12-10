@@ -5233,9 +5233,28 @@ section("Fitting the close-out on a screen");
 
   /* A close-out is a ledger, not a form. 33px a row put the day over two
      screens; the input carries the height and the row adds almost nothing. */
-  eq("the rows are tight", /\.cs-group \.field-row\{padding:1px 0/.test(css), true);
-  eq("and so are the boxes in them", /\.cs-group \.field-row input\{width:92px;padding:2px 7px/.test(css), true);
-  eq("the counted columns match", /\.cs-extras \.field-row\{padding:1px 0/.test(css), true);
+  /* Asserted as a ceiling rather than one exact number. The first version
+     of these pinned "padding:1px 0" and "width:92px", so tightening the
+     sheet further broke the checks that exist to keep it tight — which is
+     the wrong way round. What matters is that a row stays a ledger line
+     and never drifts back to a form field. */
+  // `padding:0` is written without a unit, so the unit is optional here.
+  const pxIn = (re: RegExp) => Number(re.exec(css)?.[1] ?? 999);
+  const rowPad = pxIn(/\.cs-group \.field-row\{padding:(\d+)(?:px)?/);
+  eq(`the rows are tight (${rowPad}px)`, rowPad <= 1, true);
+  const boxPad = pxIn(/\.cs-group \.field-row input\{width:\d+px;padding:(\d+)px/);
+  eq(`and so are the boxes in them (${boxPad}px)`, boxPad <= 2, true);
+  const boxWide = pxIn(/\.cs-group \.field-row input\{width:(\d+)px/);
+  eq(`a money box is no wider than it needs (${boxWide}px)`, boxWide <= 92, true);
+  const extraPad = pxIn(/\.cs-extras \.field-row\{padding:(\d+)(?:px)?/);
+  eq(`the counted columns match (${extraPad}px)`, extraPad <= 1, true);
+
+  /* The verdict is one strip, not a banner and a bar stacked on it. The two
+     of them took the top third of the screen to say "balanced". */
+  eq("the progress sits on the verdict strip",
+     /<div className="cs-sides">[^]*?<div className="cs-bar">/.test(sheet), true);
+  const heroMax = Number(/\.cs-gap \.v\{[^}]*?font-size:clamp\([^,]+,[^,]+,(\d+)px\)/.exec(css)?.[1] ?? 99);
+  eq(`the verdict figure is a figure, not a headline (${heroMax}px)`, heroMax <= 26, true);
 
   /* Six cards at a 236px floor fit five across, so the sixth wrapped and the
      band cost two rows — 495px of screen for about 250px of content. */

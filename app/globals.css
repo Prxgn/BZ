@@ -2791,10 +2791,16 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 --------------------------------------------------------- */
 .cs{display:flex;flex-direction:column;gap:10px;}
 
+/* One strip, not three.
+
+   The verdict, the two totals, the progress and the way into editing were
+   a banner and a bar, stacked, and together they took the top third of the
+   screen to say "$0.00, balanced". A close-out is read by its figures; the
+   answer belongs above them but not instead of them. */
 .cs-verdict{
-  display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;
+  display:flex;align-items:center;gap:16px;flex-wrap:wrap;
   background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
-  padding:12px 16px;
+  padding:7px 14px;
   /* One rail, coloured by outcome. A balanced day is the quiet one. */
   border-left:4px solid var(--ink-soft);
 }
@@ -2802,26 +2808,29 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-verdict.over{border-left-color:var(--gold);}
 .cs-verdict.short{border-left-color:var(--red);}
 
-.cs-gap{display:flex;flex-direction:column;gap:0;min-width:0;}
+/* Across, not down: the word, the figure and the sentence are one line of
+   reading, and stacking them made a headline out of a status. */
+.cs-gap{display:flex;align-items:baseline;gap:9px;min-width:0;flex-wrap:wrap;}
 .cs-gap .k{font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--ink-soft);}
 .cs-gap .v{
   font-family:var(--mono);font-variant-numeric:tabular-nums;
-  font-size:clamp(26px,3.4vw,38px);font-weight:800;letter-spacing:-1.8px;line-height:1.05;
+  font-size:clamp(19px,2.1vw,25px);font-weight:800;letter-spacing:-1px;line-height:1.1;
 }
 .cs-verdict.short .cs-gap .v{color:var(--red);}
 .cs-verdict.over .cs-gap .v{color:var(--gold-ink, var(--gold));}
 .cs-gap .s{font-size:11.5px;color:var(--ink-soft);}
 
-.cs-sides{display:flex;gap:18px;flex:none;}
+.cs-sides{display:flex;gap:16px;flex:none;margin-left:auto;}
 .cs-side{display:flex;flex-direction:column;gap:0;text-align:right;}
 .cs-side .k{font-size:9.5px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:var(--ink-soft);}
-.cs-side .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:17px;font-weight:800;letter-spacing:-.6px;}
+.cs-side .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:15px;font-weight:800;letter-spacing:-.6px;}
 
-.cs-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+/* Now a passenger on the verdict strip rather than a bar of its own. */
+.cs-bar{display:flex;align-items:center;gap:9px;flex:none;}
 .cs-progress{font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
 
-.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;align-items:start;}
-.cs-col{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px;align-items:start;}
+.cs-col{display:flex;flex-direction:column;gap:5px;min-width:0;}
 .cs-colhead{
   display:flex;align-items:baseline;justify-content:space-between;gap:10px;
   font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--ink-soft);
@@ -2832,7 +2841,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   text-transform:none;color:var(--ink-strong);font-variant-numeric:tabular-nums;
 }
 
-.cs-group{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:7px 10px 8px;}
+.cs-group{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:5px 9px 6px;}
 .cs-grouphead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
 .cs-grouphead .t{font-size:13px;font-weight:800;letter-spacing:-.2px;}
 .cs-grouphead .a{font-family:var(--mono);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
@@ -2846,10 +2855,10 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 /* 33px a row was a form; a close-out is a ledger. Elistars runs its daily
    at about 26 and fits the whole day on one screen, which is the point of
    the screen. The input carries the height — the row adds almost nothing. */
-.cs-group .field-row{padding:1px 0;border-bottom:none;gap:8px;}
-.cs-group .field-row label{font-size:12.5px;line-height:1.3;}
-.cs-group .field-row .hint{font-size:10px;margin-top:0;}
-.cs-group .field-row input{width:92px;padding:2px 7px;font-size:12.5px;}
+.cs-group .field-row{padding:0;border-bottom:none;gap:8px;}
+.cs-group .field-row label{font-size:12px;line-height:1.25;}
+.cs-group .field-row .hint{font-size:9.5px;margin-top:0;line-height:1.2;}
+.cs-group .field-row input{width:84px;padding:1px 6px;font-size:12px;}
 .cs-lineactions{display:flex;gap:5px;flex:none;}
 
 /* Gallons, price, amount — the shape of a pump report line. The amount
@@ -3418,8 +3427,8 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    visible either way: it is the chrome that hides, never the numbers. */
 .dept-grid{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;}
 .dept-head,.dept-row{
-  display:grid;grid-template-columns:1fr 92px 92px 52px;
-  align-items:center;gap:8px;padding:2px 10px;
+  display:grid;grid-template-columns:1fr 78px 78px 46px;
+  align-items:center;gap:6px;padding:0 9px;
 }
 .dept-head{
   background:var(--paper-dim);border-bottom:1px solid var(--line);
@@ -3432,12 +3441,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .dept-row:hover{background:var(--paper-dim);}
 /* A row with figures in it reads as filled in without being hovered. */
 .dept-row.on{background:var(--gold-bg);}
-.dept-name{font-size:12.5px;color:var(--ink);}
+.dept-name{font-size:12px;color:var(--ink);line-height:1.9;}
 .dept-row.on .dept-name{font-weight:700;color:var(--ink-strong);}
 
 .dept-row input{
-  width:100%;font-family:var(--mono);font-size:12.5px;text-align:right;
-  padding:5px 7px;border-radius:5px;color:var(--ink-strong);
+  width:100%;font-family:var(--mono);font-size:12px;text-align:right;
+  padding:2px 6px;border-radius:5px;color:var(--ink-strong);
   /* Invisible chrome, visible value. */
   border:1px solid transparent;background:transparent;
   transition:border-color .1s,background-color .1s;
