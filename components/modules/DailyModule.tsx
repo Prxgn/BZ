@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { DayPicker } from "./DayPicker";
-import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { CrudPanel, money, todayStr, useCollection, type Row } from "./common";
 import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { FuelDeliveryPanel } from "./FuelDelivery";
@@ -92,12 +92,6 @@ interface Line {
   retail: string;
 }
 
-/** What a line actually makes, once cost and shelf price are both known. */
-function lineMargin(l: { cost: string; retail: string }): string {
-  const m = marginFromRetail(Number(l.cost) || 0, Number(l.retail) || 0);
-  return m === null ? "\u2014" : `${(m * 100).toFixed(1)}%`;
-}
-
 function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
   const { rows, loading, create, remove } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
   const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
@@ -112,7 +106,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
      department and again by remembering to add a row for it. The grid is
      the whole chart of departments; typing a cost against one is the whole
      interaction. */
-  const [byDept, setByDept] = useState<Record<string, { cost: string; retail: string }>>({});
+  const [byDept, setByDept] = useState<Record<string, { cost: string; retail: string; pct: string }>>({});
   const [pay, setPay] = useState({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
   const [busy, setBusy] = useState(false);
 
@@ -132,14 +126,44 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
      Only ever a starting point. Overtype the retail and the line keeps what
      was typed, and reports the margin that actually implies.
   ------------------------------------------------------- */
+  /* Cost, shelf price and margin are three views of two numbers, and a
+     buyer thinks in whichever two they happen to know. Type a cost and the
+     margin fills the shelf price; overtype the shelf price and the margin
+     follows it; type the margin you want and the shelf price moves to
+     suit. Whichever one was touched last is the one that stands.
+
+     The margin is a box rather than a readout because "what do I have to
+     charge to make thirty on this?" is the question actually being asked
+     at the counter, and it was the one view you could not drive from. */
   const setDept = useCallback(
-    (departmentId: string, patch: Partial<{ cost: string; retail: string }>, autofillRetail = false) => {
+    (departmentId: string, patch: Partial<{ cost: string; retail: string; pct: string }>, from: "cost" | "retail" | "pct") => {
       setByDept((prev) => {
-        const merged = { ...{ cost: "", retail: "" }, ...prev[departmentId], ...patch };
-        if (autofillRetail) {
-          const m = marginOf(departmentId);
-          const c = Number(merged.cost) || 0;
-          merged.retail = m > 0 && c > 0 ? String(retailFromCost(c, m)) : "";
+        const merged = { ...{ cost: "", retail: "", pct: "" }, ...prev[departmentId], ...patch };
+        const cost = Number(merged.cost) || 0;
+
+        // A margin of 100 would divide by zero on the way to a shelf price,
+        // and a blank box is somebody mid-edit rather than a margin of none.
+        const asked = merged.pct.trim() === "" ? null : Number(merged.pct);
+        const usable = (n: number | null): n is number => n !== null && Number.isFinite(n) && n > 0 && n < 100;
+
+        if (from === "retail") {
+          // The shelf price is the claim; the margin reports what it means.
+          const m = marginFromRetail(cost, Number(merged.retail) || 0);
+          merged.pct = m === null ? "" : (m * 100).toFixed(1);
+        } else if (from === "pct") {
+          // Only ever drives the shelf price. Clearing the box must leave it
+          // cleared — filling it back in from the department's default makes
+          // a field nobody can empty.
+          if (usable(asked) && cost > 0) merged.retail = String(retailFromCost(cost, asked / 100));
+        } else {
+          // A cost was typed. Use the margin on the row if there is one, and
+          // the department's standing margin if there is not.
+          const standing = marginOf(departmentId) * 100;
+          const pct = usable(asked) ? asked : standing;
+          if (cost > 0 && usable(pct)) {
+            merged.retail = String(retailFromCost(cost, pct / 100));
+            if (merged.pct.trim() === "") merged.pct = pct.toFixed(1);
+          }
         }
         return { ...prev, [departmentId]: merged };
       });
@@ -203,12 +227,14 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
 
   return (
     <>
-      <Tiles items={[{ label: "Purchases today", value: money(dayTotal), hero: true, sub: date }]} />
-
+      {/* The day's total used to be a hero tile the height of six rows,
+          saying one number that belongs on the heading of the thing it is
+          the total of. */}
       <div className="card">
         <div className="card-head">
           <h3>Purchases</h3>
           <span className="count-pill">{rows.length}</span>
+          <span className="head-total">{money(dayTotal)}</span>
         </div>
         <div className="card-body tight">
           {loading ? (
@@ -305,7 +331,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                     className="no-spin"
                     aria-label={`Cost for ${String(d.name)}`}
                     value={v.cost}
-                    onChange={(e) => setDept(id, { cost: e.target.value }, true)}
+                    onChange={(e) => setDept(id, { cost: e.target.value }, "cost")}
                   />
                   <input
                     type="number"
@@ -314,15 +340,21 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                     className="no-spin"
                     aria-label={`Retail for ${String(d.name)}`}
                     value={v.retail}
-                    onChange={(e) => setDept(id, { retail: e.target.value })}
+                    onChange={(e) => setDept(id, { retail: e.target.value }, "retail")}
                   />
-                  {/* The department's standing margin until there are two
-                      figures to work the real one out from — and the real
-                      one the moment there are, because an overtyped shelf
-                      price is the thing worth seeing. */}
-                  <span className="dept-pct">
-                    {typed ? lineMargin(v) : standing > 0 ? `${(standing * 100).toFixed(0)}%` : "\u2014"}
-                  </span>
+                  {/* Typed, not reported. "What do I charge to make thirty
+                      on this?" is the question asked at the counter, and
+                      the margin was the one view you could not drive from. */}
+                  <input
+                    type="number"
+                    step="0.1"
+                    inputMode="decimal"
+                    className="no-spin dept-pctbox"
+                    aria-label={`Margin for ${String(d.name)}`}
+                    placeholder={standing > 0 ? (standing * 100).toFixed(0) : "\u2014"}
+                    value={v.pct}
+                    onChange={(e) => setDept(id, { pct: e.target.value }, "pct")}
+                  />
                 </div>
               );
             })}
@@ -358,24 +390,28 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                   className="no-spin"
                   value={pay[key]}
                   placeholder="0.00"
+                  /* Reaching for a tender box means "this is where the rest
+                     of it went", so the rest of it is what lands in the
+                     box. Pay half in cash and click Check and Check holds
+                     the balance — which is the whole of what anybody ever
+                     typed into the second box by hand.
+
+                     Only into an empty one, and the text is selected, so
+                     this never overwrites a figure and never costs more
+                     than one keystroke to ignore. */
+                  onFocus={(e) => {
+                    const already = Number(pay[key]) || 0;
+                    if (already !== 0) return;
+                    const rest = Math.round((totals.cost - paidTotal(payNums)) * 100) / 100;
+                    if (rest <= 0) return;
+                    setPay((x) => ({ ...x, [key]: String(rest) }));
+                    const el = e.currentTarget;
+                    // After React has put the value in, or there is nothing
+                    // to select yet.
+                    requestAnimationFrame(() => el.select());
+                  }}
                   onChange={(e) => setPay((x) => ({ ...x, [key]: e.target.value }))}
                 />
-                <button
-                  type="button"
-                  className="pay-fill"
-                  title={`Put the rest of the invoice on ${label.toLowerCase()}`}
-                  disabled={totals.cost <= 0}
-                  onClick={() =>
-                    setPay((x) => ({
-                      ...x,
-                      // The REST of it, not the whole invoice: on a second
-                      // line that is what is actually left to settle.
-                      [key]: String(Math.max(0, Math.round((totals.cost - paidTotal(payNums) + (Number(x[key]) || 0)) * 100) / 100)),
-                    }))
-                  }
-                >
-                  rest
-                </button>
                 {key === "paidCheck" && (
                   <input
                     className="pay-ref"

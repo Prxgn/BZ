@@ -5977,10 +5977,34 @@ section("Entering a delivery");
      invoice that touched two. */
   eq("only the departments typed into are saved",
      /\.filter\(\(\[, v\]\) => \(Number\(v\.cost\) \|\| 0\) !== 0 \|\| \(Number\(v\.retail\) \|\| 0\) !== 0\)/.test(mod), true);
-  // The % is the margin, which is the question the column is asking.
-  eq("the per-cent column is the margin", /lineMargin\(v\)/.test(mod), true);
-  eq("an untouched row shows the department's standing margin",
-     /standing > 0 \? `\$\{\(standing \* 100\)\.toFixed\(0\)\}%`/.test(mod), true);
+  /* Cost, shelf price and margin are three views of two numbers, and a
+     buyer thinks in whichever two they happen to know. All three are
+     typeable; whichever was touched last stands. The margin being a
+     readout was the gap — "what do I charge to make thirty on this?" is
+     the question asked at the counter and it was the one view you could
+     not drive from. */
+  eq("the margin is typed, not only reported", /aria-label=\{`Margin for/.test(mod), true);
+  eq("typing a cost works the shelf price out", /from === "retail"/.test(mod), true);
+  eq("typing a shelf price works the margin out", /marginFromRetail\(cost, Number\(merged\.retail\)/.test(mod), true);
+  eq("and typing a margin works the shelf price out", /retailFromCost\(cost, pct \/ 100\)/.test(mod), true);
+  eq("a row nobody has given one falls back to the department's",
+     /marginOf\(departmentId\) \* 100/.test(mod), true);
+  // A margin of 100% would divide by zero on the way to a shelf price.
+  eq("an impossible margin is refused rather than dividing by zero",
+     /n > 0 && n < 100/.test(mod), true);
+  // A blank box is somebody mid-edit. Refilling it from the department's
+  // default the instant it is cleared makes a field nobody can empty.
+  eq("clearing the margin leaves it cleared",
+     /if \(usable\(asked\) && cost > 0\) merged\.retail/.test(mod), true);
+
+  /* Reaching for a tender box means "this is where the rest of it went". */
+  eq("a tender box fills with what is still owed", /onFocus=\{\(e\) => \{/.test(mod), true);
+  eq("but never over a figure already in it", /if \(already !== 0\) return;/.test(mod), true);
+  eq("and the rest buttons it replaces are gone", /pay-fill/.test(mod), false);
+
+  // One number does not need a tile the height of six rows.
+  eq("the day's total sits on the heading", /className="head-total"/.test(mod), true);
+  eq("not in a hero tile", /hero: true/.test(mod), false);
   // An invoice on terms needs a date, or "unpaid" has nothing to sort by.
   eq("an invoice can carry a due date", /dueDate: dueDate \|\| null/.test(mod), true);
 }

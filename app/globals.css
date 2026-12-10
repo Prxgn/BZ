@@ -3463,3 +3463,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   .dept-head,.dept-row{grid-template-columns:1fr 76px 76px 44px;gap:5px;padding:2px 7px;}
   .dept-row input{border-color:var(--line);background:var(--sunken);}
 }
+/* The day's total, on the heading of the thing it totals. It used to be a
+   hero tile the height of six rows saying one number. */
+.card-head .head-total{
+  margin-left:auto;font-family:var(--mono);font-variant-numeric:tabular-nums;
+  font-size:14px;font-weight:800;color:var(--ink-strong);
+}
+/* The margin box. Narrower than cost and retail because it is two digits
+   and a point, and right up against the per-cent sign it implies. */
+.dept-pctbox{text-align:right;}
