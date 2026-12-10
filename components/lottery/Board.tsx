@@ -127,6 +127,12 @@ export function Board({
               <div key={`empty-${bin ?? i}`} className="lotto-tile">
                 <span className="lotto-shot empty">
                   {board.showBinNumbers && bin !== null && <span className="lotto-bin dim">{bin}</span>}
+                  {/* "Ticket out" is what the counter calls an empty bin, so
+                      it is what the board should call one. A grey square
+                      says something is missing; it does not say the game
+                      that was in it has run out and nobody should be sent
+                      to look for it. */}
+                  <span className="lotto-out">Ticket out</span>
                 </span>
                 <span className="lotto-tile-name" />
               </div>

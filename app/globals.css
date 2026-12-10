@@ -3361,3 +3361,13 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   border:1px dashed rgba(255,255,255,.14);
 }
 .lotto-bin.dim{background:rgba(8,14,24,.45);color:rgba(255,255,255,.42);}
+/* An empty bin, named. Quiet enough that a customer's eye passes over it
+   and legible enough across a shop that nobody asks for what is gone. */
+.lotto-out{
+  position:absolute;inset:0;z-index:2;
+  display:flex;align-items:center;justify-content:center;
+  padding:0 6px;text-align:center;
+  color:rgba(255,255,255,.5);
+  font-size:clamp(9px,1.05cqw,17px);font-weight:800;
+  letter-spacing:.04em;text-transform:uppercase;line-height:1.2;
+}

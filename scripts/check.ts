@@ -6020,6 +6020,10 @@ section("The board on a television");
   // told "19" was looking at 20.
   eq("not the eighteenth, where packing put it", gappy[17]?.tile, null);
   eq("an empty box is still a box", gappy[17]?.bin, 18);
+  // And it says what it is. A grey square says something is missing; it
+  // does not say the game that was there has run out.
+  eq("an empty box says ticket out",
+     /Ticket out/.test(readFileSync(join(findRoot(), "components/lottery/Board.tsx"), "utf8")), true);
   eq("and boxes below the first book are empty too", gappy[0]?.tile, null);
 
   // Stock with no box is real stock; it goes on the end rather than away.
