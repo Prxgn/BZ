@@ -10,7 +10,7 @@ const LOTTERY_STATES = ["FL", "GA", "NJ", "PA", "OTHER"] as const;
 
 const SELECT = {
   name: true, legalEntity: true, lotteryState: true, commissionRate: true,
-  vendingMachines: true, dailyLayout: true,
+  vendingMachines: true, dailyLayout: true, midPremiumShare: true,
 } as const;
 
 export async function GET(request: Request) {
@@ -50,6 +50,23 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Vending machines must be between 1 and 20" }, { status: 400 });
     }
     data.vendingMachines = n;
+  }
+
+  /* The mid-grade recipe. Stored as a fraction, refused at 0 and 1 because
+     neither is a blend: a mid tank drawing nothing from premium would cost
+     the store the whole difference between the two on every gallon sold,
+     silently, for as long as nobody noticed. */
+  if (typeof body?.midPremiumShare === "number") {
+    if (!(body.midPremiumShare > 0) || !(body.midPremiumShare < 1)) {
+      return NextResponse.json(
+        { error: "The premium share of mid grade has to be between 0 and 100% — neither end is a blend." },
+        { status: 400 }
+      );
+    }
+    if (session.role === "CLERK") {
+      return NextResponse.json({ error: "Only a manager can change the fuel blend" }, { status: 403 });
+    }
+    data.midPremiumShare = body.midPremiumShare;
   }
 
   // Arranging the panels is a manager's job, done once when the store is set

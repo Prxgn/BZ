@@ -7,6 +7,7 @@ import { StorePanel } from "./StorePanel";
 import { ScannerPanel } from "./ScannerPanel";
 import { StaffPanel } from "./StaffPanel";
 import { LayoutPanel } from "./LayoutPanel";
+import { FuelSetupPanel } from "./FuelSetupPanel";
 
 export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState("store");
@@ -20,6 +21,7 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
   const vendors = useCollection("/api/setup/vendors", onToast);
   const accounts = useCollection("/api/setup/accounts", onToast);
   const banks = useCollection("/api/setup/banks", onToast);
+  const tanks = useCollection("/api/setup/tanks", onToast);
 
   const SECTIONS: { id: string; label: string; icon: string; count?: number }[] = [
     { id: "store", label: "Store", icon: "\u2302" },
@@ -28,6 +30,7 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
     { id: "vendors", label: "Vendors", icon: "\u25A4", count: vendors.rows.length },
     { id: "accounts", label: "Accounts", icon: "\u25A7", count: accounts.rows.length },
     { id: "banks", label: "Banks", icon: "\u2616", count: banks.rows.length },
+    { id: "fuel", label: "Fuel", icon: "\u26FD", count: tanks.rows.length },
     { id: "layout", label: "Layout", icon: "\u25EB" },
     { id: "scanner", label: "Scanner", icon: "\u2016" },
   ];
@@ -89,6 +92,8 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
           ]}
         />
       )}
+
+      {tab === "fuel" && <FuelSetupPanel onToast={onToast} />}
 
       {tab === "vendors" && (
         <CrudPanel

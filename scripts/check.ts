@@ -45,7 +45,7 @@ import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/man
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
-  MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
+  MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
@@ -2703,6 +2703,34 @@ section("Fuel deliveries");
   eq("the tanks are regular, premium and diesel", TANK_GRADES.map(([g]) => g), ["REG", "PRE", "DSL"]);
 
   // 87 / 89 / 93 blends straight: (89 - 87) / (93 - 87).
+  /* The blend is the store's, not a constant.
+     Mid grade is not a product anybody buys — there is no mid tank and no
+     mid delivery. It is regular and premium mixed at the pump, so every
+     gallon of it drains two tanks and costs what those two cost, and which
+     two-thirds depends on the octanes a forecourt posts and on its
+     jobber's recipe. A real Florida station runs 65 regular to 35 premium;
+     87/89/93 blends a third. Hard-coding either is right for one store. */
+  eq("a store's own blend is used", to6(midDraw(100, 0.35).PRE), 35);
+  eq("and the rest comes out of regular", to6(midDraw(100, 0.35).REG), 65);
+  eq("a blended gallon costs what that store's parts cost",
+     to6(midCostPerGallon(3, 4, 0.35) ?? 0), to6(3 * 0.65 + 4 * 0.35));
+
+  /* Neither end of the range is a blend, and a mid tank drawing nothing
+     from premium would cost the store the whole difference between the two
+     on every gallon — quietly, for as long as nobody noticed. So an
+     impossible figure falls back to the octane one rather than being used. */
+  eq("a share of nothing is not a blend", to6(midPremiumShare(0)), to6(1 / 3));
+  eq("nor is a share of everything", to6(midPremiumShare(1)), to6(1 / 3));
+  eq("nor is a negative one", to6(midPremiumShare(-0.2)), to6(1 / 3));
+  eq("nor a missing one", to6(midPremiumShare(null)), to6(1 / 3));
+  eq("nor a nonsense one", to6(midPremiumShare(Number.NaN)), to6(1 / 3));
+  eq("a real one is kept", to6(midPremiumShare(0.35)), 0.35);
+
+  // The two halves a screen shows, which must add to the whole.
+  eq("the two halves are shown as percents", midBlendPercents(0.35), { regular: 65, premium: 35 });
+  eq("and they add up", midBlendPercents(0.333333).regular + midBlendPercents(0.333333).premium, 100);
+
+  // Unasked, nothing changes: the default is still the 87/89/93 figure.
   eq("a mid gallon is a third premium", to6(MID_PREMIUM_SHARE), to6(1 / 3));
   eq("so 300 mid gallons came out of regular", to6(midDraw(300).REG), 200);
   eq("and out of premium", to6(midDraw(300).PRE), 100);
@@ -5944,6 +5972,25 @@ section("The customer board");
   eq("and so does no game at all", paArtwork(""), null);
   eq("every entry is a game number and a URL",
      Object.entries(PA_ARTWORK).every(([g, u]) => /^\d{4}$/.test(g) && u.includes(`PA-${g}_`)), true);
+}
+
+{
+  const root = findRoot();
+  const storeRoute = readFileSync(join(root, "app/api/store/route.ts"), "utf8");
+  const setup = readFileSync(join(root, "components/modules/SetupModule.tsx"), "utf8");
+  const panel = readFileSync(join(root, "components/modules/FuelSetupPanel.tsx"), "utf8");
+
+  eq("the blend is a store setting", /midPremiumShare: true/.test(storeRoute), true);
+  eq("and neither end of the range is accepted",
+     /!\(body\.midPremiumShare > 0\) \|\| !\(body\.midPremiumShare < 1\)/.test(storeRoute), true);
+  // A clerk changing the fuel recipe changes every fuel margin in the app.
+  eq("only a manager can change it", /Only a manager can change the fuel blend/.test(storeRoute), true);
+
+  eq("Setup has somewhere to put it", /id: "fuel", label: "Fuel"/.test(setup), true);
+  /* There is no mid tank to add, so the grade list for a tank must not
+     offer one — a store that adds it would be counting gallons twice. */
+  eq("no mid tank can be added", /TANK_GRADES\.map/.test(panel), true);
+  eq("only one of the two numbers is typed", /aria-label="Premium share of a mid-grade gallon"/.test(panel), true);
 }
 
 /* ---------------------------------------------------------

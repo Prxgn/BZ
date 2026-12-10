@@ -28,14 +28,38 @@ export type FuelGrade = (typeof FUEL_GRADES)[number][0];
 export const TANK_GRADES = FUEL_GRADES.filter(([g]) => g !== "MID");
 
 /**
- * The premium share of a blended mid-grade gallon.
+ * The premium share of a blended mid-grade gallon, when nobody has said.
  *
  * Octane blends straight, so the share follows from the three numbers on the
  * island: at 87 / 89 / 93 it is (89 - 87) / (93 - 87) = one third premium to
- * two thirds regular. A store posting 91 premium instead blends half and
- * half, which is the one thing to change here if the island says 91.
+ * two thirds regular. That is the common island and the right answer for a
+ * store that never touches this.
+ *
+ * It is only the default, though. Which two-thirds a forecourt actually
+ * blends depends on the octanes it posts and on the jobber's recipe — one
+ * real Florida station runs 65% regular to 35% premium — so the figure
+ * lives on the store and this is what it falls back to.
  */
 export const MID_PREMIUM_SHARE = (89 - 87) / (93 - 87);
+
+/**
+ * Read a store's blend back, whatever is in the column.
+ *
+ * A share of 0 or 1 is not a blend, it is a grade — and a mid-grade tank
+ * drawing nothing from premium would quietly cost the store the entire
+ * difference between the two on every gallon. Anything outside the range
+ * falls back to the octane figure rather than being used.
+ */
+export function midPremiumShare(stored: number | null | undefined): number {
+  const n = Number(stored);
+  return Number.isFinite(n) && n > 0 && n < 1 ? n : MID_PREMIUM_SHARE;
+}
+
+/** The two halves as whole percents, for a screen to show and edit. */
+export function midBlendPercents(share: number): { regular: number; premium: number } {
+  const pre = Math.round(midPremiumShare(share) * 1000) / 10;
+  return { regular: Math.round((100 - pre) * 10) / 10, premium: pre };
+}
 
 /**
  * Cost per gallon delivered, or null when nobody has said what it cost.
@@ -54,9 +78,9 @@ export function costPerGallonDelivered(cost: number, gallons: number): number | 
 }
 
 /** Which tanks a mid-grade gallon actually came out of. */
-export function midDraw(gallons: number): { REG: number; PRE: number } {
+export function midDraw(gallons: number, share?: number | null): { REG: number; PRE: number } {
   const g = Number(gallons) || 0;
-  const pre = g * MID_PREMIUM_SHARE;
+  const pre = g * midPremiumShare(share ?? MID_PREMIUM_SHARE);
   return { REG: g - pre, PRE: pre };
 }
 
@@ -64,9 +88,10 @@ export function midDraw(gallons: number): { REG: number; PRE: number } {
  * What a blended gallon of mid grade cost, from what its two parts cost.
  * Null unless both parts have a cost — half a blend priced is not a price.
  */
-export function midCostPerGallon(reg: number | null, pre: number | null): number | null {
+export function midCostPerGallon(reg: number | null, pre: number | null, share?: number | null): number | null {
   if (reg === null || pre === null) return null;
-  return reg * (1 - MID_PREMIUM_SHARE) + pre * MID_PREMIUM_SHARE;
+  const p = midPremiumShare(share ?? MID_PREMIUM_SHARE);
+  return reg * (1 - p) + pre * p;
 }
 
 export function gradeName(grade: string): string {

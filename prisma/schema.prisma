@@ -92,6 +92,20 @@ model Store {
   // machine they sit in, so two machines never pool into one count.
   vendingMachines Int @default(1)
 
+  /// The premium share of a blended mid-grade gallon, 0 to 1.
+  ///
+  /// Mid grade is not a product a store buys; it is regular and premium
+  /// mixed at the pump, so every gallon of it drains two tanks and costs
+  /// what those two cost. Which two-thirds it is depends on the octanes a
+  /// store actually posts: at 87/89/93 it blends a third premium, and a
+  /// store posting different numbers blends differently. One real Florida
+  /// forecourt runs 65% regular to 35% premium.
+  ///
+  /// It was a constant in the code, which is right for exactly one store.
+  /// The default is still the 87/89/93 figure, because that is the common
+  /// island and a store that never looks at this gets the right answer.
+  midPremiumShare Float @default(0.333333)
+
   // Learned barcode layouts, keyed by digit count:
   //   {"14":[4,7,3],"12":[3,6,3]}
   // A store carries tickets from more than one vendor, and those don't share
