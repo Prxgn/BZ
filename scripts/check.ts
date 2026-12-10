@@ -5928,6 +5928,45 @@ section("The customer board");
 }
 
 /* ---------------------------------------------------------
+   The purchase grid
+--------------------------------------------------------- */
+section("Entering a delivery");
+
+{
+  const mod = readFileSync(join(findRoot(), "components/modules/DailyModule.tsx"), "utf8");
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  /* The whole chart of departments, not a list you add to. Which
+     departments a delivery hits is not a decision anybody should make
+     twice — once by picking it and again by remembering to add a row. */
+  eq("every department is a row", /departments\.map\(\(d\) => \{/.test(mod), true);
+  eq("nothing is added by hand any more", /Add line/.test(mod), false);
+  eq("and the department dropdown is gone with it", /<option value="">—<\/option>\s*\{departments\.map/.test(mod), false);
+
+  /* The boxes hide, the numbers never do. Thirteen departments drawn as
+     thirteen pairs of input boxes is a wall, and most invoices touch two. */
+  eq("the input chrome is invisible at rest",
+     /\.dept-row input\{[^}]*border:1px solid transparent;background:transparent/.test(css), true);
+  eq("and comes back under the cursor",
+     /\.dept-row:hover input,[^{]*\{border-color:var\(--line\)/.test(css), true);
+  eq("and for the keyboard, which has no cursor",
+     /\.dept-row input:focus\{/.test(css), true);
+  // A touch screen has nothing to hover with, so there the boxes just are.
+  eq("a phone simply shows them", /@media \(max-width: 560px\)\{[^]*?\.dept-row input\{border-color:var\(--line\)/.test(css), true);
+
+  /* A chart of thirteen must not save thirteen empty lines against an
+     invoice that touched two. */
+  eq("only the departments typed into are saved",
+     /\.filter\(\(\[, v\]\) => \(Number\(v\.cost\) \|\| 0\) !== 0 \|\| \(Number\(v\.retail\) \|\| 0\) !== 0\)/.test(mod), true);
+  // The % is the margin, which is the question the column is asking.
+  eq("the per-cent column is the margin", /lineMargin\(v\)/.test(mod), true);
+  eq("an untouched row shows the department's standing margin",
+     /standing > 0 \? `\$\{\(standing \* 100\)\.toFixed\(0\)\}%`/.test(mod), true);
+  // An invoice on terms needs a date, or "unpaid" has nothing to sort by.
+  eq("an invoice can carry a due date", /dueDate: dueDate \|\| null/.test(mod), true);
+}
+
+/* ---------------------------------------------------------
    A fuel day, one grade at a time
 
    Begin, sold, delivered, end — the walk a forecourt is read by. Every

@@ -105,7 +105,14 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
 
   const [vendorId, setVendorId] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
-  const [lines, setLines] = useState<Line[]>([{ departmentId: "", cost: "", retail: "" }]);
+  const [dueDate, setDueDate] = useState("");
+  /* Keyed by department rather than a list of added lines.
+     A delivery hits the departments it hits, and which ones is not a
+     decision anybody should have to make twice — once by picking the
+     department and again by remembering to add a row for it. The grid is
+     the whole chart of departments; typing a cost against one is the whole
+     interaction. */
+  const [byDept, setByDept] = useState<Record<string, { cost: string; retail: string }>>({});
   const [pay, setPay] = useState({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
   const [busy, setBusy] = useState(false);
 
@@ -125,21 +132,30 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
      Only ever a starting point. Overtype the retail and the line keeps what
      was typed, and reports the margin that actually implies.
   ------------------------------------------------------- */
-  const setLine = useCallback(
-    (i: number, patch: Partial<Line>, autofillRetail = false) => {
-      setLines((ls) => {
-        const next = [...ls];
-        const merged = { ...next[i], ...patch };
+  const setDept = useCallback(
+    (departmentId: string, patch: Partial<{ cost: string; retail: string }>, autofillRetail = false) => {
+      setByDept((prev) => {
+        const merged = { ...{ cost: "", retail: "" }, ...prev[departmentId], ...patch };
         if (autofillRetail) {
-          const m = marginOf(merged.departmentId);
+          const m = marginOf(departmentId);
           const c = Number(merged.cost) || 0;
-          if (m > 0 && c > 0) merged.retail = String(retailFromCost(c, m));
+          merged.retail = m > 0 && c > 0 ? String(retailFromCost(c, m)) : "";
         }
-        next[i] = merged;
-        return next;
+        return { ...prev, [departmentId]: merged };
       });
     },
     [marginOf]
+  );
+
+  /* Only the departments somebody actually typed into. A chart of thirteen
+     departments must not save thirteen zero-value lines against an invoice
+     that touched two. */
+  const lines: Line[] = useMemo(
+    () =>
+      Object.entries(byDept)
+        .filter(([, v]) => (Number(v.cost) || 0) !== 0 || (Number(v.retail) || 0) !== 0)
+        .map(([departmentId, v]) => ({ departmentId, cost: v.cost, retail: v.retail })),
+    [byDept]
   );
 
   const totals = useMemo(
@@ -173,12 +189,13 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       return;
     }
     setBusy(true);
-    const okSaved = await create({ date, vendorId, invoiceNo, lines, ...pay, ...payNums });
+    const okSaved = await create({ date, vendorId, invoiceNo, dueDate: dueDate || null, lines, ...pay, ...payNums });
     setBusy(false);
     if (okSaved) {
       setVendorId("");
       setInvoiceNo("");
-      setLines([{ departmentId: "", cost: "", retail: "" }]);
+      setDueDate("");
+      setByDept({});
       setPay({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
       onToast("Purchase saved");
     }
@@ -250,53 +267,66 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
               <label>Invoice #</label>
               <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
             </div>
+            <div className="form-field">
+              <label>
+                Due date<span className="hint">Blank for paid on delivery</span>
+              </label>
+              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            </div>
           </div>
 
-          <div className="line-head">
-            <span>Department</span>
-            <span>Cost</span>
-            <span>Retail</span>
-            <span>Margin</span>
-            <span />
-          </div>
-          {lines.map((l, i) => (
-            <div className="line-row" key={i}>
-              <select
-                value={l.departmentId}
-                onChange={(e) => setLine(i, { departmentId: e.target.value }, true)}
-              >
-                <option value="">—</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {String(d.name)}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                step="0.01"
-                value={l.cost}
-                onChange={(e) => setLine(i, { cost: e.target.value }, true)}
-              />
-              <input
-                type="number"
-                step="0.01"
-                value={l.retail}
-                placeholder={marginOf(l.departmentId) > 0 ? "fills in" : "0.00"}
-                onChange={(e) => setLine(i, { retail: e.target.value })}
-              />
-              {/* What this line actually makes, which is the margin only
-                  until somebody overtypes the shelf price. */}
-              <span className="line-margin">{lineMargin(l)}</span>
-              <button
-                className="rowbtn"
-                onClick={() => setLines(lines.length === 1 ? [{ departmentId: "", cost: "", retail: "" }] : lines.filter((_, j) => j !== i))}
-                title="Remove line"
-              >
-                &times;
-              </button>
+          {/* Every department, quiet until you reach for it.
+
+              A chart of thirteen departments drawn as thirteen pairs of
+              input boxes is a wall, and most invoices touch two of them.
+              So the grid is the chart — nothing to add, nothing to pick —
+              and the boxes only draw themselves under the cursor or under
+              a cursor's worth of attention. What is typed stays visible
+              either way: it is the chrome that hides, not the numbers. */}
+          <div className="dept-grid">
+            <div className="dept-head">
+              <span>Department</span>
+              <span>Cost</span>
+              <span>Retail</span>
+              <span>%</span>
             </div>
-          ))}
+            {departments.map((d) => {
+              const id = String(d.id);
+              const v = byDept[id] ?? { cost: "", retail: "" };
+              const typed = v.cost !== "" || v.retail !== "";
+              const standing = marginOf(id);
+              return (
+                <div className={`dept-row${typed ? " on" : ""}`} key={id}>
+                  <span className="dept-name">{String(d.name)}</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    className="no-spin"
+                    aria-label={`Cost for ${String(d.name)}`}
+                    value={v.cost}
+                    onChange={(e) => setDept(id, { cost: e.target.value }, true)}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    className="no-spin"
+                    aria-label={`Retail for ${String(d.name)}`}
+                    value={v.retail}
+                    onChange={(e) => setDept(id, { retail: e.target.value })}
+                  />
+                  {/* The department's standing margin until there are two
+                      figures to work the real one out from — and the real
+                      one the moment there are, because an overtyped shelf
+                      price is the thing worth seeing. */}
+                  <span className="dept-pct">
+                    {typed ? lineMargin(v) : standing > 0 ? `${(standing * 100).toFixed(0)}%` : "\u2014"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
 
           {/* How it was settled. The invoice total is one click away in each
               box — an invoice paid in full is the common case and nobody
@@ -370,9 +400,6 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
           </div>
 
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
-            <button className="btn btn-ghost btn-sm" onClick={() => setLines([...lines, { departmentId: "", cost: "", retail: "" }])}>
-              Add line
-            </button>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
               {busy ? "Saving\u2026" : `Save ${money(draftTotal)}${totals.margin !== null ? ` \u00b7 ${(totals.margin * 100).toFixed(1)}%` : ""}`}
             </button>
