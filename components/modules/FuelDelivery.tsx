@@ -6,10 +6,13 @@ import { TankGauge } from "./charts";
 import {
   TANK_GRADES,
   deliveryTotals,
+  gradeDay,
   gradeName,
   lastCostPerGallon,
   paymentGap,
   type DeliveryLine,
+  type GradeDay,
+  type TankDay,
 } from "@/lib/modules/fuel";
 
 interface Line extends DeliveryLine {
@@ -66,6 +69,7 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
   const [rows, setRows] = useState<Delivery[]>([]);
   const [history, setHistory] = useState<Delivery[]>([]);
   const [tanks, setTanks] = useState<Tank[]>([]);
+  const [day, setDay] = useState<{ tanks: (TankDay & { tankNumber: number; read: boolean })[]; pump: { grade: string; gallons: number; amount: number }[] } | null>(null);
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
@@ -76,11 +80,13 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
         fetch(`/api/daily/fuel-purchases?date=${date}`, { signal }).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/daily/fuel-purchases`, { signal }).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/reports/fuel-month?start=${date}&end=${date}`, { signal }).then((r) => (r.ok ? r.json() : null)),
-      ]).then(([today, all, fuel]) => {
+        fetch(`/api/fuel/day?date=${date}`, { signal }).then((r) => (r.ok ? r.json() : null)),
+      ]).then(([today, all, fuel, forecourt]) => {
         if (!today) return;
         setRows(today.rows ?? []);
         setHistory(all?.rows ?? []);
         setTanks(fuel?.tanks ?? []);
+        setDay(forecourt ?? null);
         setLoadedDate(date);
       }),
     [date]
@@ -118,8 +124,59 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
     void load();
   }
 
+  /* Begin, sold, delivered, end — one column per grade.
+     This is the walk a forecourt is actually read by, and the app had
+     every number for it already: the tanks say how big they are, the
+     readings say what was in them, the day sheet says what went through
+     the pump, and the deliveries say what the last gallon cost. What was
+     missing was the one place they sit next to each other. */
+  const strip: GradeDay[] = day
+    ? TANK_GRADES.map(([grade]) => grade)
+        .filter((grade) => day.tanks.some((t) => t.grade === grade))
+        .map((grade) => {
+          const p = day.pump.find((x) => x.grade === grade);
+          return gradeDay(grade, day.tanks, p ? p.amount : null, costByGrade.get(grade)?.perGallon ?? null);
+        })
+    : [];
+
   return (
     <>
+      {strip.length > 0 && (
+        <div className="grade-strip">
+          {strip.map((g) => (
+            <div className="grade-col" key={g.grade}>
+              <div className="grade-head">{g.label}</div>
+              <GradeLine
+                k="Begin"
+                v={gals(g.begin)}
+                /* Against the tank's size, because "2,645" means nothing
+                   without knowing whether that is nearly full or nearly a
+                   call to the jobber. */
+                sub={g.capacity > 0 ? `of ${gals(g.capacity)}` : undefined}
+              />
+              <GradeLine k="Sold" v={gals(g.sold)} at={g.soldPerGallon} />
+              <GradeLine k="Dlvd" v={gals(g.delivered)} />
+              <GradeLine
+                k="End"
+                v={gals(g.end)}
+                at={g.costPerGallon}
+                lead
+                /* A stick reading and begin-plus-delivered-less-sold are
+                   two different claims. Saying which one this is, is the
+                   difference between noticing a leak and not. */
+                sub={g.endMeasured ? undefined : "book figure — not sticked"}
+              />
+              {g.variance !== null && g.variance !== 0 && (
+                <div className={`grade-var${Math.abs(g.variance) >= 50 ? " bad" : ""}`}>
+                  {g.variance > 0 ? "+" : ""}
+                  {gals(g.variance)} against the book
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {tanks.length > 0 && (
         <div className="tanks">
           {tanks.map((t) => {
@@ -502,5 +559,40 @@ function Num({ value, onChange, cents }: { value: number; onChange: (v: number) 
       placeholder={cents ? "0.00" : "0"}
       onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
     />
+  );
+}
+
+/** Gallons, grouped, with no cents — a tank is not measured that finely. */
+function gals(n: number): string {
+  return Math.round(Number(n) || 0).toLocaleString();
+}
+
+/** Fuel is priced to a tenth of a cent, and the tenth is the margin. */
+function ppg(n: number): string {
+  return `$${(Number(n) || 0).toFixed(3)}`;
+}
+
+function GradeLine({
+  k,
+  v,
+  at,
+  sub,
+  lead,
+}: {
+  k: string;
+  v: string;
+  at?: number | null;
+  sub?: string;
+  lead?: boolean;
+}) {
+  return (
+    <div className={`grade-line${lead ? " lead" : ""}`}>
+      <span className="grade-k">{k}</span>
+      <span className="grade-v">
+        {v}
+        {at ? <span className="grade-at"> @ {ppg(at)}</span> : null}
+        {sub ? <span className="grade-sub">{sub}</span> : null}
+      </span>
+    </div>
   );
 }

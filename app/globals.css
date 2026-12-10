@@ -3371,3 +3371,40 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   font-size:clamp(9px,1.05cqw,17px);font-weight:800;
   letter-spacing:.04em;text-transform:uppercase;line-height:1.2;
 }
+
+/* ---------- The forecourt, one column per grade ----------
+
+   Begin, sold, delivered, end. The same walk the scratch-off stock does,
+   for the same reason: what was here, what moved, what is left. Columns
+   rather than rows because a manager compares grades against each other —
+   "is premium moving?" — far more often than they read one grade down. */
+.grade-strip{
+  display:grid;gap:12px;margin-bottom:14px;
+  grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+}
+.grade-col{
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--card);padding:10px 12px 8px;
+}
+.grade-head{
+  font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--ink-soft);padding-bottom:6px;margin-bottom:4px;
+  border-bottom:1px solid var(--line);
+}
+.grade-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:3px 0;}
+.grade-k{font-size:11.5px;color:var(--ink-soft);font-weight:700;}
+.grade-v{font-family:var(--mono);font-size:13px;color:var(--ink-strong);text-align:right;}
+/* The price per gallon is the half of the figure that decides whether the
+   day made money, so it is not dimmed into a footnote. */
+.grade-at{color:var(--gold-ink);font-weight:700;}
+.grade-sub{display:block;font-family:var(--sans);font-size:10px;color:var(--ink-soft);font-weight:400;}
+/* End is tomorrow's Begin, so it carries the rule the way a tape total does. */
+.grade-line.lead{border-top:1.5px solid var(--rule-strong);margin-top:4px;padding-top:6px;}
+.grade-line.lead .grade-v{font-weight:800;}
+.grade-var{
+  margin-top:5px;font-size:10.5px;font-weight:700;color:var(--ink-soft);
+  font-family:var(--mono);
+}
+/* Fifty gallons out is a measuring error. Fifty gallons out repeatedly is
+   a leak, and that is a different conversation. */
+.grade-var.bad{color:var(--red);}

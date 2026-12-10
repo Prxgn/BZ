@@ -163,6 +163,99 @@ export function deliveryTotals(lines: DeliveryLine[]): DeliveryTotals {
  * ever found months later against a jobber statement, so the screen says so
  * on the day. Half a cent of slack, because a bill of lading rounds.
  */
+/**
+ * ---------------------------------------------------------
+ * THE DAY, ONE GRADE AT A TIME
+ * ---------------------------------------------------------
+ */
+
+/** A tank, and what was read off it on the day being looked at. */
+export interface TankDay {
+  grade: string;
+  capacity: number;
+  openGallons: number;
+  deliveredGallons: number;
+  soldGallons: number;
+  /** Stick or ATG. Zero when nobody measured. */
+  actualGallons: number;
+}
+
+/**
+ * The four figures a forecourt runs on, for one grade.
+ *
+ * Begin, sold, delivered, end — the same walk the scratch-off stock does,
+ * because it is the same question: what was here, what moved, what is left.
+ * A grade is the unit rather than a tank because that is what the pump
+ * sells and what the jobber prices; two tanks of regular are one number to
+ * everybody except the person sticking them.
+ *
+ * End is measured when somebody measured it and computed when nobody did.
+ * The distinction is kept rather than hidden: a stick reading and
+ * begin-plus-delivered-less-sold are different claims, and a screen that
+ * shows the second while implying the first is how a leak goes unnoticed
+ * for a month.
+ */
+export interface GradeDay {
+  grade: string;
+  label: string;
+  capacity: number;
+  begin: number;
+  delivered: number;
+  sold: number;
+  /** What is left. Measured if anybody measured, otherwise the book figure. */
+  end: number;
+  /** Whether `end` came off a stick rather than out of the arithmetic. */
+  endMeasured: boolean;
+  /** Measured less book. Null when nobody measured, because then there is
+      nothing to compare and a zero would read as "all square". */
+  variance: number | null;
+  /** What a gallon sold for today, from the day's own fuel sales. */
+  soldPerGallon: number | null;
+  /** What the last gallon in cost, landed. */
+  costPerGallon: number | null;
+}
+
+export function gradeDay(
+  grade: string,
+  tanks: TankDay[],
+  soldAmount: number | null,
+  costPerGallon: number | null
+): GradeDay {
+  const mine = tanks.filter((t) => t.grade === grade);
+  const sum = (pick: (t: TankDay) => number) => mine.reduce((a, t) => a + (Number(pick(t)) || 0), 0);
+
+  const capacity = sum((t) => t.capacity);
+  const begin = sum((t) => t.openGallons);
+  const delivered = sum((t) => t.deliveredGallons);
+  const sold = sum((t) => t.soldGallons);
+  const book = begin + delivered - sold;
+
+  // Measured only if somebody actually put a stick in. A tank left at zero
+  // is a tank nobody read, not a tank that is empty.
+  const measuredTanks = mine.filter((t) => (Number(t.actualGallons) || 0) > 0);
+  const endMeasured = measuredTanks.length > 0 && measuredTanks.length === mine.length;
+  const end = endMeasured ? sum((t) => t.actualGallons) : book;
+
+  return {
+    grade,
+    label: gradeName(grade),
+    capacity,
+    begin,
+    delivered,
+    sold,
+    end,
+    endMeasured,
+    variance: endMeasured ? round3(end - book) : null,
+    soldPerGallon: sold > 0 && soldAmount !== null && soldAmount > 0 ? round3(soldAmount / sold) : null,
+    costPerGallon,
+  };
+}
+
+/** Gallons are read to three places; two would lose a tenth of a cent. */
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
 export function paymentGap(total: number, paid: number): number {
   const gap = (Number(paid) || 0) - (Number(total) || 0);
   return Math.abs(gap) < 0.005 ? 0 : gap;

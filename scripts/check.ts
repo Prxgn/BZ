@@ -43,6 +43,7 @@ import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/l
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
+import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midCostPerGallon, midDraw, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -5924,6 +5925,76 @@ section("The customer board");
   eq("and so does no game at all", paArtwork(""), null);
   eq("every entry is a game number and a URL",
      Object.entries(PA_ARTWORK).every(([g, u]) => /^\d{4}$/.test(g) && u.includes(`PA-${g}_`)), true);
+}
+
+/* ---------------------------------------------------------
+   A fuel day, one grade at a time
+
+   Begin, sold, delivered, end — the walk a forecourt is read by. Every
+   number for it was already in the app, scattered across the tanks, the
+   readings, the day sheet and the deliveries; what was missing was the one
+   place they sit next to each other.
+--------------------------------------------------------- */
+section("A fuel day, by grade");
+
+{
+  const tank = (over: Partial<TankDay> = {}): TankDay => ({
+    grade: "REG",
+    capacity: 16000,
+    openGallons: 0,
+    deliveredGallons: 0,
+    soldGallons: 0,
+    actualGallons: 0,
+    ...over,
+  });
+
+  // The figures off one real day at a Pennsylvania store.
+  const one = gradeDay("REG", [tank({ openGallons: 2645, soldGallons: 892, deliveredGallons: 8082, actualGallons: 9835 })], 3388.9, 3.691);
+  eq("begin is what was in the tank", one.begin, 2645);
+  eq("delivered is what came off the truck", one.delivered, 8082);
+  eq("sold is what went through the pump", one.sold, 892);
+  eq("end is what was sticked", one.end, 9835);
+  eq("and it says it was sticked", one.endMeasured, true);
+  // 2645 + 8082 - 892 = 9835. Dead on, so the variance is zero rather than
+  // absent: nobody measuring is a different thing from measuring square.
+  eq("a tank that ties out has no variance", one.variance, 0);
+  // 3388.90 over 892 gallons is 3.799 a gallon, which is what the pump
+  // sign said that day. Fuel is priced to a tenth of a cent and the tenth
+  // is most of the margin, so it is not rounded to two.
+  eq("the pump price is the money over the gallons", one.soldPerGallon, 3.799);
+  eq("and the cost is what the last gallon in cost", one.costPerGallon, 3.691);
+
+  /* Measured and computed are two different claims, and a screen that
+     shows the second while implying the first is how a leak goes unnoticed
+     for a month. */
+  const unsticked = gradeDay("REG", [tank({ openGallons: 1000, soldGallons: 200, deliveredGallons: 0 })], null, null);
+  eq("an unsticked tank still has an end", unsticked.end, 800);
+  eq("but does not claim to have been measured", unsticked.endMeasured, false);
+  eq("and offers no variance to read into", unsticked.variance, null);
+
+  // Short by a hundred gallons is the thing this screen exists to catch.
+  const short = gradeDay("REG", [tank({ openGallons: 1000, soldGallons: 200, actualGallons: 700 })], null, null);
+  eq("a tank short against the book says so", short.variance, -100);
+
+  /* A grade is the unit, not a tank: two tanks of regular are one number
+     to everybody except the person sticking them. */
+  const twin = gradeDay("REG", [
+    tank({ capacity: 10000, openGallons: 1000, soldGallons: 100, actualGallons: 900 }),
+    tank({ capacity: 6000, openGallons: 500, soldGallons: 50, actualGallons: 450 }),
+  ], null, null);
+  eq("two tanks of one grade add up", twin.begin, 1500);
+  eq("including their size", twin.capacity, 16000);
+  eq("and their reading", twin.end, 1350);
+
+  // Half-read is not read. One tank sticked and one not cannot be summed
+  // into a measured total without inventing the half nobody looked at.
+  const half = gradeDay("REG", [tank({ actualGallons: 900 }), tank({ actualGallons: 0 })], null, null);
+  eq("half a grade sticked is not a measured grade", half.endMeasured, false);
+
+  // Nothing sold means no price to report — not a price of zero.
+  const quiet = gradeDay("REG", [tank({ openGallons: 500 })], 0, null);
+  eq("a grade that sold nothing quotes no price", quiet.soldPerGallon, null);
+  eq("a grade with no tanks is empty, not broken", gradeDay("DSL", [tank()], null, null).capacity, 0);
 }
 
 /* ---------------------------------------------------------
