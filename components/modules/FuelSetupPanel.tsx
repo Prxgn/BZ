@@ -115,7 +115,12 @@ export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
                 hundred is two ways to be wrong about one number. */}
             <div className="blend-row">
               <span className="blend-k">{FUEL_GRADES.find(([g]) => g === "REG")?.[1] ?? "Regular"}</span>
-              <span className="blend-v">{regular !== null ? `${regular}%` : "—"}</span>
+              {/* Same geometry as the row below, so the two percentages
+                  read as one column: digits under digits, % under %. */}
+              <span className="blend-in">
+                <span className="blend-v">{regular !== null ? regular : "—"}</span>
+                <span className="blend-pc">%</span>
+              </span>
             </div>
             <div className="blend-row">
               <span className="blend-k">{FUEL_GRADES.find(([g]) => g === "PRE")?.[1] ?? "Premium"}</span>

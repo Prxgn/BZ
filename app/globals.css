@@ -1612,7 +1612,10 @@ table.data-table td.quiet{color:transparent;}
 .field-grid .form-field{margin:0;}
 .form-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}
 .form-field label{font-size:12px;font-weight:600;color:var(--ink);}
-.form-field label .hint{font-weight:400;color:var(--ink-soft);}
+/* Every other .hint in the app sits on its own line under its label.
+   This one did not, so "Due date" and "Blank for paid on delivery" ran
+   together into one unreadable string of small caps. */
+.form-field label .hint{display:block;font-weight:400;font-size:11px;line-height:1.25;color:var(--ink-soft);margin-top:1px;}
 .form-field input, .form-field select{
   font-family:var(--sans);font-size:13px;
   border:1px solid var(--line);border-radius:8px;padding:8px 10px;
@@ -1644,7 +1647,11 @@ table.data-table td.quiet{color:transparent;}
 .pay-total{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
 .pay-owed{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:9px;
   background:var(--gold-bg);color:var(--gold-ink);font-style:normal;font-size:10.5px;font-weight:800;}
-.pay-row{display:grid;grid-template-columns:60px 110px 44px 1fr;gap:8px;align-items:center;padding:2px 0;}
+/* Column three holds the reference beside the amount: a check number
+   on the Check row, a date on the EFT row. At 44px it held neither —
+   the placeholder read "Che" and the date input was a lone calendar
+   glyph. A date input is the wider of the two, so it sets the width. */
+.pay-row{display:grid;grid-template-columns:60px 110px 134px 1fr;gap:8px;align-items:center;padding:2px 0;}
 .pay-row label{font-size:12px;color:var(--ink);}
 .pay-row input{padding:4px 8px;font-size:12.5px;text-align:right;}
 .pay-ref{text-align:left !important;}
@@ -3503,7 +3510,13 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .blend-k{font-size:12.5px;color:var(--ink);}
 /* Regular is shown, not typed: two boxes that must add to a hundred are
    two ways to be wrong about one number. */
-.blend-v{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--ink-soft);}
+.blend-v{
+  font-family:var(--mono);font-size:13px;font-weight:700;color:var(--ink-soft);
+  /* The input's footprint, minus the input: 72px wide, the same padding
+     and the same border width in transparent, so the digit columns of
+     the two rows sit on top of one another. */
+  width:72px;text-align:right;padding:3px 7px;border:1px solid transparent;
+}
 .blend-in{display:flex;align-items:center;gap:5px;}
 .blend-in input{
   width:72px;text-align:right;font-family:var(--mono);font-size:13px;

@@ -5311,6 +5311,34 @@ section("Fitting the close-out on a screen");
   const buyMax = Number(/\.buy-card\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
   eq(`the purchase form too (${buyMax}px)`, buyMax <= 800, true);
 
+  /* Two things on that form that only showed themselves once somebody
+     signed in as an owner, because the whole screen is owner-only.
+
+     A label's hint belongs under the label. Every other .hint in the app
+     is display:block; this one was not, so the Due date field read
+     "Due dateBlank for paid on delivery" as a single run of small caps. */
+  eq("a field's hint sits under its label, not welded to it",
+     /\.form-field label \.hint\{display:block;/.test(css), true);
+
+  /* And the reference box beside the amount — a check number on the Check
+     row, a date on the EFT row — had a 44px column. The placeholder read
+     "Che" and the date input was a bare calendar glyph. A date input is
+     the wider of the two and sets the floor. */
+  const refCol = Number(/\.pay-row\{display:grid;grid-template-columns:\d+px \d+px (\d+)px/.exec(css)?.[1] ?? 0);
+  eq(`the check number and EFT date have room (${refCol}px)`, refCol >= 120, true);
+
+  /* Setup -> Fuel, same story. The mid blend shows Regular and takes
+     Premium, and the two rows had different shapes — so "65%" ended
+     flush right while "35" sat in a box, and the digits of a split that
+     has to add to a hundred did not line up with each other. The shown
+     row borrows the typed row's footprint. */
+  const blendW = /\.blend-v\{[^}]*width:(\d+)px/.exec(css)?.[1];
+  const inputW = /\.blend-in input\{[^}]*width:(\d+)px/.exec(css)?.[1];
+  eq(`the two halves of the blend share a digit column (${blendW ?? "none"}px)`, blendW, inputW);
+  const panel = readFileSync(join(findRoot(), "components/modules/FuelSetupPanel.tsx"), "utf8");
+  eq("and the per-cent sign belongs to the row, not the number",
+     /blend-v">\{regular !== null \? regular :/.test(panel), true);
+
   /* And the prose. Every card carried a line explaining itself, and three
      of the explanations were paragraphs. The ones that were true but not
      needed twice are tooltips now; the one that says the lottery figure
