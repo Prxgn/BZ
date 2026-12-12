@@ -420,14 +420,18 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               two to disagree. It sits on this side because the cash is in
               this drawer — left out, every day with lottery on it read over
               by exactly the lottery total. */}
-          <div className="cs-group">
+          <div
+            className="cs-group"
+            title={lotteryTyped ? "Typed in — the Lottery screen is being ignored" : "Taken from the Lottery screen"}
+          >
             <div className="cs-grouphead">
               <span className="t">Lottery</span>
+              {/* The one blurb worth a line of its own: it says the figure
+                  below is NOT the one the Lottery screen holds, which is
+                  the difference between a reconciled day and a typed one. */}
+              {lotteryTyped && <span className="cs-flagword">typed in</span>}
               <span className="a">{money(lotteryUsed)}</span>
             </div>
-            <p className="cs-blurb">
-              {lotteryTyped ? "Typed in \u2014 the Lottery screen is being ignored" : "Taken from the Lottery screen"}
-            </p>
             <div className="field-row readonly">
               <label>Instant<span className="hint">net of prizes paid</span></label>
               <span className="row-value">{money(lottery.instant)}</span>
@@ -454,9 +458,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               </button>
             ) : (
               lottery.total === 0 && (
-                <p className="footer-note">
-                  Nothing on the Lottery screen for this day yet \u2014 type the figure above and the day still totals.
-                </p>
+                <p className="footer-note">Nothing from the Lottery screen yet — a typed figure still totals.</p>
               )
             )}
           </div>
@@ -470,7 +472,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               <span className="t">Fuel</span>
               <span className="a">{money(fuelSaleTotal(liveFuel))}</span>
             </div>
-            <p className="cs-blurb">Off the pump report</p>
+
             <div className="cs-fuelhead">
               <span />
               <span>Gallons</span>
@@ -551,7 +553,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(bills)}</span>
           </div>
           <div className="card-body">
-            <p className="cs-blurb">Bills counted, not a figure typed</p>
+
             {BILLS.map(([key, value]) => (
               <CountRow
                 key={key}
@@ -570,7 +572,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <span className="row-value">{money(coins)}</span>
           </div>
           <div className="card-body">
-            <p className="cs-blurb">Coins counted, not a figure typed</p>
+
             {COINS.map(([key, value]) => (
               <CountRow
                 key={key}
@@ -639,8 +641,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             )}
             <NumRow key={`${date}-checkCommission`} label="Fee earned" value={sheet.checkCommission} onSave={(v) => saveField("checkCommission", v)} onLive={(v) => setSheet((x) => ({ ...x, checkCommission: v }))} />
             <p className="footer-note">
-              The fee is yours to keep and doesn&apos;t move the drawer — what sits in there is the checks, at face
-              value.
+              The fee is yours; the drawer holds the checks at face value.
             </p>
             <RecountRow
               carried={checks.carried}
@@ -696,10 +697,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         </div>
       </div>
 
+      {/* Three sentences became one. The rest was true and nobody needed
+          telling twice — saving in particular, which people stop wondering
+          about the first time they leave a box and the figure stays. */}
       <p className="footer-note">
-        Every line here is yours to name — use <strong>Edit lines</strong> to add what this store actually sells and drop
-        what it doesn&apos;t. Figures already entered against a removed line are kept. Nothing needs saving; each figure
-        is written as you leave the box.
+        Nothing needs saving. Use <strong>Edit lines</strong> to change which lines this store has.
       </p>
     </div>
   );
@@ -733,12 +735,12 @@ function Group({
   onAdd: () => void;
 }) {
   return (
-    <div className="cs-group">
+    <div className="cs-group" title={sec.blurb}>
       <div className="cs-grouphead">
         <span className="t">{sec.label}</span>
         <span className="a">{money(total)}</span>
       </div>
-      <p className="cs-blurb">{sec.blurb}</p>
+
       {lines.length === 0 && <p className="footer-note">Nothing here yet.</p>}
       {lines.map((l) => (
         <div className="field-row" key={l.id}>

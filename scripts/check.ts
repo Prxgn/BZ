@@ -5285,6 +5285,32 @@ section("Fitting the close-out on a screen");
   const heroMax = Number(/\.cs-gap \.v\{[^}]*?font-size:clamp\([^,]+,[^,]+,(\d+)px\)/.exec(css)?.[1] ?? 99);
   eq(`the verdict figure is a figure, not a headline (${heroMax}px)`, heroMax <= 26, true);
 
+  /* A close-out is a form, not a dashboard.
+     Laid out to fill the monitor, it put five or six cards across the top,
+     wrapped a second band underneath, and still scrolled on a 1900px
+     screen — while the eye had to travel the width of the desk to read one
+     column. Columns stay a column's width and the sheet sits at the left. */
+  const sheetMax = Number(/\.cs\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
+  eq(`the sheet has a form's width (${sheetMax}px)`, sheetMax <= 1200, true);
+  const colMax = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,(\d+)px\)\)/.exec(css)?.[1] ?? 9999);
+  eq(`and its columns stop widening (${colMax}px)`, colMax <= 320, true);
+  // The purchase form had the same problem: three number columns a foot
+  // from the department they belong to.
+  const buyMax = Number(/\.buy-card\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
+  eq(`the purchase form too (${buyMax}px)`, buyMax <= 800, true);
+
+  /* And the prose. Every card carried a line explaining itself, and three
+     of the explanations were paragraphs. The ones that were true but not
+     needed twice are tooltips now; the one that says the lottery figure
+     was TYPED rather than taken keeps a place on the screen, because that
+     is the difference between a reconciled day and an asserted one. */
+  eq("cards explain themselves on hover, not on every line",
+     /className="cs-group" title=\{sec\.blurb\}/.test(sheet), true);
+  eq("but a typed lottery figure still says so on the face of it",
+     /cs-flagword/.test(sheet), true);
+  const blurbs = (sheet.match(/className="cs-blurb"/g) ?? []).length;
+  eq(`no standing blurb lines are left (${blurbs})`, blurbs, 0);
+
   /* Six cards at a 236px floor fit five across, so the sixth wrapped and the
      band cost two rows — 495px of screen for about 250px of content. */
   eq("the six counting cards fit on one row",

@@ -230,7 +230,10 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       {/* The day's total used to be a hero tile the height of six rows,
           saying one number that belongs on the heading of the thing it is
           the total of. */}
-      <div className="card">
+      {/* A form, not a dashboard. Stretched across a wide monitor the
+          department grid put its three number columns a foot from their
+          own labels, and the eye had to travel the desk to read a row. */}
+      <div className="card buy-card">
         <div className="card-head">
           <h3>Purchases</h3>
           <span className="count-pill">{rows.length}</span>
