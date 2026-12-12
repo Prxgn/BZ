@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { LOTTERY_STATES } from "@/lib/lottery/types";
 
 /* ---------------------------------------------------------
    Bank — pending in/out, cleared by ticking a row.
@@ -248,30 +249,280 @@ export function ScanDataModule({ onToast }: { onToast: (m: string) => void }) {
 /* ---------------------------------------------------------
    Multi-Store
 --------------------------------------------------------- */
-export function MultiStoreModule({ storeName }: { storeName: string }) {
+interface PlatformStore {
+  id: string;
+  name: string;
+  legalEntity: string;
+  state: string;
+  hasManagerPin: boolean;
+  books: number;
+  people: { id: string; email: string; role: string }[];
+  current: boolean;
+}
+
+const BLANK = { name: "", legalEntity: "", state: "PA", username: "", password: "", managerPin: "" };
+
+async function fetchStores(signal?: AbortSignal): Promise<PlatformStore[] | null> {
+  try {
+    const res = await fetch("/api/platform/stores", { signal });
+    if (!res.ok) return null;
+    const d = (await res.json()) as { stores: PlatformStore[] };
+    return d.stores;
+  } catch {
+    // Aborted, or offline. The screen keeps whatever it already had.
+    return null;
+  }
+}
+
+/* ---------------------------------------------------------
+   Stores — owner's mode.
+
+   For a store owner this is still what it was: one store, named, with a
+   note that everything in the app is already tagged to it.
+
+   For whoever runs the app it is the signup the app never had. Every store
+   so far was created by running a script against the database, which is
+   workable for one store the author owns and impossible for a business. The
+   screen only writes through the same function the script does, so there is
+   one definition of what a valid store is.
+--------------------------------------------------------- */
+export function MultiStoreModule({
+  storeName,
+  platformAdmin,
+  onToast,
+}: {
+  storeName: string;
+  platformAdmin: boolean;
+  onToast: (m: string) => void;
+}) {
+  const [stores, setStores] = useState<PlatformStore[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState({ ...BLANK });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  /* The read is a plain function outside the component so the effect can
+     hand its result to setState in a callback rather than calling one
+     synchronously — which is the difference between synchronising with
+     something outside React and kicking off a cascade of renders. */
+  const load = useCallback(() => {
+    void fetchStores().then((rows) => {
+      if (rows) setStores(rows);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!platformAdmin) return;
+    const ac = new AbortController();
+    fetchStores(ac.signal).then((rows) => {
+      if (rows) setStores(rows);
+    });
+    return () => ac.abort();
+  }, [platformAdmin]);
+
+  async function save() {
+    setBusy(true);
+    setProblem(null);
+    const res = await fetch("/api/platform/stores", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draft),
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string; store?: { name: string }; duplicateName?: boolean };
+    setBusy(false);
+    if (!res.ok) {
+      // On the form, next to what has to change — not in a toast that is
+      // gone before the password has been re-read.
+      setProblem(d.error || "Couldn't create that store");
+      return;
+    }
+    setAdding(false);
+    setDraft({ ...BLANK });
+    onToast(
+      d.duplicateName
+        ? `${d.store?.name} created — there was already a store of that name`
+        : `${d.store?.name} created. Sign in as ${draft.username.trim().toLowerCase()} to set it up.`
+    );
+    load();
+  }
+
+  /* A store owner who does not run the app sees their own store, and no
+     sign that an owner's mode exists. */
+  if (!platformAdmin) {
+    return (
+      <>
+        <Tiles items={[{ label: "Stores on this login", value: "1", hero: true, sub: storeName || "Your store" }]} />
+        <div className="card">
+          <div className="card-head">
+            <h3>Your store</h3>
+          </div>
+          <div className="card-body">
+            <ul className="row-list">
+              <li className="row-item">
+                <div className="row-top">
+                  <span className="row-game">
+                    <span className="gname">{storeName || "Your store"}</span>
+                    <span className="badge-settled">Active</span>
+                  </span>
+                </div>
+                <div className="row-sub">All modules on this login point at this store.</div>
+              </li>
+            </ul>
+            <p className="helper-inline">
+              Every record in the app is already tagged to a store, so a second location is a matter of creating
+              it — there is no data to migrate. Ask whoever set this app up to add one.
+            </p>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const list = stores ?? [];
+  const people = list.reduce((n, s) => n + s.people.length, 0);
+
   return (
     <>
-      <Tiles items={[{ label: "Stores on this login", value: "1", hero: true, sub: storeName || "Your store" }]} />
+      <Tiles
+        items={[
+          { label: "Stores", value: String(list.length || "—"), hero: true, sub: "on this app" },
+          { label: "Logins", value: String(people || "—"), sub: "across all of them" },
+        ]}
+      />
+
       <div className="card">
         <div className="card-head">
-          <h3>Your stores</h3>
+          <h3>Every store</h3>
+          {!adding && (
+            <button className="btn btn-gold btn-sm" onClick={() => setAdding(true)}>
+              + Add a store
+            </button>
+          )}
         </div>
         <div className="card-body">
-          <ul className="row-list">
-            <li className="row-item">
-              <div className="row-top">
-                <span className="row-game">
-                  <span className="gname">{storeName || "Your store"}</span>
-                  <span className="badge-settled">Active</span>
+          {adding && (
+            <div className="newstore">
+              <div className="field-grid">
+                <div className="form-field">
+                  <label>Store name</label>
+                  <input
+                    value={draft.name}
+                    placeholder="Punxsutawney"
+                    onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+                  />
+                </div>
+                <div className="form-field">
+                  <label>
+                    State<span className="hint">Decides the lottery barcode layout</span>
+                  </label>
+                  <select value={draft.state} onChange={(e) => setDraft((d) => ({ ...d, state: e.target.value }))}>
+                    {LOTTERY_STATES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>
+                    Legal entity<span className="hint">Optional — for the tax screens</span>
+                  </label>
+                  <input
+                    value={draft.legalEntity}
+                    onChange={(e) => setDraft((d) => ({ ...d, legalEntity: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <p className="newstore-k">The first login for it</p>
+              <div className="field-grid">
+                <div className="form-field">
+                  <label>Username</label>
+                  <input
+                    value={draft.username}
+                    autoComplete="off"
+                    placeholder="punxstore"
+                    onChange={(e) => setDraft((d) => ({ ...d, username: e.target.value }))}
+                  />
+                </div>
+                <div className="form-field">
+                  <label>
+                    Password<span className="hint">At least 8 characters</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={draft.password}
+                    autoComplete="new-password"
+                    onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                  />
+                </div>
+                <div className="form-field">
+                  <label>
+                    Manager PIN<span className="hint">Until one is set, no book can be removed</span>
+                  </label>
+                  <input
+                    value={draft.managerPin}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="4 to 12 digits"
+                    onChange={(e) => setDraft((d) => ({ ...d, managerPin: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              {problem && <p className="newstore-bad">{problem}</p>}
+
+              <div className="newstore-do">
+                <button className="btn btn-gold" disabled={busy} onClick={() => void save()}>
+                  {busy ? "Creating…" : "Create the store"}
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setAdding(false);
+                    setProblem(null);
+                    setDraft({ ...BLANK });
+                  }}
+                >
+                  Cancel
+                </button>
+                <span className="newstore-note">
+                  It starts empty — no departments, vendors, tanks or games. That login sets those up itself.
                 </span>
               </div>
-              <div className="row-sub">All modules on this login point at this store.</div>
-            </li>
-          </ul>
+            </div>
+          )}
+
+          {stores === null ? (
+            <p className="helper-inline">Reading the stores…</p>
+          ) : list.length === 0 ? (
+            <p className="helper-inline">No stores yet.</p>
+          ) : (
+            <ul className="row-list">
+              {list.map((s) => (
+                <li className="row-item" key={s.id}>
+                  <div className="row-top">
+                    <span className="row-game">
+                      <span className="gname">{s.name || "Unnamed store"}</span>
+                      <span className="badge-settled">{s.state}</span>
+                      {s.current && <span className="badge-settled">Signed in here</span>}
+                    </span>
+                    <span className="row-value">{s.books.toLocaleString()} books</span>
+                  </div>
+                  <div className="row-sub">
+                    {s.people.map((p) => `${p.email} (${p.role.toLowerCase()})`).join(", ") || "no logins"}
+                    {s.hasManagerPin ? "" : " — no manager PIN, so nothing can be removed"}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <p className="helper-inline">
-            Every record in the app is already tagged to a store, so adding a second location is a matter of
-            creating it and switching between them here — no data migration. Say the word when there&apos;s a
-            second store to add and this becomes a switcher plus a side-by-side rollup.
+            A store is the tenancy boundary: books, reports, staff, tasks and messages all hang off its id, and
+            every query in the app scopes to the signed-in one. Creating a store here shares nothing with any
+            other. To work in one, sign in with a login that belongs to it.
           </p>
         </div>
       </div>

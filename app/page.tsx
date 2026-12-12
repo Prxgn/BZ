@@ -10,7 +10,7 @@ export default async function Home() {
 
   const [data, user] = await Promise.all([
     getLotteryData(session.storeId),
-    prisma.user.findUnique({ where: { id: session.userId }, select: { email: true, role: true, disabled: true, storeId: true } }),
+    prisma.user.findUnique({ where: { id: session.userId }, select: { email: true, role: true, disabled: true, storeId: true, platformAdmin: true } }),
   ]);
 
   if (!data) return <LoginForm />;
@@ -21,5 +21,12 @@ export default async function Home() {
 
   // Role comes from the database rather than the cookie: a session minted
   // before a role change would otherwise keep the old access until it expired.
-  return <AppShell initialData={data} userEmail={user?.email || ""} role={user?.role ?? "CLERK"} />;
+  return (
+    <AppShell
+      initialData={data}
+      userEmail={user?.email || ""}
+      role={user?.role ?? "CLERK"}
+      platformAdmin={user?.platformAdmin ?? false}
+    />
+  );
 }

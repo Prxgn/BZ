@@ -65,6 +65,39 @@ export async function requireSession(request?: Request): Promise<Guarded> {
   return { session, response: null };
 }
 
+/**
+ * Owner's mode: the person who runs the app, not the person who runs a store.
+ *
+ * This is the one guard in the app that deliberately does NOT scope to a
+ * store, which is exactly why it is its own function and why it reads the
+ * flag out of the database on every request rather than trusting the
+ * cookie. The session is a signed 30-day bearer token; nothing about it can
+ * be withdrawn. A flag that crosses tenancy must therefore be confirmed
+ * against the live row, so that taking it away takes effect on the next
+ * request instead of in a month.
+ *
+ * Being an OWNER is not enough. Every store has an owner, and the whole
+ * point of the boundary is that one store's owner cannot see another's.
+ */
+export async function requirePlatformAdmin(request?: Request): Promise<Guarded> {
+  const result = await requireSession(request);
+  if (!result.session) return result;
+
+  const user = await prisma.user.findUnique({
+    where: { id: result.session.userId },
+    select: { platformAdmin: true },
+  });
+  if (!user?.platformAdmin) {
+    // Deliberately the same words a store owner gets anywhere else. There
+    // is no reason to tell someone that an owner's mode exists.
+    return {
+      session: null,
+      response: NextResponse.json({ error: "Your account doesn't have access to this" }, { status: 403 }),
+    };
+  }
+  return result;
+}
+
 /** For the handful of places that need an explicit owner-only gate. */
 export async function requireOwner(request?: Request): Promise<Guarded> {
   const result = await requireSession(request);

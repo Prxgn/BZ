@@ -3872,6 +3872,60 @@ section("Staff management");
   eq("a clerk cannot change a user", canAccess("CLERK", "/api/users/u1", "PATCH"), false);
   eq("an owner can", canAccess("OWNER", "/api/users", "POST"), true);
   eq("a clerk keeps their own password change", canAccess("CLERK", "/api/account/password", "POST"), true);
+
+  /* ---- Owner's mode ----
+
+     Creating stores and reading every store on the app is the one power
+     that crosses the tenancy boundary, so it gets checked harder than the
+     thing it guards. Every store has an OWNER; that must not be enough. */
+  {
+    const platformRoute = readFileSync(join(findRoot(), "app/api/platform/stores/route.ts"), "utf8");
+    const stores = readFileSync(join(findRoot(), "lib/platform/stores.ts"), "utf8");
+    const schema = readFileSync(join(findRoot(), "prisma/schema.prisma"), "utf8");
+    const screen = readFileSync(join(findRoot(), "components/modules/MiscModules.tsx"), "utf8");
+
+    eq("owner's mode is a flag, not a third role",
+       /platformAdmin\s+Boolean\s+@default\(false\)/.test(schema), true);
+    // A Role is checked by path on every request; adding a value to it would
+    // have made every existing role === "OWNER" test wrong with no error.
+    eq("and the Role enum is left alone", /enum Role \{\s*OWNER\s*CLERK\s*\}/.test(schema.replace(/\n/g, " ").replace(/\s+/g, " ")), true);
+
+    eq("the guard asks whether you run the app, not whether you own a store",
+       /requirePlatformAdmin[\s\S]*?select: \{ platformAdmin: true \}/.test(guard), true);
+    eq("and reads that from the live row, not from the cookie",
+       /requirePlatformAdmin[\s\S]*?prisma\.user\.findUnique/.test(guard), true);
+    // The session payload must never carry it: a signed 30-day token that
+    // asserts this cannot be taken back.
+    const sessionSrc = readFileSync(join(findRoot(), "lib/auth/session.ts"), "utf8");
+    eq("the flag is not minted into the session cookie", /platformAdmin/.test(sessionSrc), false);
+
+    eq("the cross-store route is guarded by it", /requirePlatformAdmin\(request\)/.test(platformRoute), true);
+    const bothVerbs = (platformRoute.match(/requirePlatformAdmin\(request\)/g) ?? []).length;
+    eq(`both of its verbs, not just one (${bothVerbs})`, bothVerbs >= 2, true);
+
+    /* A password hash is the one thing that must never leave the server,
+       and a listing across every store is where it would leak furthest. */
+    eq("the listing never returns a password hash", /passwordHash/.test(platformRoute), false);
+    eq("nor the manager PIN's hash", /hasManagerPin: Boolean\(s\.managerPinHash\)/.test(platformRoute), true);
+
+    /* The escalation to watch for: attaching yourself to a store that
+       already exists. The creator only ever makes a new one. */
+    eq("creating a store never touches an existing one", /db\.store\.update|db\.user\.update/.test(stores), false);
+    eq("the store and its first owner are one statement",
+       /users: \{ create: \[\{ email, passwordHash: hashPassword\(password\), role: "OWNER" \}\] \}/.test(stores), true);
+    // A capitalised username can never be signed into: login lowercases
+    // before it looks up, so the row is simply never found.
+    eq("the username is lowercased on the way in", /normalizeEmail\(input\.ownerEmail\)/.test(stores), true);
+    eq("and validated the same way the staff screen validates one",
+       /emailProblem\(email\) \?\? passwordProblem\(password\)/.test(stores), true);
+    // Two ways to create a store is two ways to create a broken one.
+    const script = readFileSync(join(findRoot(), "scripts/create-store.ts"), "utf8");
+    eq("the script creates stores through the same function the screen does",
+       /createStoreWithOwner\(prisma/.test(script), true);
+
+    eq("a store owner who does not run the app sees no way to create one",
+       /if \(!platformAdmin\) \{[\s\S]*?Ask whoever set this app up/.test(screen), true);
+  }
 }
 
 /* ---------------------------------------------------------
@@ -4568,23 +4622,117 @@ for (const r of routes) {
   // requireOwner counts: it calls requireSession internally and then narrows
   // to owners. Leaving it out of this list made an owner-only route read as
   // completely unguarded, which is the opposite of the truth.
-  const guarded = /requireSession|requireOwner|getSession/.test(src) || viaFactory || viaSignedState;
+  /* Owner's mode is the one thing in the app that is meant to read across
+     stores, so a route guarded by it cannot also be scoped to one. That is
+     a real hole if it is ever granted loosely, so the exemption is narrow:
+     the guard must be requirePlatformAdmin by name, and requirePlatformAdmin
+     itself is checked below for reading the flag out of the live row rather
+     than trusting the thirty-day cookie. */
+  const viaPlatform = /requirePlatformAdmin\(/.test(src);
+  const guarded = /requireSession|requireOwner|getSession/.test(src) || viaFactory || viaSignedState || viaPlatform;
 
   // The policy only applies when the request reaches the guard. A bare
   // requireSession() still authenticates, so this failure is invisible at
   // runtime — a clerk would simply be allowed everywhere.
-  if (/requireSession\(\s*\)/.test(src) || /requireOwner\(\s*\)/.test(src)) {
+  if (/requireSession\(\s*\)/.test(src) || /requireOwner\(\s*\)/.test(src) || /requirePlatformAdmin\(\s*\)/.test(src)) {
     fail(`${rel} passes the request to its guard`, "called requireSession()/requireOwner() with no request, so the role policy is skipped");
-  } else if (/require(Session|Owner)\(/.test(src)) {
+  } else if (/require(Session|Owner|PlatformAdmin)\(/.test(src)) {
     ok(`${rel} authorizes with the request`);
   }
   // Store-scoped is the norm; a route acting on the signed-in person only
   // (changing your own password) is correctly scoped by userId instead.
-  const scoped = /session\.storeId/.test(src) || /session\.userId/.test(src) || viaFactory || viaSignedState;
+  const scoped = /session\.storeId/.test(src) || /session\.userId/.test(src) || viaFactory || viaSignedState || viaPlatform;
 
   if (!guarded) fail(rel, "no session check");
   else if (!scoped) fail(rel, "session checked but never scoped to a store or user");
-  else ok(`${rel}${viaFactory ? " (via crudHandlers)" : viaSignedState ? " (via signed OAuth state)" : ""}`);
+  else
+    ok(
+      `${rel}${viaFactory ? " (via crudHandlers)" : viaSignedState ? " (via signed OAuth state)" : viaPlatform ? " (owner's mode — cross-store on purpose)" : ""}`
+    );
+}
+
+/* ---------------------------------------------------------
+   The server must not leak into the browser bundle.
+
+   This is not a tidiness rule. A "use client" file that imports — even
+   indirectly, even for one constant — a module which reaches Prisma or a
+   node: builtin does not produce a warning or a slightly larger bundle.
+   Turbopack panics and the page returns 500, with an error that names the
+   builtin and nothing about the import chain that pulled it in.
+
+   It happened by importing one list of state codes from the module that
+   creates stores. The list moved to lib/lottery/types.ts, which imports
+   nothing; this is what stops it coming back.
+--------------------------------------------------------- */
+{
+  const SERVER_ONLY = /from "(@\/lib\/prisma|node:[a-z/]+)"|require\("node:/;
+
+  // What a lib module drags in with it, following @/lib imports.
+  const taint = new Map<string, boolean>();
+  function serverTainted(rel: string, seen = new Set<string>()): boolean {
+    const cached = taint.get(rel);
+    if (cached !== undefined) return cached;
+    if (seen.has(rel)) return false;
+    seen.add(rel);
+
+    let src: string;
+    try {
+      src = readFileSync(join(findRoot(), rel + ".ts"), "utf8");
+    } catch {
+      try {
+        src = readFileSync(join(findRoot(), rel + ".tsx"), "utf8");
+      } catch {
+        return false; // not a file we can see; nothing to say about it
+      }
+    }
+
+    let bad = SERVER_ONLY.test(src);
+    if (!bad) {
+      for (const m of src.matchAll(/from "(@\/lib\/[^"]+)"/g)) {
+        // `import type` is erased before the bundler ever sees it.
+        const line = src.slice(src.lastIndexOf("\n", m.index) + 1, m.index);
+        if (/^import\s+type\b/.test(line)) continue;
+        if (serverTainted(m[1].replace(/^@\//, ""), seen)) {
+          bad = true;
+          break;
+        }
+      }
+    }
+    taint.set(rel, bad);
+    return bad;
+  }
+
+  const clientFiles: string[] = [];
+  (function walkTsx(dir: string) {
+    for (const e of readdirSync(dir)) {
+      if (e === "node_modules" || e === ".next" || e === "generated") continue;
+      const full = join(dir, e);
+      if (statSync(full).isDirectory()) walkTsx(full);
+      else if (e.endsWith(".tsx") || e.endsWith(".ts")) clientFiles.push(full);
+    }
+  })(join(findRoot(), "components"));
+
+  const offenders: string[] = [];
+  for (const f of clientFiles) {
+    const src = readFileSync(f, "utf8");
+    if (!/^["']use client["']/m.test(src)) continue;
+    for (const m of src.matchAll(/from "(@\/lib\/[^"]+)"/g)) {
+      const line = src.slice(src.lastIndexOf("\n", m.index) + 1, m.index);
+      if (/^import\s+type\b/.test(line)) continue;
+      if (serverTainted(m[1].replace(/^@\//, ""))) {
+        offenders.push(`${f.slice(f.indexOf("components"))} -> ${m[1]}`);
+      }
+    }
+  }
+  if (offenders.length === 0) ok("no client component reaches Prisma or a node: builtin");
+  else fail("client bundle", `server-only code pulled into the browser:\n    ${offenders.join("\n    ")}`);
+
+  // And the specific escape hatch that caused it stays shut.
+  const storesSrc = readFileSync(join(findRoot(), "lib/platform/stores.ts"), "utf8");
+  eq("the store creator does not re-export the state list for clients to grab",
+     /^export \{ LOTTERY_STATES \}/m.test(storesSrc), false);
+  const typesSrc = readFileSync(join(findRoot(), "lib/lottery/types.ts"), "utf8");
+  eq("and the file that does hold it still imports nothing", /^import /m.test(typesSrc), false);
 }
 
 /* ---------------------------------------------------------

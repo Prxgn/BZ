@@ -99,10 +99,15 @@ export function AppShell({
   initialData,
   userEmail,
   role,
+  platformAdmin,
 }: {
   initialData: LotteryData;
   userEmail: string;
   role: "OWNER" | "CLERK";
+  /* Whether this person runs the app, as opposed to running a store. Only
+     decides what the Stores screen offers — the API checks it again, from
+     the live row, on every request. */
+  platformAdmin: boolean;
 }) {
   const [selected, setSelected] = useState("lottery");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -213,7 +218,7 @@ export function AppShell({
       case "scandata":
         return <ScanDataModule onToast={showToast} />;
       case "multistore":
-        return <MultiStoreModule storeName={initialData.storeName} />;
+        return <MultiStoreModule storeName={initialData.storeName} platformAdmin={platformAdmin} onToast={showToast} />;
       case "account":
         return <AccountModule userEmail={userEmail} onToast={showToast} />;
       default:

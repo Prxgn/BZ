@@ -191,6 +191,18 @@ model User {
   // should stop being able to sign in immediately, and their row is worth
   // keeping so their name still resolves anywhere it is referenced later.
   disabled            Boolean  @default(false)
+
+  /// Owner's mode: this person may create stores and see every store on
+  /// the app.
+  ///
+  /// Deliberately a flag and not a third Role. Role answers "what may you
+  /// do inside your store" and is checked on every request by path; this
+  /// answers "do you run the app itself", which is a different question
+  /// with a different blast radius. Folding them into one enum would have
+  /// made every existing `role === "OWNER"` test silently wrong for the
+  /// new value, in forty places, with no compiler error at any of them.
+  platformAdmin       Boolean  @default(false)
+
   storeId             String
   store               Store    @relation(fields: [storeId], references: [id])
   createdAt           DateTime @default(now())

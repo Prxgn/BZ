@@ -85,6 +85,17 @@ export interface GameCatalogEntry {
 export type LotteryStateCode = "FL" | "GA" | "IL" | "KY" | "NJ" | "PA" | "OTHER";
 
 /**
+ * The same list at runtime, for the screens that have to offer a choice.
+ *
+ * It lives here, in the one file in the app that imports nothing, because
+ * the screens that need it are client components. Keeping it beside the
+ * server-side store creator pulled node:crypto and Prisma into the browser
+ * bundle through one `import type`-shaped import that was not type-only,
+ * and Turbopack refused to build the page at all.
+ */
+export const LOTTERY_STATES: readonly LotteryStateCode[] = ["FL", "GA", "IL", "KY", "NJ", "PA", "OTHER"];
+
+/**
  * A book that has left the rack, and which of the two ways it left by.
  *
  * The two are not the same thing and the store cares about the difference.

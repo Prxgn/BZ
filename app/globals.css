@@ -3544,3 +3544,24 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-optional{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 2px 0;}
 .cs-optional-k{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft);}
 .cs-optional-s{font-size:11px;color:var(--ink-soft);}
+
+/* ---------- Owner's mode: standing up a store ----------
+
+   The form is inside the list it adds to, because what it creates is the
+   next row down. Two bands with a heading between them: what the store is,
+   then who can get into it — the second is the half people forget, and a
+   store with no login is unreachable from the app and invisible outside
+   it. */
+.newstore{
+  border:1px solid var(--line);border-radius:var(--radius);
+  padding:12px 14px 10px;margin-bottom:14px;background:var(--sunken);
+}
+.newstore .field-grid{margin-bottom:6px;}
+.newstore-k{
+  margin:10px 0 8px;font-size:11px;font-weight:700;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-soft);
+  border-top:1px solid var(--line);padding-top:10px;
+}
+.newstore-bad{margin:2px 0 10px;font-size:12px;font-weight:600;color:var(--red);}
+.newstore-do{display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
+.newstore-note{font-size:11.5px;color:var(--ink-soft);}

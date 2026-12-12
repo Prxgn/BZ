@@ -3,6 +3,7 @@ import { PrismaClient } from "../generated/prisma/client";
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { hashPassword } from "../lib/auth/password";
 import { emailProblem, normalizeEmail, passwordProblem } from "../lib/auth/users";
+import { createStoreWithOwner } from "../lib/platform/stores";
 
 // Create a store and its first owner.
 //
@@ -23,7 +24,12 @@ import { emailProblem, normalizeEmail, passwordProblem } from "../lib/auth/users
 //   OWNER_PASSWORD='...' \
 //   [CLERK_EMAIL=riverside-clerk CLERK_PASSWORD='...'] \
 //   [LEGAL_ENTITY='Riverside Market LLC'] [TAX_STATE=FL] [COMMISSION_RATE=0.05] \
+//   [MANAGER_PIN=2141] \
 //   npx tsx scripts/create-store.ts
+//
+// The store and its owner are made by lib/platform/stores.ts, which is the
+// same code the Stores screen runs in owner's mode. Two ways to create a
+// store that validate differently is two ways to create a broken one.
 
 const prisma = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL }) });
 
@@ -67,28 +73,49 @@ async function main() {
     if (taken) throw new Error(`"${email}" is already taken by an existing account.`);
   }
 
-  const existing = await prisma.store.findFirst({ where: { name }, select: { id: true } });
-  if (existing) {
-    console.warn(`! A store named "${name}" already exists (${existing.id}). Creating a second, separate one.`);
+  const made = await createStoreWithOwner(prisma, {
+    storeName: name,
+    legalEntity: process.env.LEGAL_ENTITY || "",
+    lotteryState: state,
+    ownerEmail: ownerEmail,
+    ownerPassword: ownerPassword,
+    managerPin: process.env.MANAGER_PIN || null,
+  });
+  if (!made.ok) throw new Error(made.error);
+  if (made.sameNameAs.length > 0) {
+    console.warn(`! A store named "${name}" already existed. This is a second, separate one.`);
   }
 
-  const store = await prisma.store.create({
+  // Settings the screen does not ask for but the script always could.
+  await prisma.store.update({
+    where: { id: made.storeId },
     data: {
-      name,
-      legalEntity: process.env.LEGAL_ENTITY || "",
-      lotteryState: state,
       commissionRate: Number(process.env.COMMISSION_RATE ?? 0.05),
-      taxState: process.env.TAX_STATE || state,
-      users: {
-        create: [
-          { email: ownerEmail, passwordHash: hashPassword(ownerPassword), role: "OWNER" },
-          ...(clerkEmail && clerkPassword
-            ? [{ email: clerkEmail, passwordHash: hashPassword(clerkPassword), role: "CLERK" as const }]
-            : []),
-        ],
-      },
+      taxState: process.env.TAX_STATE || (state === "OTHER" ? "" : state),
     },
-    include: { users: { select: { email: true, role: true } } },
+  });
+
+  if (clerkEmail && clerkPassword) {
+    await prisma.user.create({
+      data: {
+        email: clerkEmail,
+        passwordHash: hashPassword(clerkPassword),
+        role: "CLERK",
+        storeId: made.storeId,
+      },
+    });
+  }
+
+  const store = await prisma.store.findUniqueOrThrow({
+    where: { id: made.storeId },
+    select: {
+      id: true,
+      name: true,
+      lotteryState: true,
+      taxState: true,
+      managerPinHash: true,
+      users: { select: { email: true, role: true } },
+    },
   });
 
   console.log(`\nStore created — nothing is shared with any other store.\n`);
@@ -98,6 +125,7 @@ async function main() {
   console.log(`  tax:      ${store.taxState}`);
   console.log(`  logins:`);
   for (const u of store.users) console.log(`    ${u.email}  (${u.role})`);
+  console.log(`  manager PIN: ${store.managerPinHash ? "set" : "not set — nothing can be removed until one is"}`);
 
   const counts = {
     stores: await prisma.store.count(),
