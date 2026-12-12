@@ -4652,6 +4652,120 @@ for (const r of routes) {
 }
 
 /* ---------------------------------------------------------
+   Ten stores, and no way for one to touch another.
+
+   The stores on this deployment are permanent now, so tenancy stops being
+   a thing that is roughly right and starts being the thing that must not
+   break. Postgres will not help: every reference between rows is a plain
+   foreign key to a primary key, so the database is perfectly willing to
+   let one store's purchase be billed to another store's vendor. Only this
+   code keeps them apart.
+
+   The failure that matters is not a crash. It is a row id from somewhere
+   else being accepted — a figure that is quietly wrong in two stores at
+   once, which nobody notices until they are reconciling against a bank
+   statement. So every mutation that takes an id from the request has to
+   prove the row is this store's before it touches it.
+
+   scripts/tenant-audit.ts asks the same question of the live data.
+--------------------------------------------------------- */
+{
+  const MUTATE = /prisma\.(\w+)\.(update|delete|updateMany|deleteMany)\(\s*\{\s*where:\s*\{([^}]*)\}/g;
+  const unproven: string[] = [];
+
+  for (const r of routes) {
+    const rel = r.slice(r.indexOf("app/api"));
+    const src = readFileSync(r, "utf8");
+    if (!/session/.test(src)) continue; // unguarded routes are caught above
+    // Authenticates by connection token rather than by session: the store
+    // comes from the token, so there is no session store to compare to.
+    if (/app\/api\/pos\/ingest\//.test(r)) continue;
+
+    for (const m of src.matchAll(MUTATE)) {
+      const [, model, verb, where] = m;
+
+      // Scoped in the where clause itself — nothing more to prove.
+      if (/storeId/.test(where)) continue;
+      // A compound key that starts with the store, e.g. storeId_bookNumber.
+      if (/storeId_\w+/.test(where)) continue;
+      // Keyed off a row already fetched in this handler: `{ id: book.id }`.
+      const byFetchedRow = /\bid:\s*\w+\.\w+/.test(where);
+
+      /* Child rows, swept by their parent's id — `{ purchaseId: id }`,
+         `{ bookId: book.id }`. These are the cascade half of "replace a
+         purchase's lines", and what has to be proven is the PARENT, which
+         the handler did a few lines up. Proving it again here would mean
+         proving a purchase line belongs to a store it has no column for.
+         So the rule is softer but not absent: the handler must still have
+         established ownership of something. */
+      const byParentId = /\b\w+Id:\s/.test(where) && !/\bid:\s/.test(where);
+      const provesSomething =
+        /storeId:\s*session\.storeId/.test(src) || /!==\s*session\.storeId/.test(src);
+      if (byParentId && provesSomething) continue;
+
+      /* The two idioms this codebase uses to prove ownership, both of
+         which must name the SAME model as the mutation — proving a
+         purchase belongs to you says nothing about a vendor. */
+      const scopedLookup = new RegExp(
+        `prisma\\.${model}\\.(findFirst|findUnique)\\([^;]{0,220}storeId`
+      ).test(src);
+      const comparedAfterwards =
+        new RegExp(`prisma\\.${model}\\.(findFirst|findUnique)`).test(src) &&
+        /!==\s*session\.storeId/.test(src);
+
+      if (scopedLookup || comparedAfterwards || byFetchedRow) continue;
+      unproven.push(`${rel}  prisma.${model}.${verb}({ where: {${where.trim()}} })`);
+    }
+  }
+
+  if (unproven.length === 0) {
+    ok("every mutation by id proves the row belongs to the signed-in store");
+  } else {
+    fail(
+      "tenancy",
+      `a row id from the request is acted on without checking whose it is:\n    ${unproven.join("\n    ")}`
+    );
+  }
+
+  /* A unique that does not lead with the store is a collision between
+     stores waiting to happen: two shops cannot both have book 0163235,
+     tank 1, or game 5421. */
+  const schemaSrc = readFileSync(join(findRoot(), "prisma/schema.prisma"), "utf8");
+  const models = schemaSrc.split(/^model /m).slice(1);
+  const unscopedUniques: string[] = [];
+  for (const block of models) {
+    const name = block.slice(0, block.indexOf(" ")).trim();
+    if (!/^\s+storeId\s+String/m.test(block)) continue; // not store-scoped
+    for (const u of block.matchAll(/@@unique\(\[([^\]]+)\]\)/g)) {
+      const fields = u[1].split(",").map((f) => f.trim());
+      if (fields[0] === "storeId") continue;
+      /* Leading with a foreign key is equally safe when the row it points
+         at belongs to one store — (lineId, date) cannot collide between
+         stores, because a line is already one store's. */
+      const rel = new RegExp(`\\s(\\w+)\\s+@relation\\(fields: \\[${fields[0]}\\]`).exec(block);
+      const parent = rel?.[1];
+      const parentScoped =
+        parent !== undefined &&
+        new RegExp(`^model ${parent} \\{[\\s\\S]*?^\\}`, "m").exec(schemaSrc)?.[0].includes("storeId String");
+      if (parentScoped) continue;
+      unscopedUniques.push(`${name}: @@unique([${u[1]}])`);
+    }
+  }
+  if (unscopedUniques.length === 0) ok("every per-store unique leads with the store");
+  else fail("tenancy", `two stores would collide on:\n    ${unscopedUniques.join("\n    ")}`);
+
+  /* Three uniques are global on purpose. Sign-in has no store picker, so a
+     username identifies a person across the whole app; the other two are
+     secrets that identify a store to something outside it. Listed by name
+     so a fourth one has to be thought about rather than just added. */
+  const globalUniques = [...schemaSrc.matchAll(/^\s+(\w+)\s+\S+[^\n]*?(?<!@)@unique/gm)]
+    .map((m) => m[1])
+    .sort();
+  eq(`only the intended uniques are global (${globalUniques.join(", ")})`,
+     globalUniques.join(","), "email,ingestToken,shareKey");
+}
+
+/* ---------------------------------------------------------
    The server must not leak into the browser bundle.
 
    This is not a tidiness rule. A "use client" file that imports — even
