@@ -1407,11 +1407,21 @@ table.data-table td.quiet{color:transparent;}
 }
 .cam-stage{position:relative;flex:1;min-height:0;overflow:hidden;}
 .cam-video{width:100%;height:100%;object-fit:cover;display:block;}
-/* The shape of the thing it is looking for. The decoder reads the whole
-   frame; this is for the person holding the phone. */
+/* The region the decoder actually reads, drawn on the glass.
+
+   This used to be a fixed 132px box with a comment saying the decoder read
+   the whole frame. Neither is true any more: the decoder reads a band of
+   CROP_BAND of the frame's height (lib/lottery/scan/camera.ts), and a box
+   that does not match it makes "fill the box" either a lie or a guess. The
+   height here is that same fraction, so what is drawn is what is read, and
+   check.ts keeps the two numbers equal.
+
+   The sides stay inset. The band is the full width of the frame, which on
+   a phone is wider than the part of it on screen, so the box asks for less
+   than is read — generous in the direction that cannot lose a barcode. */
 .cam-window{
   position:absolute;left:8%;right:8%;top:50%;transform:translateY(-50%);
-  height:132px;border-radius:12px;
+  height:42%;border-radius:12px;
   border:2px solid var(--gold);
   box-shadow:0 0 0 100vmax rgba(0,0,0,.45);
 }

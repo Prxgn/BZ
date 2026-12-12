@@ -116,6 +116,16 @@ export function CameraScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const decoderRef = useRef<FrameDecoder | null>(null);
   const gateRef = useRef(newGateState());
+  /* One decode at a time, shared between the loop and the button.
+
+     The library path is entirely synchronous — createBinaryBitmap draws
+     the frame and decodeBitmap reads it without ever yielding — so a hard
+     frame can hold the main thread for longer than the gap between
+     attempts. On a fixed interval those attempts queue up behind it, and
+     the queue is paid for by the one thread that also paints the
+     viewfinder: the picture stutters, the button stops responding, and
+     the whole thing looks like a camera that cannot see a barcode. */
+  const busyRef = useRef(false);
   const onScanRef = useRef(onScan);
   useEffect(() => {
     onScanRef.current = onScan;
@@ -168,10 +178,17 @@ export function CameraScanner({
     setHint("Reading…");
 
     const seen = new Map<string, number>();
+    let sawPicture = false;
     for (let i = 0; i < 12; i++) {
       const v = frame();
-      if (v) {
-        const found = await decode(v).catch(() => [] as string[]);
+      if (v) sawPicture = true;
+      if (v && !busyRef.current) {
+        busyRef.current = true;
+        const found = await decode(v)
+          .catch(() => [] as string[])
+          .finally(() => {
+            busyRef.current = false;
+          });
         for (const raw of found) {
           const digits = String(raw).replace(/[^0-9]/g, "");
           if (!digits) continue;
@@ -192,6 +209,12 @@ export function CameraScanner({
     }
 
     setGrabbing(false);
+    if (!sawPicture) {
+      /* Not a reading problem. Blaming somebody's aim for a camera that
+         never started is how a dead end gets mistaken for a hard one. */
+      setHint("The camera isn't running, so there is nothing to read yet.");
+      return;
+    }
     // Something was read but never twice: that is the prefix problem, and
     // handing it on would file a book under a number that is not on it.
     setHint(
@@ -204,7 +227,7 @@ export function CameraScanner({
   useEffect(() => {
     if (!open || support === "none") return;
     let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     (async () => {
       try {
@@ -252,37 +275,53 @@ export function CameraScanner({
         let everFound = false;
         let nudged = false;
 
-        timer = setInterval(async () => {
+        /* Each attempt schedules the next one once it has finished,
+           rather than a timer firing regardless. A decode that takes
+           300ms therefore costs one attempt, not three queued behind it,
+           and the gap afterwards is real time for the browser to paint
+           the frame the person is trying to line up. */
+        const tick = async () => {
+          if (cancelled) return;
           const v = frame();
-          if (!v) return;
-          // A failed frame is a frame, not a fault. Both decoders return an
-          // empty array for "nothing in shot"; only a genuine fault throws,
-          // and one of those is not worth stopping over either.
-          const found = await decode(v).catch(() => [] as string[]);
-          if (found.length > 0) everFound = true;
+          if (v && !busyRef.current) {
+            busyRef.current = true;
+            // A failed frame is a frame, not a fault. Both decoders return
+            // an empty array for "nothing in shot"; only a genuine fault
+            // throws, and one of those is not worth stopping over either.
+            const found = await decode(v)
+              .catch(() => [] as string[])
+              .finally(() => {
+                busyRef.current = false;
+              });
+            if (cancelled) return;
+            if (found.length > 0) everFound = true;
 
-          /* Twenty seconds of finding nothing is a hint, not a verdict, and
-             above all it does not switch the scanner off. The version that
-             did that counted every empty frame on the library path as a
-             fault and killed itself after ten seconds — on exactly the
-             phones that have no native reader and need the library most. */
-          if (!everFound && !nudged && Date.now() - startedAt > 20_000) {
-            nudged = true;
-            setHint("Still looking — fill the box with the barcode, or press Scan now.");
-          }
+            /* Twenty seconds of finding nothing is a hint, not a verdict,
+               and above all it does not switch the scanner off. The
+               version that did that counted every empty frame on the
+               library path as a fault and killed itself after ten seconds
+               — on exactly the phones that have no native reader and need
+               the library most. */
+            if (!everFound && !nudged && Date.now() - startedAt > 20_000) {
+              nudged = true;
+              setHint("Still looking — fill the box with the barcode, or press Scan now.");
+            }
 
-          for (const value of found) {
-            const r = offerFrame(gateRef.current, value, Date.now());
-            if (r.accepted) {
-              setHint("Got it");
-              onScanRef.current(r.accepted);
-            } else if (r.reason === "confirming") {
-              setHint("Hold still…");
-            } else if (r.reason === "repeat") {
-              setHint("Already scanned — point at the next one");
+            for (const value of found) {
+              const r = offerFrame(gateRef.current, value, Date.now());
+              if (r.accepted) {
+                setHint("Got it");
+                onScanRef.current(r.accepted);
+              } else if (r.reason === "confirming") {
+                setHint("Hold still…");
+              } else if (r.reason === "repeat") {
+                setHint("Already scanned — point at the next one");
+              }
             }
           }
-        }, 120);
+          if (!cancelled) timer = setTimeout(() => void tick(), 120);
+        };
+        void tick();
       } catch (e) {
         const name = (e as { name?: string })?.name;
         setError(
@@ -298,7 +337,7 @@ export function CameraScanner({
     return () => {
       cancelled = true;
       decoderRef.current = null;
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
       stop();
     };
   }, [open, support, stop, frame]);
@@ -341,13 +380,18 @@ export function CameraScanner({
         <>
           <div className="cam-stage">
             <video ref={videoRef} className="cam-video" playsInline muted />
-            {/* A long thin window, the shape of the barcode it is looking
-                for — and now the actual region being read, not just a
-                guide. Filling it is the instruction that matters. */}
+            {/* Drawn at the same fraction of the height the decoder
+                reads, so filling it is a true instruction rather than a
+                decorative one. */}
             <div className="cam-window" aria-hidden />
           </div>
           <div className="cam-foot">
             <span className="cam-hint">{error ?? hint}</span>
+            {/* A camera that was refused or could not start has no frames
+                to offer, so the buttons are not dimmed — they are gone.
+                Leaving "Scan now" there sends somebody to press it twelve
+                times and be told to move closer. */}
+            {!error && (
             <span className="cam-acts">
               {canTorch && (
                 <button className="btn btn-ghost btn-sm" onClick={toggleTorch}>
@@ -362,6 +406,7 @@ export function CameraScanner({
                 {grabbing ? "Reading…" : "Scan now"}
               </button>
             </span>
+            )}
           </div>
         </>
       )}

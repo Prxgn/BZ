@@ -5823,8 +5823,28 @@ section("Scanning with a camera");
   eq("and the library takes over when it cannot read books",
      cam.indexOf("pickNativeFormats(") < cam.indexOf('await import("@zxing/library")'), true);
   // One paced loop and one gate, whichever decoder is behind it.
-  eq("one loop serves both", (cam.match(/setInterval\(/g) ?? []).length, 1);
+  eq("one loop serves both", (cam.match(/const tick = async \(\) =>/g) ?? []).length, 1);
   eq("and one gate", (cam.match(/offerFrame\(/g) ?? []).length, 1);
+
+  /* Not on a fixed interval. The library decode is entirely synchronous —
+     createBinaryBitmap draws the frame and decodeBitmap reads it without
+     ever yielding — so a hard frame holds the main thread for longer than
+     the gap between attempts. A timer firing regardless stacks the next
+     attempts behind it, and the queue is paid for by the thread that also
+     paints the viewfinder: the picture stutters, the button stops
+     answering, and it reads as a camera that cannot see a barcode. */
+  eq("no timer fires while a decode is still running",
+     /setInterval\(/.test(cam), false);
+  eq("each attempt schedules the next one after it finishes",
+     /timer = setTimeout\(\(\) => void tick\(\), 120\)/.test(cam), true);
+
+  /* And the button does not race the loop. Both reach the same reader,
+     which keeps one canvas and draws every frame onto it, so two decodes
+     wanting it at once is twice the work for a worse picture. */
+  eq("one decode at a time, shared by the loop and the button",
+     (cam.match(/busyRef\.current = true/g) ?? []).length, 2);
+  eq("and it is always handed back, including when a frame throws",
+     (cam.match(/busyRef\.current = false/g) ?? []).length, 2);
   // The decoder is built before the lens is opened: on Safari that is a
   // network fetch, and the camera would otherwise run through it unread.
   eq("the decoder is ready before the camera starts",
@@ -5835,8 +5855,17 @@ section("Scanning with a camera");
   eq("the video plays inline and muted on iOS",
      /playsinline/.test(cam) && /video\.muted = true/.test(cam), true);
   // A decode every frame cooks a phone for nothing.
-  eq("decoding is paced, not run every frame", /\}, 120\)/.test(cam), true);
+  eq("decoding is paced, not run every frame", /, 120\)/.test(cam), true);
   eq("and the stream is always handed back", /getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\)/.test(cam), true);
+
+  /* A camera that was refused has no frames to offer, so the buttons go
+     rather than dim. Left there, "Scan now" reads twelve empty frames and
+     then tells somebody to move closer and try the light — aiming advice
+     for a camera that never opened, which turns a dead end into one that
+     looks like a hard one. */
+  eq("nothing to press when the camera never opened", /\{!error && \(\s*<span className="cam-acts">/.test(cam), true);
+  eq("and the burst says so rather than blaming the aim",
+     /if \(!sawPicture\)/.test(cam) && /The camera isn't running/.test(cam), true);
 }
 
 /* ---------------------------------------------------------
@@ -6726,6 +6755,15 @@ section("Reading a barcode out of a frame");
      the phone wrong. */
   eq("and one at the band's edge still reads",
      read(frame(W, H, bars, band.top + 130, 200), W, H, band), DIGITS);
+
+  /* The box on the glass has to be the band that is read. A box smaller
+     than the band only wastes a little of it; a box LARGER than the band
+     means a barcode neatly inside the window is never looked at, which is
+     indistinguishable from a camera that does not work. */
+  const camCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const windowPct = Number(/\.cam-window\{[^}]*height:(\d+(?:\.\d+)?)%/.exec(camCss)?.[1] ?? -1);
+  eq(`the viewfinder box is the band that is read (${windowPct}% vs ${CROP_BAND * 100}%)`,
+     windowPct, Math.round(CROP_BAND * 1000) / 10);
 
   // Outside the window is outside the window, which is what makes "fill
   // the box" a true instruction rather than decoration.
