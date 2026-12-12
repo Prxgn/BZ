@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   CAMERA_FORMATS,
+  bandRect,
   newGateState,
   offerFrame,
   pickNativeFormats,
@@ -19,10 +20,12 @@ import {
  * the per-store calibration, the counter matching and `NewBookFromScan` are
  * all reused untouched.
  *
- * The decode loop runs on an interval rather than `requestAnimationFrame`.
- * Sixty attempted decodes a second heats a phone up for nothing: a barcode
- * held in front of a lens is still there eight frames later, and 120ms is
- * faster than anyone can move a book.
+ * The library decoder reads only the band inside the viewfinder, not the
+ * whole frame. That is not tidiness: a lottery barcode is a couple of
+ * hundred pixels of a 1080p picture, and hunting the whole picture for it
+ * is both far slower and far worse at finding it. Cropping to the strip
+ * somebody is already aiming with is most of the difference between a
+ * camera that scans and one that sits there looking like it is about to.
  */
 type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
 
@@ -33,6 +36,11 @@ type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
  * so a store whose clerks carry iPhones needs the library. It is loaded here
  * and only here — a dynamic import keeps roughly 300KB out of the bundle
  * every Android phone and every desktop downloads for nothing.
+ *
+ * Whichever one is used, "no barcode in this frame" comes back as an empty
+ * array. Only a real fault throws. The library signals not-found by throwing,
+ * which is normal on most frames, so it is swallowed here rather than left
+ * for the caller to guess about.
  */
 async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
   if (support === "native") {
@@ -69,16 +77,29 @@ async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
     BarcodeFormat.CODE_93,
     BarcodeFormat.CODABAR,
   ]);
-  // Worth the cost on a phone held at arm's length over a shelf.
+  // Worth the cost on a phone held at arm's length over a shelf, and
+  // affordable now that it is searching a band rather than a whole frame.
   hints.set(DecodeHintType.TRY_HARDER, true);
   const reader = new BrowserMultiFormatReader(hints as never);
 
   return async (video) => {
-    // Throws on every frame with no barcode in it, which is most frames.
-    // The caller treats a throw as "nothing here" rather than a fault.
-    const result = reader.decodeBitmap(reader.createBinaryBitmap(video));
-    const text = result?.getText?.();
-    return text ? [text] : [];
+    try {
+      const whole = reader.createBinaryBitmap(video);
+      const band = bandRect(video.videoWidth, video.videoHeight);
+      const bitmap = band && whole.isCropSupported()
+        ? whole.crop(band.left, band.top, band.width, band.height)
+        : whole;
+      const result = reader.decodeBitmap(bitmap);
+      const text = result?.getText?.();
+      return text ? [text] : [];
+    } catch {
+      /* Not found in this frame, which is the normal case and not a fault.
+         Letting this escape is what broke the scanner: the loop counted
+         every empty frame as an error, decided after ten seconds that the
+         browser could not read lottery books at all, and switched itself
+         off — on exactly the phones that needed the library most. */
+      return [];
+    }
   };
 }
 
@@ -93,6 +114,7 @@ export function CameraScanner({
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const decoderRef = useRef<FrameDecoder | null>(null);
   const gateRef = useRef(newGateState());
   const onScanRef = useRef(onScan);
   useEffect(() => {
@@ -109,15 +131,75 @@ export function CameraScanner({
     (): ScanSupport => "none"
   );
   const [error, setError] = useState<string | null>(null);
-  const [hint, setHint] = useState("Point the camera at the barcode");
+  const [hint, setHint] = useState("Fill the box with the barcode");
   const [torchOn, setTorchOn] = useState(false);
   const [canTorch, setCanTorch] = useState(false);
+  const [grabbing, setGrabbing] = useState(false);
 
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
+
+  /** The live frame, once there is one worth reading. */
+  const frame = useCallback((): HTMLVideoElement | null => {
+    const v = videoRef.current;
+    return v && v.readyState >= 2 ? v : null;
+  }, []);
+
+  /**
+   * One deliberate scan, for the button.
+   *
+   * The automatic loop needs two frames to agree before it believes a
+   * number, because ITF carries no check digit and a camera that catches
+   * the edge of a barcode decodes a PREFIX of it as a perfectly valid
+   * shorter number. Pressing the button does not lower that bar — it
+   * raises the effort instead, taking a burst of frames in quick
+   * succession and looking for agreement among them. A press is somebody
+   * saying "it is lined up now", which is worth more attempts, not less
+   * certainty.
+   */
+  const grabNow = useCallback(async () => {
+    const decode = decoderRef.current;
+    if (!decode || grabbing) return;
+    setGrabbing(true);
+    setError(null);
+    setHint("Reading…");
+
+    const seen = new Map<string, number>();
+    for (let i = 0; i < 12; i++) {
+      const v = frame();
+      if (v) {
+        const found = await decode(v).catch(() => [] as string[]);
+        for (const raw of found) {
+          const digits = String(raw).replace(/[^0-9]/g, "");
+          if (!digits) continue;
+          const n = (seen.get(digits) ?? 0) + 1;
+          seen.set(digits, n);
+          // Two frames out of the burst agreeing is the same bar the
+          // automatic loop holds, met faster.
+          if (n >= 2) {
+            setGrabbing(false);
+            setHint("Got it");
+            gateRef.current = newGateState();
+            onScanRef.current(digits);
+            return;
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 70));
+    }
+
+    setGrabbing(false);
+    // Something was read but never twice: that is the prefix problem, and
+    // handing it on would file a book under a number that is not on it.
+    setHint(
+      seen.size > 0
+        ? "Nearly — hold it still and try again"
+        : "No barcode found. Move closer, fill the box, and try the light."
+    );
+  }, [frame, grabbing]);
 
   useEffect(() => {
     if (!open || support === "none") return;
@@ -131,12 +213,20 @@ export function CameraScanner({
            over a network round trip with nothing reading from it. */
         const decode = await makeDecoder(support);
         if (cancelled) return;
+        decoderRef.current = decode;
 
         // The back camera, as large as it will give us: a lottery barcode is
         // a long thin thing and the extra pixels across its width are what
-        // make the difference between a read and a near miss.
+        // make the difference between a read and a near miss. Continuous
+        // focus because the thing being read is held a hand's width away and
+        // a fixed-focus frame of a close barcode is a blur.
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            focusMode: { ideal: "continuous" },
+          } as MediaTrackConstraints,
           audio: false,
         });
         if (cancelled) {
@@ -159,33 +249,26 @@ export function CameraScanner({
         setCanTorch(Boolean(caps.torch));
 
         const startedAt = Date.now();
-        let decodes = 0;
-        let errors = 0;
+        let everFound = false;
+        let nudged = false;
 
         timer = setInterval(async () => {
-          const v = videoRef.current;
-          if (!v || v.readyState < 2) return;
-          // A failed frame is a frame, not a fault: the lens moved, or the
-          // decoder choked on a blur. The next one is 120ms away, and on the
-          // fallback path "nothing here" arrives as a thrown exception on
-          // every single empty frame, which is most of them.
-          const found = await decode(v).catch(() => {
-            errors++;
-            return [] as string[];
-          });
-          decodes++;
+          const v = frame();
+          if (!v) return;
+          // A failed frame is a frame, not a fault. Both decoders return an
+          // empty array for "nothing in shot"; only a genuine fault throws,
+          // and one of those is not worth stopping over either.
+          const found = await decode(v).catch(() => [] as string[]);
+          if (found.length > 0) everFound = true;
 
-          /* A decoder that has never once succeeded, and has thrown on
-             nearly every frame it was given, is not a person holding the
-             phone badly — it is a decoder that cannot read this symbology.
-             That used to look identical to a bad angle and so went on
-             looking like a bad angle forever. Say it instead. */
-          if (found.length === 0 && decodes > 80 && errors > decodes * 0.9 && Date.now() - startedAt > 10_000) {
-            setError(
-              "This browser's barcode reader cannot read lottery books. Try Chrome on an Android phone, or use the scanner on the counter."
-            );
-            if (timer) clearInterval(timer);
-            return;
+          /* Twenty seconds of finding nothing is a hint, not a verdict, and
+             above all it does not switch the scanner off. The version that
+             did that counted every empty frame on the library path as a
+             fault and killed itself after ten seconds — on exactly the
+             phones that have no native reader and need the library most. */
+          if (!everFound && !nudged && Date.now() - startedAt > 20_000) {
+            nudged = true;
+            setHint("Still looking — fill the box with the barcode, or press Scan now.");
           }
 
           for (const value of found) {
@@ -194,9 +277,9 @@ export function CameraScanner({
               setHint("Got it");
               onScanRef.current(r.accepted);
             } else if (r.reason === "confirming") {
-              setHint("Hold still\u2026");
+              setHint("Hold still…");
             } else if (r.reason === "repeat") {
-              setHint("Already scanned \u2014 point at the next one");
+              setHint("Already scanned — point at the next one");
             }
           }
         }, 120);
@@ -214,10 +297,11 @@ export function CameraScanner({
 
     return () => {
       cancelled = true;
+      decoderRef.current = null;
       if (timer) clearInterval(timer);
       stop();
     };
-  }, [open, support, stop]);
+  }, [open, support, stop, frame]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -257,18 +341,27 @@ export function CameraScanner({
         <>
           <div className="cam-stage">
             <video ref={videoRef} className="cam-video" playsInline muted />
-            {/* A long thin window, the shape of the barcode it is looking for.
-                It frames the shot for the person holding the phone; the
-                decoder itself reads the whole frame. */}
+            {/* A long thin window, the shape of the barcode it is looking
+                for — and now the actual region being read, not just a
+                guide. Filling it is the instruction that matters. */}
             <div className="cam-window" aria-hidden />
           </div>
           <div className="cam-foot">
             <span className="cam-hint">{error ?? hint}</span>
-            {canTorch && (
-              <button className="btn btn-ghost btn-sm" onClick={toggleTorch}>
-                {torchOn ? "Light off" : "Light on"}
+            <span className="cam-acts">
+              {canTorch && (
+                <button className="btn btn-ghost btn-sm" onClick={toggleTorch}>
+                  {torchOn ? "Light off" : "Light on"}
+                </button>
+              )}
+              {/* Hunting automatically is the fast path when it works and
+                  nothing at all when it does not. A button is somebody
+                  saying "it is lined up now" — which is worth a burst of
+                  hard attempts rather than one more frame of the same. */}
+              <button className="btn btn-gold btn-sm" disabled={grabbing} onClick={() => void grabNow()}>
+                {grabbing ? "Reading…" : "Scan now"}
               </button>
-            )}
+            </span>
           </div>
         </>
       )}

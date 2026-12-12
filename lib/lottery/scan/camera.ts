@@ -91,6 +91,34 @@ export function offerFrame(state: GateState, decoded: string, now: number): Gate
 export type ScanSupport = "native" | "fallback" | "none";
 
 /**
+ * The share of the frame's height the viewfinder band covers.
+ *
+ * The decoder reads this band and not the whole frame. A lottery barcode
+ * is a couple of hundred pixels of a 1080p picture, and asking the library
+ * to hunt the whole picture for it is both much slower and much worse at
+ * finding it — on a phone the search would often not finish before the
+ * next frame arrived. Cropping to the strip somebody is already aiming
+ * with is most of the difference between a camera that scans and one that
+ * sits there looking like it is about to.
+ *
+ * It matches the window drawn on screen, so "fill the box" is a true
+ * instruction rather than a decorative one.
+ */
+export const CROP_BAND = 0.42;
+
+/** The band of a frame to read, in that frame's own pixels. */
+export function bandRect(
+  width: number,
+  height: number
+): { left: number; top: number; width: number; height: number } | null {
+  const w = Math.floor(Number(width) || 0);
+  const h = Math.floor(Number(height) || 0);
+  if (w <= 0 || h <= 0) return null;
+  const band = Math.max(1, Math.round(h * CROP_BAND));
+  return { left: 0, top: Math.round((h - band) / 2), width: w, height: band };
+}
+
+/**
  * Whether the native detector is any use for a lottery book.
  *
  * `BarcodeDetector` existing is not the same as `BarcodeDetector` being able

@@ -38,7 +38,8 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
+import { bandRect, CROP_BAND, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
+import { BarcodeFormat, BinaryBitmap, DecodeHintType, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
@@ -6287,7 +6288,151 @@ section("The board on a television");
   eq("and the board does not scroll", /\.lotto-board\.full\{[^}]*overflow:hidden/.test(css), true);
 }
 
+/* ---------------------------------------------------------
+   A barcode in the viewfinder comes back out of it
+
+   The camera itself cannot be tested without a camera, but the thing
+   underneath it can, and that is where the bug was. Build a real
+   Interleaved 2 of 5 barcode, lay it into a frame the size of a phone's
+   picture, crop that frame exactly the way the scanner crops it, and hand
+   the result to the same reader the scanner uses.
+--------------------------------------------------------- */
+section("Reading a barcode out of a frame");
+
+{
+  // Five elements a digit, two of them wide. This is the symbology every
+  // lottery book in the app is printed in.
+  const ITF: Record<string, string> = {
+    "0": "nnwwn", "1": "wnnnw", "2": "nwnnw", "3": "wwnnn", "4": "nnwnw",
+    "5": "wnwnn", "6": "nwwnn", "7": "nnnww", "8": "wnnwn", "9": "nwnwn",
+  };
+  const NARROW = 3;
+  const WIDE = 9;
+
+  const encode = (digits: string): boolean[] => {
+    const out: boolean[] = [];
+    const run = (black: boolean, n: number) => { for (let i = 0; i < n; i++) out.push(black); };
+    run(true, NARROW); run(false, NARROW); run(true, NARROW); run(false, NARROW);
+    for (let i = 0; i < digits.length; i += 2) {
+      const bars = ITF[digits[i]];
+      const spaces = ITF[digits[i + 1]];
+      for (let k = 0; k < 5; k++) {
+        run(true, bars[k] === "w" ? WIDE : NARROW);
+        run(false, spaces[k] === "w" ? WIDE : NARROW);
+      }
+    }
+    run(true, WIDE); run(false, NARROW); run(true, NARROW);
+    return out;
+  };
+
+  const frame = (w: number, h: number, bars: boolean[], centreY: number, barHeight: number) => {
+    const px = new Int32Array(w * h).fill(0xffffffff);
+    const left = Math.round((w - bars.length) / 2);
+    const top = Math.round(centreY - barHeight / 2);
+    for (let y = Math.max(0, top); y < Math.min(h, top + barHeight); y++) {
+      for (let i = 0; i < bars.length; i++) {
+        const x = left + i;
+        if (bars[i] && x >= 0 && x < w) px[y * w + x] = 0xff000000;
+      }
+    }
+    return px;
+  };
+
+  const read = (
+    px: Int32Array,
+    w: number,
+    h: number,
+    crop: { left: number; top: number; width: number; height: number } | null
+  ): string | null => {
+    let bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(px, w, h)));
+    if (crop) bitmap = bitmap.crop(crop.left, crop.top, crop.width, crop.height);
+    const r = new MultiFormatReader();
+    const hints = new Map<DecodeHintType, unknown>();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.ITF]);
+    hints.set(DecodeHintType.TRY_HARDER, true);
+    r.setHints(hints as never);
+    try {
+      return r.decode(bitmap).getText();
+    } catch {
+      return null;
+    }
+  };
+
+  const W = 1920;
+  const H = 1080;
+  const DIGITS = "18070005993500";
+  const bars = encode(DIGITS);
+  const band = bandRect(W, H)!;
+
+  // The ordinary case: lined up in the middle of the window.
+  eq("a barcode in the band reads back", read(frame(W, H, bars, H / 2, 220), W, H, band), DIGITS);
+
+  /* And at the very edge of the band, because an off-by-one in the crop
+     geometry would show up here and nowhere else — the barcode would be
+     half cut off and simply never found, which looks exactly like holding
+     the phone wrong. */
+  eq("and one at the band's edge still reads",
+     read(frame(W, H, bars, band.top + 130, 200), W, H, band), DIGITS);
+
+  // Outside the window is outside the window, which is what makes "fill
+  // the box" a true instruction rather than decoration.
+  eq("one outside the band does not", read(frame(W, H, bars, 110, 180), W, H, band), null);
+
+  // Portrait, which is how a phone is actually held at a counter.
+  const PW = 1080;
+  const PH = 1920;
+  const pband = bandRect(PW, PH)!;
+  eq("a portrait frame reads too", read(frame(PW, PH, bars, PH / 2, 260), PW, PH, pband), DIGITS);
+}
+
 /* ---- The camera reads what a lottery book is printed in ---- */
+{
+  /* Read the band somebody is aiming with, not the whole picture.
+     A lottery barcode is a couple of hundred pixels of a 1080p frame, and
+     hunting the whole frame for it on a phone often did not finish before
+     the next frame arrived. */
+  const band = bandRect(1920, 1080)!;
+  eq("the band is the full width", band.width, 1920);
+  eq("and a strip of the height", band.height, Math.round(1080 * CROP_BAND));
+  eq("centred, so the viewfinder tells the truth", band.top, Math.round((1080 - band.height) / 2));
+  eq("it is well inside the frame", band.top + band.height <= 1080, true);
+  // A video with no frame yet has no band, and cropping to nothing throws.
+  eq("a frame with no size has no band", bandRect(0, 0), null);
+  eq("nor does a half-measured one", bandRect(1920, 0), null);
+  // Portrait, which is how a phone is actually held.
+  const tall = bandRect(1080, 1920)!;
+  eq("a portrait frame still bands across", tall.width, 1080);
+  eq("and still fits", tall.top + tall.height <= 1920, true);
+}
+
+{
+  const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+
+  /* The bug this replaces: on the library path "no barcode in this frame"
+     arrives as a thrown exception, which is the normal case on most
+     frames. The loop counted those as faults, decided after ten seconds
+     that the browser could not read lottery books, and CLEARED ITS OWN
+     INTERVAL — so the camera switched itself off, on exactly the phones
+     that have no native reader and need the library most. */
+  eq("not finding a barcode is not a fault", /Not found in this frame, which is the normal case/.test(cam), true);
+  eq("and the scanner never switches itself off", /clearInterval\(timer\);\s*\n\s*return;/.test(cam), false);
+  eq("a long hunt is a hint, not a verdict", /Still looking/.test(cam), true);
+
+  /* A button, because hunting automatically is the fast path when it works
+     and nothing at all when it does not. */
+  eq("there is a scan button", /Scan now/.test(cam), true);
+  /* It raises the effort rather than lowering the bar. ITF carries no
+     check digit and a camera catching the edge of a barcode decodes a
+     PREFIX of it as a valid shorter number, so one read is never enough —
+     a press means more attempts, not less certainty. */
+  eq("a press still needs two frames to agree", /if \(n >= 2\)/.test(cam), true);
+  eq("and says so rather than guessing when they do not", /Nearly \u2014 hold it still/.test(cam), true);
+
+  // A barcode held a hand's width away is a blur without this.
+  eq("the lens is asked to keep focusing", /focusMode: \{ ideal: "continuous" \}/.test(cam), true);
+}
+
+
 {
   // Chrome on Android. ITF is there, so the native detector does the work.
   eq("a detector that reads ITF is used",
