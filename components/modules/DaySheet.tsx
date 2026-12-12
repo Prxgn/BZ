@@ -108,6 +108,45 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   // effect below is still running.
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+
+  /* Which optional counting cards this store wants. Read from the store
+     rather than held per person: whether a shop counts its safe every
+     night is how that shop works, not a preference of whoever is on. */
+  const [extraIds, setExtraIds] = useState<string[]>([]);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch("/api/store", { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st: { sheetExtras?: string | null } | null) => {
+        if (!st) return;
+        try {
+          const v = JSON.parse(st.sheetExtras ?? "[]");
+          setExtraIds(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+        } catch {
+          // Unreadable means none, which is the default anyway.
+          setExtraIds([]);
+        }
+      })
+      .catch(() => {
+        /* aborted, or offline — the sheet keeps what it had */
+      });
+    return () => ac.abort();
+  }, []);
+  const extras = new Set(extraIds);
+
+  const toggleExtra = useCallback(async (id: string, on: boolean) => {
+    const next = on ? [...new Set([...extraIds, id])] : extraIds.filter((x) => x !== id);
+    setExtraIds(next);
+    const res = await fetch("/api/store", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sheetExtras: next }),
+    });
+    if (!res.ok) {
+      onToast("Couldn't save that");
+      setExtraIds(extraIds);
+    }
+  }, [extraIds, onToast]);
   const loading = loadedDate !== date;
 
   /* -------------------------------------------------------
@@ -547,6 +586,13 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           flow, and adding a $2,000 safe to either column would put every
           single day out by $2,000. */}
       <div className="cs-extras">
+        {/* Counting the safe and the coin tray denomination by denomination
+            is something some stores do every night and most never do at
+            all. For the ones that never do, these were twenty-two empty
+            boxes sitting under the day's figures making the sheet look
+            like far more work than it is. Off unless asked for, in Edit
+            lines. */}
+        {extras.has("safe") && (
         <div className="card">
           <div className="card-head">
             <h3>Safe</h3>
@@ -565,7 +611,9 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             ))}
           </div>
         </div>
+        )}
 
+        {extras.has("change") && (
         <div className="card">
           <div className="card-head">
             <h3>Change</h3>
@@ -582,12 +630,15 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 onSave={(v: number) => saveField(key, v)}
               />
             ))}
-            <div className="field-row readonly">
-              <label>Safe and change together</label>
-              <span className="row-value">{money(bills + coins)}</span>
-            </div>
+            {extras.has("safe") && (
+              <div className="field-row readonly">
+                <label>Safe and change together</label>
+                <span className="row-value">{money(bills + coins)}</span>
+              </div>
+            )}
           </div>
         </div>
+        )}
 
         <div className="card">
           <div className="card-head">
@@ -696,6 +747,22 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           </div>
         </div>
       </div>
+
+      {editing && (
+        <div className="cs-optional">
+          <span className="cs-optional-k">Also show</span>
+          {([["safe", "Safe"], ["change", "Change"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              className={`btn btn-sm ${extras.has(id) ? "btn-gold" : "btn-ghost"}`}
+              onClick={() => void toggleExtra(id, !extras.has(id))}
+            >
+              {label}
+            </button>
+          ))}
+          <span className="cs-optional-s">Counting the safe and the coin tray by denomination, if this store does.</span>
+        </div>
+      )}
 
       {/* Three sentences became one. The rest was true and nobody needed
           telling twice — saving in particular, which people stop wondering

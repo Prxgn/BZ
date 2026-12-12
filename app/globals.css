@@ -2789,7 +2789,9 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    is read from across the office. Everything under it gives up
    space to it.
 --------------------------------------------------------- */
-.cs{display:flex;flex-direction:column;gap:10px;}
+/* A close-out is a form, not a dashboard: it stops at a form's width
+   rather than stretching to whatever monitor it is on. */
+.cs{display:flex;flex-direction:column;gap:10px;max-width:1240px;}
 
 /* One strip, not three.
 
@@ -2829,7 +2831,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-bar{display:flex;align-items:center;gap:9px;flex:none;}
 .cs-progress{font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
 
-.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px;align-items:start;}
+/* A column here is a HALF of the sheet — came in, went out — and each
+   half splits into two sub-columns of cards of its own above 1040px. So
+   the minimum has to fit two cards and the gap between them: capping it
+   at 300px once capped the CARDS at about 146px, and every label in the
+   sheet wrapped onto three lines. */
+.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:6px;align-items:start;}
 .cs-col{display:flex;flex-direction:column;gap:5px;min-width:0;}
 .cs-colhead{
   display:flex;align-items:baseline;justify-content:space-between;gap:10px;
@@ -2841,7 +2848,16 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   text-transform:none;color:var(--ink-strong);font-variant-numeric:tabular-nums;
 }
 
-.cs-group{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:5px 9px 6px;}
+/* Sections, not boxes.
+   Six bordered cards of six rows each is mostly border. The sheet this is
+   modelled on draws no boxes at all — a bold heading, a hairline under it,
+   then rows — and reads far quieter for it. The card is kept only where a
+   thing genuinely is a separate object: the counting cards at the bottom. */
+.cs-group{background:transparent;border:0;border-radius:0;padding:0 2px 2px;}
+.cs-grouphead{
+  border-bottom:1px solid var(--line);
+  padding-bottom:2px;margin-bottom:3px;
+}
 .cs-grouphead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
 .cs-grouphead .t{font-size:13px;font-weight:800;letter-spacing:-.2px;}
 .cs-grouphead .a{font-family:var(--mono);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
@@ -2888,7 +2904,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    about 250px of content. Six across needs 6 x floor + 5 x gap under the
    1,215px this column actually gets, which puts the floor at 195; 188
    leaves room for a narrower window before it wraps again. */
-.cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(188px,1fr));gap:8px;align-items:start;}
+.cs-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(186px,1fr));gap:8px;align-items:start;}
 
 /* ---------------------------------------------------------
    Packing the two halves.
@@ -2942,12 +2958,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 :root[data-panels="rows"] .tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));}
 
 /* Grid — as many across as will fit, smaller, for a big screen. */
-:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(248px,1fr));}
+:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(430px,1fr));}
 /* Not narrower than a denomination row needs. At 178px the value column was
    clipped mid-figure, and a count sheet that hides what the count comes to
    is not a count sheet — "fit more on screen" stops where the figures stop
    being readable. */
-:root[data-panels="grid"] .cs-extras{grid-template-columns:repeat(auto-fit,minmax(202px,1fr));}
+:root[data-panels="grid"] .cs-extras{grid-template-columns:repeat(auto-fit,minmax(186px,1fr));}
 :root[data-panels="grid"] .cs-denom{grid-template-columns:38px 1fr 58px;gap:6px;}
 :root[data-panels="grid"] .cs-denomval{font-size:10.5px;}
 :root[data-panels="grid"] .pos-grid,
@@ -3500,20 +3516,6 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 /* The viewfinder's buttons sit together at the right of the hint. */
 .cam-acts{display:flex;align-items:center;gap:8px;flex:none;}
 
-/* ---------- The close-out, read as one form ----------
-
-   It was laid out as a dashboard: cards stretched across whatever monitor
-   they were on, five or six across at the top, then a second band that
-   wrapped — so a 1900px screen still scrolled, and the eye had to travel
-   the width of the desk to read a column. A close-out is a form. Columns
-   stay the width a column should be and the sheet sits at the left,
-   which is what makes the thing it is modelled on read as simple. */
-.cs{max-width:1180px;}
-.cs-flow{grid-template-columns:repeat(auto-fit,minmax(252px,300px));}
-.cs-extras{grid-template-columns:repeat(auto-fit,minmax(176px,220px));}
-:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(236px,290px));}
-:root[data-panels="grid"] .cs-extras{grid-template-columns:repeat(auto-fit,minmax(176px,220px));}
-
 /* The one blurb kept, because it says the figure below is NOT the one the
    Lottery screen holds — the difference between a reconciled day and a
    typed one. */
@@ -3524,3 +3526,8 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 }
 /* The purchase form sits at a form's width rather than the screen's. */
 .buy-card{max-width:760px;}
+/* Turning the optional counting cards on, inside the mode that already
+   exists for changing what this sheet has on it. */
+.cs-optional{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 2px 0;}
+.cs-optional-k{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft);}
+.cs-optional-s{font-size:11px;color:var(--ink-soft);}

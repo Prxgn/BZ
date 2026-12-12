@@ -10,7 +10,7 @@ const LOTTERY_STATES = ["FL", "GA", "NJ", "PA", "OTHER"] as const;
 
 const SELECT = {
   name: true, legalEntity: true, lotteryState: true, commissionRate: true,
-  vendingMachines: true, dailyLayout: true, midPremiumShare: true,
+  vendingMachines: true, dailyLayout: true, midPremiumShare: true, sheetExtras: true,
 } as const;
 
 export async function GET(request: Request) {
@@ -67,6 +67,17 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Only a manager can change the fuel blend" }, { status: 403 });
     }
     data.midPremiumShare = body.midPremiumShare;
+  }
+
+  /* Which optional counting cards the close-out carries. Stored as the
+     list this app can read back rather than as whatever arrived: an
+     unknown id would be a card that can never be turned off again,
+     because nothing would draw the button for it. */
+  if (body?.sheetExtras !== undefined) {
+    const KNOWN = ["safe", "change"];
+    const asked = Array.isArray(body.sheetExtras) ? body.sheetExtras : [];
+    const clean = [...new Set(asked.filter((x: unknown): x is string => typeof x === "string" && KNOWN.includes(x)))];
+    data.sheetExtras = clean.length ? JSON.stringify(clean) : null;
   }
 
   // Arranging the panels is a manager's job, done once when the store is set

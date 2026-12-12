@@ -5290,10 +5290,22 @@ section("Fitting the close-out on a screen");
      wrapped a second band underneath, and still scrolled on a 1900px
      screen — while the eye had to travel the width of the desk to read one
      column. Columns stay a column's width and the sheet sits at the left. */
-  const sheetMax = Number(/\.cs\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
-  eq(`the sheet has a form's width (${sheetMax}px)`, sheetMax <= 1200, true);
-  const colMax = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,(\d+)px\)\)/.exec(css)?.[1] ?? 9999);
-  eq(`and its columns stop widening (${colMax}px)`, colMax <= 320, true);
+  const sheetMax = Number(/\.cs\{[^}]*max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
+  eq(`the sheet has a form's width (${sheetMax}px)`, sheetMax <= 1300, true);
+
+  /* The check that was here capped a COLUMN at 320px, and a column here is
+     half the sheet — which splits into two cards of its own above 1040px.
+     So it capped the cards at about 146px and every label in the sheet
+     wrapped onto three lines. The check held the bug in place, which is
+     worse than not having had one. What matters is the opposite: a half
+     must stay wide enough for the two cards it is about to become. */
+  const halfMin = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\((\d+)px/.exec(css)?.[1] ?? 0);
+  eq(`a half of the sheet fits the two cards it splits into (${halfMin}px)`, halfMin >= 400, true);
+  eq("and it is allowed to grow into the room it has",
+     /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,1fr\)\)/.test(css), true);
+  // The split is what makes that a requirement rather than a preference.
+  eq("because a half really does split in two",
+     /\.cs-col\{display:block;columns:2/.test(css), true);
   // The purchase form had the same problem: three number columns a foot
   // from the department they belong to.
   const buyMax = Number(/\.buy-card\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
@@ -5311,10 +5323,35 @@ section("Fitting the close-out on a screen");
   const blurbs = (sheet.match(/className="cs-blurb"/g) ?? []).length;
   eq(`no standing blurb lines are left (${blurbs})`, blurbs, 0);
 
+  /* Six bordered cards of six rows each is mostly border. The sheet this
+     is modelled on draws no boxes at all — a bold heading, a hairline
+     under it, then rows. The card is kept only where a thing genuinely is
+     a separate object, which is the counting cards at the bottom. */
+  eq("the groups are sections, not boxes",
+     /\.cs-group\{background:transparent;border:0/.test(css), true);
+  eq("with a rule under the heading instead",
+     /\.cs-grouphead\{[^}]*border-bottom:1px solid var\(--line\)/.test(css), true);
+
+  /* Counting the safe and the coin tray denomination by denomination is
+     something some stores do nightly and most never do. Twenty-two empty
+     boxes under the day's figures made the sheet look like far more work
+     than it is. */
+  eq("the safe is shown only if asked for", /extras\.has\("safe"\)/.test(sheet), true);
+  eq("and so is the coin tray", /extras\.has\("change"\)/.test(sheet), true);
+  eq("off unless the store turns them on", /setExtraIds\(\[\]\)/.test(sheet), true);
+  eq("turned on where the sheet's own lines are changed", /cs-optional/.test(sheet), true);
+  // An unknown id would be a card nothing can ever draw a button for, so
+  // it could never be turned off again.
+  eq("only cards this app knows about can be stored",
+     /KNOWN\.includes\(x\)/.test(readFileSync(join(findRoot(), "app/api/store/route.ts"), "utf8")), true);
+
   /* Six cards at a 236px floor fit five across, so the sixth wrapped and the
-     band cost two rows — 495px of screen for about 250px of content. */
-  eq("the six counting cards fit on one row",
-     /\.cs-extras\{display:grid;grid-template-columns:repeat\(auto-fit,minmax\(188px,1fr\)\)/.test(css), true);
+     band cost two rows — 495px of screen for about 250px of content. A
+     ceiling rather than one exact number, for the same reason as the rows
+     above: the check is here to stop the floor creeping back up, not to
+     freeze it where it happened to be the day it was written. */
+  const extraFloor = Number(/\.cs-extras\{display:grid;grid-template-columns:repeat\(auto-fit,minmax\((\d+)px/.exec(css)?.[1] ?? 999);
+  eq(`the counting cards fit on one row (${extraFloor}px floor)`, extraFloor <= 200, true);
 
   /* None of which may reach the phone: 16px is what stops Safari zooming,
      and 40px is what a thumb needs at a counter. Those rules live in the

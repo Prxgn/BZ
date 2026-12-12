@@ -106,6 +106,16 @@ model Store {
   /// island and a store that never looks at this gets the right answer.
   midPremiumShare Float @default(0.333333)
 
+  /// Which optional counting cards the close-out shows, as JSON:
+  ///   ["safe","change"]
+  ///
+  /// Counting the safe and the coin tray denomination by denomination is
+  /// something some stores do daily and most never do at all. For the ones
+  /// that never do, those two cards were twenty-two empty boxes sitting
+  /// under the day's figures, every day, making the sheet look like far
+  /// more work than it is. Off unless asked for.
+  sheetExtras String?
+
   // Learned barcode layouts, keyed by digit count:
   //   {"14":[4,7,3],"12":[3,6,3]}
   // A store carries tickets from more than one vendor, and those don't share
