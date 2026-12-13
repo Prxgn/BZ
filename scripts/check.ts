@@ -5533,10 +5533,26 @@ section("Fitting the close-out on a screen");
   const pxIn = (re: RegExp) => Number(re.exec(css)?.[1] ?? 999);
   const rowPad = pxIn(/\.cs-group \.field-row\{padding:(\d+)(?:px)?/);
   eq(`the rows are tight (${rowPad}px)`, rowPad <= 1, true);
-  const boxPad = pxIn(/\.cs-group \.field-row input\{width:\d+px;padding:(\d+)px/);
-  eq(`and so are the boxes in them (${boxPad}px)`, boxPad <= 2, true);
-  const boxWide = pxIn(/\.cs-group \.field-row input\{width:(\d+)px/);
-  eq(`a money box is no wider than it needs (${boxWide}px)`, boxWide <= 92, true);
+  /* The figures share one column rather than each sitting in a box, so
+     the width is a variable now and the padding belongs to the column
+     rule. Same two properties, read where they moved to: a figure cell
+     stays tight, and the column stays no wider than the numbers need. */
+  const boxPad = pxIn(/\.cs \.field-row input\[type=number\][\s\S]{0,700}?padding:(\d+)px/);
+  eq(`and so are the figures in them (${boxPad}px)`, boxPad <= 4, true);
+  const boxWide = pxIn(/--cs-numcol:(\d+)px/);
+  eq(`the figure column is no wider than it needs (${boxWide}px)`, boxWide <= 112, true);
+
+  /* And it is a column, which is the whole point: rows flush against one
+     another, a hairline between them, and one unbroken rule down the left
+     of the figures. A box per figure is what this replaced. */
+  eq("the figures are a column, not a box each",
+     /\.cs \.field-row input\[type=number\][\s\S]{0,400}?border-left:1px solid/.test(css), true);
+  eq("and no figure draws its own outline",
+     /\.cs \.field-row input\[type=number\][\s\S]{0,400}?border:0;/.test(css), true);
+  // Still obviously typeable at the moment somebody goes to type.
+  eq("a box appears under the cursor", /\.cs \.field-row input:hover\{background/.test(css), true);
+  eq("and the caret never shifts the column",
+     /\.cs \.field-row input:focus\{[^}]*box-shadow:inset/.test(css), true);
   const extraPad = pxIn(/\.cs-extras \.field-row\{padding:(\d+)(?:px)?/);
   eq(`the counted columns match (${extraPad}px)`, extraPad <= 1, true);
 

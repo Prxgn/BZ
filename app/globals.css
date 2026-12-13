@@ -2891,7 +2891,70 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-group .field-row{padding:0;border-bottom:none;gap:8px;}
 .cs-group .field-row label{font-size:12px;line-height:1.25;}
 .cs-group .field-row .hint{font-size:9.5px;margin-top:0;line-height:1.2;}
-.cs-group .field-row input{width:84px;padding:1px 6px;font-size:12px;}
+.cs-group .field-row input{width:var(--cs-numcol);padding:1px 6px;font-size:12px;}
+
+/* ---------- Columns, not boxes ----------
+
+   Every figure on this sheet sat in its own rounded, bordered, tinted
+   rectangle. Twenty-odd of them down a column is twenty-odd outlines to
+   read past, and the outlines are louder than the numbers inside them —
+   the sheet looked like a form to fill in rather than a day to read.
+
+   A close-out is a ledger. The way a ledger separates a label from its
+   figure is a rule down the page, not a box round each entry. So: the
+   rows sit flush against one another with a hairline between them, the
+   figures share one column of fixed width, and the vertical rule that
+   starts that column is unbroken because there is no gap for it to break
+   across. Each box was drawing its own; together they draw one.
+
+   Nothing is less editable than it was. A box still appears, under the
+   cursor and under the caret — which is when a person is asking where to
+   type, rather than every moment they are not. */
+.cs{--cs-numcol:104px;}
+.cs .field-row{
+  border-bottom:1px solid var(--line);
+  padding:1px 0;
+  gap:8px;
+}
+/* The last row of a section closes on the section's own hairline. */
+.cs .cs-group .field-row:last-of-type{border-bottom:none;}
+
+.cs .field-row input[type=number],
+.cs .field-row input[type=text],
+.cs .field-row .row-value{
+  box-sizing:border-box;
+  width:var(--cs-numcol);
+  flex:none;
+  text-align:right;
+  font-family:var(--mono);
+  font-variant-numeric:tabular-nums;
+  /* The rule that makes it a column. Rows are flush, so these stack into
+     one unbroken line from the first figure to the last. */
+  border:0;
+  border-left:1px solid var(--line);
+  border-radius:0;
+  background:transparent;
+  padding:4px 7px;
+}
+.cs .field-row input:hover{background:var(--sunken);}
+.cs .field-row input:focus{
+  outline:none;
+  background:var(--card);
+  /* Inset, so taking focus does not move the column by a pixel. */
+  box-shadow:inset 0 0 0 1px var(--gold);
+}
+/* A figure the sheet works out rather than one anybody types. It keeps
+   the column and the rule, and stays plainly not a box. */
+.cs .field-row.readonly input{background:transparent;color:var(--ink-soft);}
+.cs .field-row .row-value{display:inline-block;line-height:1.5;}
+
+/* The fuel line is three columns of its own inside the row, so it keeps
+   its grid; it only loses the boxes. */
+.cs .cs-fuel{border-bottom:1px solid var(--line);}
+.cs .cs-group .cs-fuel input{
+  width:100%;border-left:1px solid var(--line);padding:2px 7px;
+}
+.cs .cs-fuelamt{padding-right:7px;}
 .cs-lineactions{display:flex;gap:5px;flex:none;}
 
 /* Gallons, price, amount — the shape of a pump report line. The amount
