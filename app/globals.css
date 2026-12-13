@@ -1407,23 +1407,35 @@ table.data-table td.quiet{color:transparent;}
 }
 .cam-stage{position:relative;flex:1;min-height:0;overflow:hidden;}
 .cam-video{width:100%;height:100%;object-fit:cover;display:block;}
-/* The region the decoder actually reads, drawn on the glass.
+/* Somewhere to point, not somewhere to fit inside.
 
-   This used to be a fixed 132px box with a comment saying the decoder read
-   the whole frame. Neither is true any more: the decoder reads a band of
-   CROP_BAND of the frame's height (lib/lottery/scan/camera.ts), and a box
-   that does not match it makes "fill the box" either a lie or a guess. The
-   height here is that same fraction, so what is drawn is what is read, and
-   check.ts keeps the two numbers equal.
+   There was a box here with the rest of the picture dimmed behind it, and
+   the dimming was the problem: it says, truthfully at the time, that only
+   what is inside is read. So the camera asked to be lined up, which a
+   scanner never does — you point a scanner at a ticket and it reads.
 
-   The sides stay inset. The band is the full width of the frame, which on
-   a phone is wider than the part of it on screen, so the box asks for less
-   than is read — generous in the direction that cannot lose a barcode. */
-.cam-window{
-  position:absolute;left:8%;right:8%;top:50%;transform:translateY(-50%);
-  height:42%;border-radius:12px;
-  border:2px solid var(--gold);
-  box-shadow:0 0 0 100vmax rgba(0,0,0,.45);
+   The decoder reads the whole frame now, so the mask is gone. What is
+   left is four corner marks: enough to say "roughly here" and aim the
+   middle of the lens, with nothing outside them dimmed, because nothing
+   outside them is ignored. */
+.cam-aim{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(78%,420px);aspect-ratio:5/2;
+  border-radius:14px;
+  /* Corners only: a full border reads as an edge to stay inside. */
+  background:
+    linear-gradient(var(--gold),var(--gold)) left top,
+    linear-gradient(var(--gold),var(--gold)) left top,
+    linear-gradient(var(--gold),var(--gold)) right top,
+    linear-gradient(var(--gold),var(--gold)) right top,
+    linear-gradient(var(--gold),var(--gold)) left bottom,
+    linear-gradient(var(--gold),var(--gold)) left bottom,
+    linear-gradient(var(--gold),var(--gold)) right bottom,
+    linear-gradient(var(--gold),var(--gold)) right bottom;
+  background-repeat:no-repeat;
+  background-size:26px 2px, 2px 26px, 26px 2px, 2px 26px,
+                  26px 2px, 2px 26px, 26px 2px, 2px 26px;
+  opacity:.85;
 }
 .cam-foot{
   flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;

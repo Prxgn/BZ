@@ -90,33 +90,75 @@ export function offerFrame(state: GateState, decoded: string, now: number): Gate
  */
 export type ScanSupport = "native" | "fallback" | "none";
 
-/**
- * The share of the frame's height the viewfinder band covers.
- *
- * The decoder reads this band and not the whole frame. A lottery barcode
- * is a couple of hundred pixels of a 1080p picture, and asking the library
- * to hunt the whole picture for it is both much slower and much worse at
- * finding it — on a phone the search would often not finish before the
- * next frame arrived. Cropping to the strip somebody is already aiming
- * with is most of the difference between a camera that scans and one that
- * sits there looking like it is about to.
- *
- * It matches the window drawn on screen, so "fill the box" is a true
- * instruction rather than a decorative one.
- */
-export const CROP_BAND = 0.42;
+/* The band crop used to live here: the scanner read a strip across the
+   middle of the frame rather than all of it, because a strip is quicker.
+   It is gone, and the reason is worth keeping.
 
-/** The band of a frame to read, in that frame's own pixels. */
-export function bandRect(
-  width: number,
-  height: number
-): { left: number; top: number; width: number; height: number } | null {
-  const w = Math.floor(Number(width) || 0);
-  const h = Math.floor(Number(height) || 0);
-  if (w <= 0 || h <= 0) return null;
-  const band = Math.max(1, Math.round(h * CROP_BAND));
-  return { left: 0, top: Math.round((h - band) / 2), width: w, height: band };
-}
+   Cropping is what made the camera ask to be lined up — "fill the box" —
+   which is not how a scanner behaves and not how anybody holds a phone
+   over a shelf. It also quietly prevented the case it most needed to
+   handle: a ticket lying at an angle, or on its side, is cut in half by a
+   horizontal band, and the reader's own rotation retry cannot recover a
+   barcode that was sliced before it ever saw it.
+
+   Reading the whole frame costs more per attempt. That became affordable
+   when each attempt started waiting for the last one to finish instead of
+   stacking up behind a timer. */
+
+/**
+ * The angles to try a frame at.
+ *
+ * This is the difference between reading a barcode and reading a QR code,
+ * and it is worth being clear about why one is harder than the other.
+ *
+ * A QR code carries three finder patterns — the squares in its corners —
+ * so a decoder can find the symbol anywhere in a picture and work out
+ * which way up it is before reading a single bit. A 1-D barcode has
+ * nothing of the kind. It is read by sweeping straight rows across the
+ * picture and hoping a row happens to cross every bar in order, which
+ * means the reader is not finding the barcode so much as bumping into it.
+ *
+ * A row crossing a tilted barcode still gets the bars in the right order
+ * and in the right relative widths, so a little tilt is free. But the row
+ * leaves through the long edge before reaching the end once the tilt
+ * passes roughly height-over-length — about 12 degrees for a lottery
+ * book, which is a long, short barcode. Measured against this library:
+ * reliable to 10 degrees, to 20 for a taller symbol, then nothing until
+ * the frame is square on again.
+ *
+ * So the frame is turned instead, and the gap between angles is set by
+ * what the reader tolerates either side of each one. Thirty degrees
+ * apart was the first guess and it left holes: the tolerance measured on
+ * a clean rendering shrinks once a frame has been resampled, which every
+ * turned frame has been. Twenty degrees apart leaves at most ten to make
+ * up, which is inside the tolerance of even the short, wide barcode on a
+ * lottery book.
+ *
+ * Straight on and sideways come first because that is what nearly every
+ * ticket is, and the first angle that reads wins — so the obliques cost
+ * nothing on the frames that were going to read anyway, and only cost
+ * time on frames with no barcode in them at all.
+ */
+export const SCAN_ANGLES = [0, 90, 20, 110, 40, 130, 60, 150, 80, 160] as const;
+
+/**
+ * The shortest run of digits the camera will hand on when the store's own
+ * layout does not recognise it.
+ *
+ * Two states ship without a confirmed layout — Illinois and Kentucky, and
+ * anything filed as Other — so a camera that only ever believed a known
+ * length would read nothing at all in those stores, and there would be no
+ * way to teach it one. The add-book sheet exists for exactly that: it
+ * shows the digits beside the ticket in somebody's hand.
+ *
+ * But a guess still has to be the size of a ticket. The shortest real
+ * layout here is Florida's twelve, and every wrong read measured while
+ * building this was shorter — six-digit prefixes of a tilted ticket, and
+ * one eight-digit fragment at an angle where the real barcode was never
+ * found at all. Twelve is therefore not a round number: it is above every
+ * fragment seen and at or below every genuine ticket.
+ */
+export const MIN_GUESS_DIGITS = 12;
 
 /**
  * Whether the native detector is any use for a lottery book.

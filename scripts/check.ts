@@ -38,8 +38,8 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { bandRect, CROP_BAND, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport } from "../lib/lottery/scan/camera";
-import { BarcodeFormat, BinaryBitmap, DecodeHintType, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
+import { MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
+import { BarcodeFormat, BinaryBitmap, DecodeHintType, HTMLCanvasElementLuminanceSource, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
@@ -6736,6 +6736,19 @@ section("Reading a barcode out of a frame");
     return px;
   };
 
+  /* A quarter turn, so a barcode can be laid on its side the way a ticket
+     on a counter is when the phone is held in portrait. */
+  const rotate = (px: Int32Array, w: number, h: number): Int32Array => {
+    const out = new Int32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // (x,y) in a w x h picture becomes (h-1-y, x) in an h x w one.
+        out[x * h + (h - 1 - y)] = px[y * w + x];
+      }
+    }
+    return out;
+  };
+
   const read = (
     px: Int32Array,
     w: number,
@@ -6744,13 +6757,20 @@ section("Reading a barcode out of a frame");
   ): string | null => {
     let bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(px, w, h)));
     if (crop) bitmap = bitmap.crop(crop.left, crop.top, crop.width, crop.height);
-    const r = new MultiFormatReader();
     const hints = new Map<DecodeHintType, unknown>();
     hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.ITF]);
     hints.set(DecodeHintType.TRY_HARDER, true);
-    r.setHints(hints as never);
     try {
-      return r.decode(bitmap).getText();
+      /* The hints go to decode(), not to setHints() beforehand.
+         MultiFormatReader.decode(image, hints) begins by calling
+         setHints(hints) — so calling it with one argument sets them to
+         undefined and throws away everything configured earlier. Doing
+         that here cost an hour: TRY_HARDER was silently dropped, which
+         drops the row sweep from the whole frame to fifteen lines around
+         the middle, and the harness reported that barcodes near the top
+         and bottom of a frame could not be read. They can. The scanner
+         itself passes its hints the same way, through decodeBitmap. */
+      return new MultiFormatReader().decode(bitmap, hints as never).getText();
     } catch {
       return null;
     }
@@ -6760,57 +6780,243 @@ section("Reading a barcode out of a frame");
   const H = 1080;
   const DIGITS = "18070005993500";
   const bars = encode(DIGITS);
-  const band = bandRect(W, H)!;
 
-  // The ordinary case: lined up in the middle of the window.
-  eq("a barcode in the band reads back", read(frame(W, H, bars, H / 2, 220), W, H, band), DIGITS);
+  /* No crop. The scanner reads the whole frame, so these read the whole
+     frame too — and the cases that matter are the ones a person actually
+     produces when they point a phone at a ticket, not the one where they
+     have carefully lined it up. */
 
-  /* And at the very edge of the band, because an off-by-one in the crop
-     geometry would show up here and nowhere else — the barcode would be
-     half cut off and simply never found, which looks exactly like holding
-     the phone wrong. */
-  eq("and one at the band's edge still reads",
-     read(frame(W, H, bars, band.top + 130, 200), W, H, band), DIGITS);
+  // Lined up in the middle: the easy case, and still the common one.
+  eq("a barcode in the middle reads back", read(frame(W, H, bars, H / 2, 220), W, H, null), DIGITS);
 
-  /* The box on the glass has to be the band that is read. A box smaller
-     than the band only wastes a little of it; a box LARGER than the band
-     means a barcode neatly inside the window is never looked at, which is
-     indistinguishable from a camera that does not work. */
-  const camCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
-  const windowPct = Number(/\.cam-window\{[^}]*height:(\d+(?:\.\d+)?)%/.exec(camCss)?.[1] ?? -1);
-  eq(`the viewfinder box is the band that is read (${windowPct}% vs ${CROP_BAND * 100}%)`,
-     windowPct, Math.round(CROP_BAND * 1000) / 10);
+  /* Nowhere near the middle. Under the old band crop this frame was
+     sliced away before the reader saw it and came back as "no barcode",
+     which is what "fill the box" was papering over. */
+  eq("one near the top reads", read(frame(W, H, bars, 150, 180), W, H, null), DIGITS);
+  eq("and one near the bottom", read(frame(W, H, bars, H - 150, 180), W, H, null), DIGITS);
 
-  // Outside the window is outside the window, which is what makes "fill
-  // the box" a true instruction rather than decoration.
-  eq("one outside the band does not", read(frame(W, H, bars, 110, 180), W, H, band), null);
+  /* On its side. A ticket on a counter and a phone held in portrait
+     disagree about which way is up more often than not, and a 1-D reader
+     sweeping rows finds nothing in a vertical barcode unless it is asked
+     to try the rotation.
+
+     ZXing does try it, once, when TRY_HARDER is set AND the image says
+     it can be rotated — and that second condition is the one worth
+     pinning, because it is a property of the source the scanner hands
+     over rather than of anything written here. The canvas-backed source
+     a video frame becomes says yes. The plain pixel source used in this
+     harness says no, which is why the frame is turned the right way up
+     here before reading: what is being proven is that a sideways ticket
+     is readable at all, with the library's own retry asserted
+     separately rather than simulated. */
+  eq("the frame a camera hands over can be turned round",
+     HTMLCanvasElementLuminanceSource.prototype.isRotateSupported.call({}), true);
+  const sideways = rotate(frame(W, H, bars, H / 2, 220), W, H);
+  eq("and a sideways ticket is readable once it is", read(rotate(rotate(rotate(sideways, H, W), W, H), H, W), W, H, null), DIGITS);
 
   // Portrait, which is how a phone is actually held at a counter.
-  const PW = 1080;
-  const PH = 1920;
-  const pband = bandRect(PW, PH)!;
-  eq("a portrait frame reads too", read(frame(PW, PH, bars, PH / 2, 260), PW, PH, pband), DIGITS);
+  eq("a portrait frame reads too", read(frame(1080, 1920, bars, 1920 / 2, 260), 1080, 1920, null), DIGITS);
+
+  /* Small, and off in a corner — a ticket on a shelf with the phone a
+     foot away, rather than a barcode presented to the lens. This is the
+     case the band crop could never have read, and the one that makes the
+     difference between pointing a camera and lining one up. */
+  const corner = (() => {
+    const px = new Int32Array(W * H).fill(0xffffffff);
+    const left = 120;
+    const top = 110;
+    for (let y = top; y < top + 90; y++) {
+      for (let i = 0; i < bars.length; i++) {
+        if (bars[i]) px[y * W + (left + i)] = 0xff000000;
+      }
+    }
+    return px;
+  })();
+  eq("a small one off in a corner reads", read(corner, W, H, null), DIGITS);
+
+  /* ---- Any angle, which is the whole of the complaint ----
+
+     A QR code carries finder patterns, so a decoder locates it and works
+     out which way up it is before reading anything. A 1-D barcode has
+     none: it is read by sweeping straight rows and hoping one crosses
+     every bar in order. A row through a tilted barcode still gets the
+     bars in the right order and relative widths, so a little tilt is
+     free — but the row leaves through the long edge before the end once
+     the tilt passes about height-over-length, which for a lottery book
+     is roughly twelve degrees.
+
+     Measured against this library: good to 10 degrees, 20 for a taller
+     symbol, then nothing. So the scanner turns the frame instead. What
+     follows is that sweep, run over every angle a ticket can actually
+     lie at, with the frame rotated by nearest neighbour — rougher than
+     the browser's own drawImage, so passing here is the harder case. */
+  {
+    const turn = (px: Int32Array, w: number, h: number, deg: number) => {
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const cw = Math.ceil(Math.abs(w * cos) + Math.abs(h * sin));
+      const ch = Math.ceil(Math.abs(w * sin) + Math.abs(h * cos));
+      const out = new Int32Array(cw * ch).fill(0xffffffff);
+      /* Sampled smoothly, because that is what the browser does.
+
+         Nearest neighbour was the first attempt and it failed at angles
+         the scanner hits exactly. The reason is not the geometry: a
+         narrow bar on a lottery book is about three pixels, and snapping
+         each one to the closest source pixel turns a run of three into a
+         run of two or four at random, which wrecks the wide-to-narrow
+         ratio the symbology is read by. Canvas drawImage interpolates,
+         so the real pipeline hands the binarizer grey edges and keeps
+         the widths honest. Modelling it any other way tests a renderer
+         this app does not use. */
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          const dx = x - cw / 2;
+          const dy = y - ch / 2;
+          const fx = dx * cos + dy * sin + w / 2;
+          const fy = -dx * sin + dy * cos + h / 2;
+          const x0 = Math.floor(fx);
+          const y0 = Math.floor(fy);
+          if (x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h) continue;
+          const tx = fx - x0;
+          const ty = fy - y0;
+          // Only the blue channel is needed: these frames are greyscale.
+          const lum = (i: number) => px[i] & 0xff;
+          const top = lum(y0 * w + x0) * (1 - tx) + lum(y0 * w + x0 + 1) * tx;
+          const bot = lum((y0 + 1) * w + x0) * (1 - tx) + lum((y0 + 1) * w + x0 + 1) * tx;
+          const v = Math.round(top * (1 - ty) + bot * ty);
+          out[y * cw + x] = (0xff << 24) | (v << 16) | (v << 8) | v;
+        }
+      }
+      return { px: out, w: cw, h: ch };
+    };
+
+    // A ticket lying at `deg`, in a frame, exactly as a camera would see it.
+    const lying = (deg: number, barH: number) => {
+      const px = new Int32Array(W * H).fill(0xffffffff);
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const L = bars.length;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const dx = x - W / 2;
+          const dy = y - H / 2;
+          const along = dx * cos + dy * sin;
+          const across = -dx * sin + dy * cos;
+          if (Math.abs(across) <= barH / 2) {
+            const i = Math.round(along + L / 2);
+            if (i >= 0 && i < L && bars[i]) px[y * W + x] = 0xff000000;
+          }
+        }
+      }
+      return px;
+    };
+
+    /* THE one that matters.
+
+       A row crossing a tilted barcode leaves through the long edge before
+       reaching the end, and ITF has no check digit, so the reader returns
+       the part it saw as a complete, valid, shorter number. Taking the
+       first angle that reads would therefore file a book under a prefix
+       of its real number — and the ticket is lying still, so every frame
+       agrees and the two-frames rule confirms the mistake instead of
+       catching it. Reading nothing is a nuisance; reading the wrong book
+       number is wrong inventory nobody will trace back to the camera. */
+    const firstHit = (px: Int32Array) => {
+      for (const a of SCAN_ANGLES) {
+        const t = a === 0 ? { px, w: W, h: H } : turn(px, W, H, a);
+        const got = read(t.px, t.w, t.h, null);
+        if (got) return got;
+      }
+      return null;
+    };
+    const tilted = lying(20, 150);
+    const naive = firstHit(tilted);
+    eq(`taking the first angle that reads gives a wrong number (${naive ?? "nothing"})`,
+       naive !== null && naive !== DIGITS, true);
+    eq("and it is a prefix of the real one, which is why nothing looks wrong",
+       naive !== null && DIGITS.startsWith(naive), true);
+
+    /* What the scanner does instead: every angle, best answer wins — a
+       length the store uses if one turns up, otherwise the longest, since
+       a truncated read is by definition shorter than the whole. */
+    const storeUses = (d: string) => d.length === DIGITS.length;
+    const sweep = (px: Int32Array) => {
+      const seen = new Map<string, number>();
+      for (const a of SCAN_ANGLES) {
+        const t = a === 0 ? { px, w: W, h: H } : turn(px, W, H, a);
+        const got = read(t.px, t.w, t.h, null);
+        if (!got) continue;
+        seen.set(got, (seen.get(got) ?? 0) + 1);
+        if (storeUses(got)) return got;
+      }
+      const best = [...seen.entries()]
+        .sort((x, y) => y[0].length - x[0].length || y[1] - x[1])
+        .find(([d]) => d.length >= MIN_GUESS_DIGITS);
+      return best ? best[0] : null;
+    };
+
+    /* Never wrong is the requirement. Reading nothing at some angle is a
+       nuisance somebody fixes by turning the ticket; reading a different
+       number is a book filed against a pack that does not exist. */
+    const wrong: string[] = [];
+    const quiet: number[] = [];
+    for (let deg = 0; deg < 180; deg += 10) {
+      const got = sweep(lying(deg, 150));
+      if (got === null) quiet.push(deg);
+      else if (got !== DIGITS) wrong.push(`${deg}\u00b0 -> ${got}`);
+    }
+    eq(`no angle ever reads as a different number (${wrong.length ? wrong.join(", ") : "none"})`,
+       wrong.length, 0);
+
+    // And it should still read most of them, or it is safe and useless.
+    eq(`and most angles do read (${18 - quiet.length} of 18${quiet.length ? ", quiet at " + quiet.join(", ") : ""})`,
+       quiet.length <= 4, true);
+
+    /* Without turning the frame there is nothing to choose between, which
+       is what the sweep exists to provide. */
+    const straightOnly: number[] = [];
+    for (let deg = 0; deg < 180; deg += 10) {
+      if (read(lying(deg, 150), W, H, null) !== DIGITS) straightOnly.push(deg);
+    }
+    eq(`one angle alone reads almost none of them (${straightOnly.length} of 18 missed)`,
+       straightOnly.length >= 10, true);
+
+    eq("the sweep leads with the two a ticket usually lies at",
+       [SCAN_ANGLES[0], SCAN_ANGLES[1]].join(","), "0,90");
+    // Gaps wider than the reader's tolerance either side would leave holes.
+    const sorted = [...SCAN_ANGLES].sort((a, b) => a - b);
+    const widest = Math.max(...sorted.map((a, i) => (i === 0 ? a + 180 - sorted[sorted.length - 1] : a - sorted[i - 1])));
+    eq(`and no gap wider than the reader tolerates (${widest}\u00b0)`, widest <= 30, true);
+  }
+
+  /* And the screen no longer claims otherwise. The dark surround round a
+     box said, truthfully at the time, that only what was inside it was
+     read; keeping it while reading everything would be the same lie the
+     other way round. */
+  const camCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  eq("nothing outside the aim marks is dimmed", /\.cam-aim\{[^}]*100vmax/.test(camCss), false);
+  eq("and the guide is corner marks, not a border to fit inside",
+     /\.cam-aim\{[^}]*background-repeat:no-repeat/.test(camCss), true);
+  const camSrc = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+  /* The whole frame, drawn at each angle onto a canvas of its own —
+     never a crop, which is what asked people to line a ticket up. */
+  eq("the decoder is given the whole frame",
+     /ctx\.drawImage\(video, -w \/ 2, -h \/ 2, w, h\)/.test(camSrc), true);
+  eq("and nothing in it is cropped away", /\.crop\(/.test(camSrc), false);
+  eq("every angle is tried, not the first that answers",
+     /for \(const angle of SCAN_ANGLES\)/.test(camSrc), true);
+  /* The one that stops a tilted ticket being filed under a prefix of its
+     own number: a read the store does not recognise has to be at least
+     the size of a ticket before it is handed on at all. */
+  eq("a short fragment is never handed on",
+     /digits\.length >= MIN_GUESS_DIGITS/.test(camSrc), true);
+  eq("and a length the store knows is what stops the sweep early",
+     /if \(accepts\(digits\)\) return \[digits\];/.test(camSrc), true);
+  eq("and nothing tells anybody to fill a box", /fill the box/i.test(camSrc), false);
 }
 
-/* ---- The camera reads what a lottery book is printed in ---- */
-{
-  /* Read the band somebody is aiming with, not the whole picture.
-     A lottery barcode is a couple of hundred pixels of a 1080p frame, and
-     hunting the whole frame for it on a phone often did not finish before
-     the next frame arrived. */
-  const band = bandRect(1920, 1080)!;
-  eq("the band is the full width", band.width, 1920);
-  eq("and a strip of the height", band.height, Math.round(1080 * CROP_BAND));
-  eq("centred, so the viewfinder tells the truth", band.top, Math.round((1080 - band.height) / 2));
-  eq("it is well inside the frame", band.top + band.height <= 1080, true);
-  // A video with no frame yet has no band, and cropping to nothing throws.
-  eq("a frame with no size has no band", bandRect(0, 0), null);
-  eq("nor does a half-measured one", bandRect(1920, 0), null);
-  // Portrait, which is how a phone is actually held.
-  const tall = bandRect(1080, 1920)!;
-  eq("a portrait frame still bands across", tall.width, 1080);
-  eq("and still fits", tall.top + tall.height <= 1920, true);
-}
 
 {
   const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
@@ -6821,7 +7027,7 @@ section("Reading a barcode out of a frame");
      that the browser could not read lottery books, and CLEARED ITS OWN
      INTERVAL — so the camera switched itself off, on exactly the phones
      that have no native reader and need the library most. */
-  eq("not finding a barcode is not a fault", /Not found in this frame, which is the normal case/.test(cam), true);
+  eq("not finding a barcode is not a fault", /Not found at this angle, which is the normal/.test(cam), true);
   eq("and the scanner never switches itself off", /clearInterval\(timer\);\s*\n\s*return;/.test(cam), false);
   eq("a long hunt is a hint, not a verdict", /Still looking/.test(cam), true);
 

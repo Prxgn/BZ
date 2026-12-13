@@ -19,6 +19,7 @@ import { parseLayout, type PanelId } from "@/lib/modules/layout";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
 import dynamic from "next/dynamic";
 import { scanSupport } from "@/lib/lottery/scan/camera";
+import { profileForDigits } from "@/lib/lottery/scan/profiles";
 
 /* The camera screen, and the decoder behind it, are fetched when somebody
    opens them and not before. A dynamic import inside the component was not
@@ -389,6 +390,14 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
       <CameraScanner
         open={cameraOpen}
         onClose={() => setCameraOpen(false)}
+        /* The same question the rest of the app asks of a scan: is this a
+           length this store's tickets come in? A camera, unlike a trigger
+           gun, can hand back a truncated read of a tilted ticket that is
+           a valid barcode of the wrong length — so the answer decides
+           whether a read is believed at all. */
+        accepts={(digits) =>
+          profileForDigits(data.lotteryState, digits.length, data.scanLayouts, data.scanProfile) !== null
+        }
         onScan={(raw) => {
           setCameraOpen(false);
           setAppMode("daily");

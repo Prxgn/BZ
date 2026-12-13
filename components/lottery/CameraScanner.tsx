@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   CAMERA_FORMATS,
-  bandRect,
+  MIN_GUESS_DIGITS,
+  SCAN_ANGLES,
   newGateState,
   offerFrame,
   pickNativeFormats,
@@ -29,6 +30,9 @@ import {
  */
 type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
 
+/** Whether a run of digits is a length this store's tickets actually use. */
+type Accepts = (digits: string) => boolean;
+
 /**
  * The decoder this browser can give us, behind one signature.
  *
@@ -42,7 +46,7 @@ type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
  * which is normal on most frames, so it is swallowed here rather than left
  * for the caller to guess about.
  */
-async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
+async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<FrameDecoder> {
   if (support === "native") {
     const Detector = (
       window as unknown as {
@@ -65,7 +69,8 @@ async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
     // Falls through to the library below, which reads ITF everywhere.
   }
 
-  const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } = await import("@zxing/library");
+  const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType, BinaryBitmap, HybridBinarizer, HTMLCanvasElementLuminanceSource } =
+    await import("@zxing/library");
   const hints = new Map<number, unknown>();
   // The same symbologies the native path asks for, named the way this
   // library names them. Without the list it tries everything, which is
@@ -82,24 +87,106 @@ async function makeDecoder(support: ScanSupport): Promise<FrameDecoder> {
   hints.set(DecodeHintType.TRY_HARDER, true);
   const reader = new BrowserMultiFormatReader(hints as never);
 
+  /* One canvas, reused, that the frame is drawn onto at each angle.
+     Making a new one per attempt would mean six allocations of a
+     1080p bitmap per frame on a phone. */
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
   return async (video) => {
-    try {
-      const whole = reader.createBinaryBitmap(video);
-      const band = bandRect(video.videoWidth, video.videoHeight);
-      const bitmap = band && whole.isCropSupported()
-        ? whole.crop(band.left, band.top, band.width, band.height)
-        : whole;
-      const result = reader.decodeBitmap(bitmap);
-      const text = result?.getText?.();
-      return text ? [text] : [];
-    } catch {
-      /* Not found in this frame, which is the normal case and not a fault.
-         Letting this escape is what broke the scanner: the loop counted
-         every empty frame as an error, decided after ten seconds that the
-         browser could not read lottery books at all, and switched itself
-         off — on exactly the phones that needed the library most. */
-      return [];
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!ctx || !w || !h) return [];
+
+    /* The whole frame, at every angle, keeping the best answer — not the
+       first one.
+
+       Taking the first was the obvious design and it is actively
+       dangerous. A row crossing a TILTED barcode leaves through the long
+       edge before it reaches the end, and Interleaved 2 of 5 carries no
+       check digit, so the reader hands back the part it did see as a
+       complete, perfectly valid, shorter number. Measured here: a ticket
+       lying twenty degrees over reads as "180700" when the frame is taken
+       straight — the first six digits of "18070005993500". Nothing about
+       that read looks wrong. It is not even unstable: the ticket is lying
+       still, so every frame produces the same wrong number, and the
+       two-frames-must-agree rule confirms it rather than catching it.
+
+       Filing a book under a number that is a prefix of its real one is
+       the worst outcome this component can produce — worse by far than
+       failing to read. So every angle is tried, the candidates are
+       collected, and the LONGEST wins, because a truncated read is by
+       definition shorter than the whole. On top of that the store's own
+       idea of a ticket length throws out anything the wrong size, which
+       is what makes a six-digit fragment impossible rather than merely
+       unlikely.
+
+       Straight on and sideways come first, so the common ticket is found
+       on the first or second draw and the sweep stops there. */
+    const seen = new Map<string, number>();
+    for (const angle of SCAN_ANGLES) {
+      const rad = (angle * Math.PI) / 180;
+      const cos = Math.abs(Math.cos(rad));
+      const sin = Math.abs(Math.sin(rad));
+      // The box that holds the whole frame once it has been turned —
+      // anything smaller crops the corners off, which is the mistake
+      // this whole change exists to undo.
+      const cw = Math.ceil(w * cos + h * sin);
+      const ch = Math.ceil(w * sin + h * cos);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+
+      ctx.save();
+      // White, so the corners the turned frame does not cover read as
+      // quiet zone rather than as black bars.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.translate(cw / 2, ch / 2);
+      ctx.rotate(rad);
+      ctx.drawImage(video, -w / 2, -h / 2, w, h);
+      ctx.restore();
+
+      try {
+        const bitmap = new BinaryBitmap(new HybridBinarizer(new HTMLCanvasElementLuminanceSource(canvas)));
+        const text = reader.decodeBitmap(bitmap)?.getText?.();
+        const digits = String(text ?? "").replace(/[^0-9]/g, "");
+        if (digits) {
+          seen.set(digits, (seen.get(digits) ?? 0) + 1);
+          /* A length this store's tickets actually use is strong enough
+             evidence to stop early — the common case is a ticket held
+             straight, found on the first draw, and there is no reason to
+             turn the frame nine more times to confirm it. */
+          if (accepts(digits)) return [digits];
+        }
+      } catch {
+        /* Not found at this angle, which is the normal case and not a
+           fault. Letting this escape is what broke the scanner once: the
+           loop counted every empty frame as an error, decided after ten
+           seconds that the browser could not read lottery books at all,
+           and switched itself off — on exactly the phones that needed
+           the library most. */
+      }
     }
+
+    /* Nothing the store recognises. A guess is still worth handing on,
+       because two states ship without a confirmed layout and the
+       add-book sheet is how one gets taught — it shows the digits beside
+       the ticket in somebody's hand.
+
+       But only a guess the size of a ticket. Longest first, then
+       whichever turned up at the most angles, since both favour the
+       whole read over a fragment of it; and below twelve digits, drop
+       it entirely. Every wrong read measured while building this was
+       shorter than that — six-digit prefixes of a tilted ticket, and an
+       eight-digit fragment at an angle where the real barcode was never
+       found at all. Handing one of those on is how a book ends up filed
+       against a pack that does not exist. */
+    const best = [...seen.entries()]
+      .sort((a, b) => b[0].length - a[0].length || b[1] - a[1])
+      .find(([digits]) => digits.length >= MIN_GUESS_DIGITS);
+    return best ? [best[0]] : [];
   };
 }
 
@@ -107,10 +194,16 @@ export function CameraScanner({
   open,
   onScan,
   onClose,
+  accepts,
 }: {
   open: boolean;
   onScan: (raw: string) => void;
   onClose: () => void;
+  /* What this store's tickets look like, so the camera is exactly as
+     strict about a length as the rest of the app is. Without it a
+     truncated read of a tilted ticket is merely unlikely to be taken;
+     with it, it is the wrong size and cannot be. */
+  accepts?: (digits: string) => boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -127,8 +220,12 @@ export function CameraScanner({
      the whole thing looks like a camera that cannot see a barcode. */
   const busyRef = useRef(false);
   const onScanRef = useRef(onScan);
+  /* Held in a ref so a new predicate does not tear the camera down and
+     build it again mid-scan. */
+  const acceptsRef = useRef<Accepts>(() => false);
   useEffect(() => {
     onScanRef.current = onScan;
+    acceptsRef.current = accepts ?? (() => false);
   });
 
   /* Capability is read from the live window, not guessed from a user agent
@@ -141,7 +238,7 @@ export function CameraScanner({
     (): ScanSupport => "none"
   );
   const [error, setError] = useState<string | null>(null);
-  const [hint, setHint] = useState("Fill the box with the barcode");
+  const [hint, setHint] = useState("Point the camera at the barcode");
   const [torchOn, setTorchOn] = useState(false);
   const [canTorch, setCanTorch] = useState(false);
   const [grabbing, setGrabbing] = useState(false);
@@ -220,7 +317,7 @@ export function CameraScanner({
     setHint(
       seen.size > 0
         ? "Nearly — hold it still and try again"
-        : "No barcode found. Move closer, fill the box, and try the light."
+        : "No barcode found. Move closer, or try the light."
     );
   }, [frame, grabbing]);
 
@@ -234,7 +331,7 @@ export function CameraScanner({
         /* Build the decoder before touching the camera. On Safari that means
            fetching one, and asking for the lens first would leave it running
            over a network round trip with nothing reading from it. */
-        const decode = await makeDecoder(support);
+        const decode = await makeDecoder(support, acceptsRef.current);
         if (cancelled) return;
         decoderRef.current = decode;
 
@@ -304,7 +401,7 @@ export function CameraScanner({
                the library most. */
             if (!everFound && !nudged && Date.now() - startedAt > 20_000) {
               nudged = true;
-              setHint("Still looking — fill the box with the barcode, or press Scan now.");
+              setHint("Still looking — try moving closer, or press Scan now.");
             }
 
             for (const value of found) {
@@ -380,10 +477,11 @@ export function CameraScanner({
         <>
           <div className="cam-stage">
             <video ref={videoRef} className="cam-video" playsInline muted />
-            {/* Drawn at the same fraction of the height the decoder
-                reads, so filling it is a true instruction rather than a
-                decorative one. */}
-            <div className="cam-window" aria-hidden />
+            {/* A light guide, not a gate. The decoder reads the whole
+                frame, so anything that masks the rest of it — as the old
+                dark surround did — is a lie about what is being looked
+                at, and the reason this felt like it needed lining up. */}
+            <div className="cam-aim" aria-hidden />
           </div>
           <div className="cam-foot">
             <span className="cam-hint">{error ?? hint}</span>
