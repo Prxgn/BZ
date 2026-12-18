@@ -9,7 +9,22 @@ import type { Role } from "./policy";
 // the ability to manage staff also adds the ability to lock a store out of
 // itself, so the guards below matter as much as the feature.
 
-export const MIN_PASSWORD = 8;
+/**
+ * The shortest password the app will accept.
+ *
+ * Lowered from 8 to 7 on 17 Dec 2026, at the owner's instruction, so that
+ * one store login could keep a password it already had. Recorded here
+ * rather than just changed, because it is a security decision and not a
+ * tuning one: it applies to every account on the app, existing and
+ * future, and each character dropped divides the work of guessing by
+ * about the size of the alphabet. This app holds a store's takings.
+ *
+ * Nothing stops it going back up. Existing hashes do not care what the
+ * minimum is, so raising it again only affects the next password
+ * somebody sets — and the two logins below seven would simply be asked
+ * for a new one.
+ */
+export const MIN_PASSWORD = 7;
 
 export interface PublicUser {
   id: string;

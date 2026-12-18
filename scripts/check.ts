@@ -12,7 +12,7 @@ import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/ana
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib/tax/rates";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
-import { emailProblem, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
+import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
 import { judge, stripPrefix, MAX_GAP_MS, MIN_SCAN_LENGTH } from "../components/lottery/useScannerCapture";
@@ -3791,6 +3791,15 @@ section("Staff management");
   eq("an address is allowed", emailProblem("sam@store.com"), null);
   eq("a short password is refused", passwordProblem("abc") !== null, true);
   eq("eight characters is enough", passwordProblem("abcdefgh"), null);
+  /* Seven, as of 17 Dec 2026, at the owner's instruction — one store
+     login needed to keep a password it already had. Pinned at the exact
+     boundary rather than left as "short is refused", because the whole
+     point of a minimum is the number, and a number nothing asserts is a
+     number that drifts. Raising it later is free: existing hashes do not
+     care, so only the next password anybody sets is affected. */
+  eq(`the minimum is ${MIN_PASSWORD}`, MIN_PASSWORD, 7);
+  eq("seven characters is accepted", passwordProblem("Bp1660n"), null);
+  eq("six is not", passwordProblem("abcdef") !== null, true);
   eq("a non-string password is refused", passwordProblem(undefined) !== null, true);
   eq("only the two real roles parse", [parseRole("OWNER"), parseRole("CLERK"), parseRole("ADMIN")], ["OWNER", "CLERK", null]);
 
