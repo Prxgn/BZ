@@ -50,7 +50,14 @@ function main() {
   console.error(`\n  >> ${target} against "${named}" (LIVE)\n`);
   const res = spawnSync("npx", ["tsx", target, ...rest], {
     stdio: "inherit",
-    env: { ...process.env, DATABASE_URL: url, DIRECT_DATABASE_URL: direct },
+    env: {
+      ...process.env,
+      DATABASE_URL: url,
+      DIRECT_DATABASE_URL: direct,
+      // Saying it out loud, to the guard in lib/db/guard.ts — which is
+      // what this script exists to be the only way of saying.
+      ALLOW_PROD_DB_OUTSIDE_PRODUCTION: "yes",
+    },
   });
   process.exit(res.status ?? 1);
 }

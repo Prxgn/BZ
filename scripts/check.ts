@@ -14,6 +14,7 @@ import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { sqlStatements } from "../lib/db/statements";
+import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
 import { judge, stripPrefix, MAX_GAP_MS, MIN_SCAN_LENGTH } from "../components/lottery/useScannerCapture";
@@ -4897,6 +4898,46 @@ section("Where this checkout is pointed");
     } else {
       ok("and production is not reachable from here at all, which is also fine");
     }
+  }
+
+  /* The sandbox fixes local work. It does not fix a preview deployment:
+     a branch pushed to GitHub builds on Vercel by itself, and a variable
+     set for "all environments" — the usual way they get set — points that
+     preview at the live database. Somebody then has a link that looks
+     like a safe place to try something and is not.
+
+     Getting a setting right once is not the same as it being right, so
+     the guard is in the code path instead. Tested as a table, because
+     what matters is which combinations are refused, not how. */
+  {
+    const PROD = "postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require";
+    const DEV = "postgresql://u:p@ep-x.aws.neon.tech/ticketledger_dev?sslmode=require";
+    const refused = (url: string, vercelEnv?: string, allow?: string) => {
+      const saved = { VERCEL_ENV: process.env.VERCEL_ENV, A: process.env.ALLOW_PROD_DB_OUTSIDE_PRODUCTION };
+      process.env.VERCEL_ENV = vercelEnv;
+      process.env.ALLOW_PROD_DB_OUTSIDE_PRODUCTION = allow;
+      let out = false;
+      try { assertSafeDatabase(url); } catch { out = true; }
+      process.env.VERCEL_ENV = saved.VERCEL_ENV;
+      process.env.ALLOW_PROD_DB_OUTSIDE_PRODUCTION = saved.A;
+      return out;
+    };
+
+    eq("the name is read out of a connection string", databaseOf(PROD), "neondb");
+    eq("and out of a sandbox one", databaseOf(DEV), "ticketledger_dev");
+    eq("a connection string with no database names none", databaseOf(undefined), "");
+
+    eq("production serves the live database", refused(PROD, "production"), false);
+    eq("a PREVIEW deployment may not", refused(PROD, "preview"), true);
+    eq("a preview on the sandbox is fine", refused(DEV, "preview"), false);
+    eq("nor may a laptop", refused(PROD, undefined), true);
+    eq("a laptop on the sandbox is fine", refused(DEV, undefined), false);
+    eq("and with-prod.ts may, because it says so out loud",
+       refused(PROD, undefined, "yes"), false);
+
+    // The guard is no use sitting in a file nobody calls.
+    const client = readFileSync(join(findRoot(), "lib/prisma.ts"), "utf8");
+    eq("every client goes through it", /assertSafeDatabase\(process\.env\.DATABASE_URL\)/.test(client), true);
   }
 
   /* Reaching production stays possible and stops being easy. */
