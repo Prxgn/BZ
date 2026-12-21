@@ -22,6 +22,40 @@ run locally reached a real store's books.
 - **Never** point `DATABASE_URL` at the live database to make something
   work. If a script needs production, it needs `with-prod.ts`.
 
+## Starting from nothing
+
+A fresh clone needs no credentials to be useful:
+
+```bash
+git clone https://github.com/Prxgn/BZ.git && cd BZ/ticketledger && npm install
+npm run check          # the whole suite; needs no database
+```
+
+`npm install` works with no environment at all — `prisma generate` reads the
+schema and never connects, and prisma.config.ts supplies a dead placeholder
+so the strict resolve cannot fail an install. **Do not** reinstate
+`env("DIRECT_DATABASE_URL")` there; it broke every fresh clone, every agent
+and CI, which had invented a placeholder of its own to get around it.
+
+To actually run the app you need the sandbox credentials, which are in
+Vercel rather than in the repo:
+
+```bash
+npx vercel login && npx vercel link   # pick the bizzee team, ticketledger
+npx vercel env pull .env              # writes the sandbox connection
+npm run dev
+```
+
+That pulls the Development scope, which points at ticketledger_dev. It does
+not include the PROD_* entries, so production is simply unreachable from a
+machine set up this way — which is the right default.
+
+**Working without a database at all.** An agent that cannot run `env pull`
+can still do most of the work: `npm run check` and `npx tsc --noEmit` need
+nothing, and pushing to `dev` redeploys
+<https://ticketledger-git-dev-bizzee.vercel.app>, which runs on the sandbox.
+Edit, check, push, look at the preview.
+
 ## The suite
 
 `npx tsx scripts/check.ts` — around 1,970 plain-TypeScript checks, no test

@@ -4972,6 +4972,19 @@ section("Where this checkout is pointed");
   eq("the read-only list is a list, not a guess",
      /const READ_ONLY = new Set\(/.test(wp), true);
 
+  /* A fresh clone must install without credentials.
+
+     prisma.config.ts is loaded by `prisma generate`, which postinstall
+     runs. It resolved DIRECT_DATABASE_URL strictly, so `npm install`
+     failed on any machine that had not been handed credentials yet —
+     every new clone, every cloud agent, and CI, which worked around it
+     by inventing a placeholder of its own. Generate reads the schema and
+     never connects, so the placeholder belongs in the config. */
+  const pcfg = readFileSync(join(findRoot(), "prisma.config.ts"), "utf8");
+  eq("installing needs no credentials", /env\("DIRECT_DATABASE_URL"\)/.test(pcfg), false);
+  eq("and the fallback is a dead address, not a real one",
+     /127\.0\.0\.1:1\/prisma-generate-only/.test(pcfg), true);
+
   /* The sandbox builder must never be talked into running against
      anything else — it applies migrations, which is the one thing you
      cannot undo by reloading. */

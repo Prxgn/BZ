@@ -63,6 +63,19 @@ git switch dev
 npm run check && git commit -am "what changed and why" && git push
 ```
 
+**On another computer.** The credentials are in Vercel, not in the repo, so
+nothing needs copying by hand:
+
+```bash
+git clone https://github.com/Prxgn/BZ.git && cd BZ/ticketledger && npm install
+npx vercel login && npx vercel link   # pick the bizzee team, ticketledger
+npx vercel env pull .env
+npm run dev
+```
+
+`npm install` works before any of the Vercel steps, and so does
+`npm run check` — neither needs a database.
+
 **Getting an agent on it.** `CLAUDE.md` is the briefing — the sandbox, the
 rule that every fix needs a check proven to fail when reverted, the lint
 baseline, the migration process, the tenancy invariants, the Turbopack
