@@ -13,6 +13,7 @@ import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
+import { sqlStatements } from "../lib/db/statements";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
 import { judge, stripPrefix, MAX_GAP_MS, MIN_SCAN_LENGTH } from "../components/lottery/useScannerCapture";
@@ -4856,6 +4857,87 @@ for (const r of routes) {
      /^export \{ LOTTERY_STATES \}/m.test(storesSrc), false);
   const typesSrc = readFileSync(join(findRoot(), "lib/lottery/types.ts"), "utf8");
   eq("and the file that does hold it still imports nothing", /^import /m.test(typesSrc), false);
+}
+
+/* ---------------------------------------------------------
+   Local work does not happen on the live database.
+
+   Until 21 Dec 2026 .env pointed local development at neondb — the
+   database Vercel serves. Everything run from this checkout, by a person
+   or by a coding agent asked to tidy up some test data, reached a real
+   store's books, and Onestop has 365 of them in there.
+
+   The sandbox fixes that, and these keep it fixed, because the way it
+   comes back is somebody repointing one variable to make something work.
+--------------------------------------------------------- */
+section("Where this checkout is pointed");
+
+{
+  /* .env is not committed and is absent on the build machine, so its
+     absence is not a failure — there is nothing to point wrongly. */
+  let env: string | null = null;
+  try {
+    env = readFileSync(join(findRoot(), ".env"), "utf8");
+  } catch {
+    ok(".env is not present here, so nothing is pointed anywhere");
+  }
+
+  if (env !== null) {
+    const pick = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(env!)?.[1]?.trim() ?? "";
+    const dbOf = (url: string) => /\/\/[^/]+\/([^?]+)/.exec(url)?.[1] ?? "";
+
+    const local = dbOf(pick("DATABASE_URL"));
+    const prod = dbOf(pick("PROD_DATABASE_URL"));
+
+    eq(`local development has a database (${local || "none"})`, local.length > 0, true);
+    /* The invariant, stated against PROD_DATABASE_URL rather than against
+       the name "neondb", so it still holds the day production moves. */
+    if (prod) {
+      eq(`and it is not the live one (${local} vs ${prod})`, local !== prod, true);
+    } else {
+      ok("and production is not reachable from here at all, which is also fine");
+    }
+  }
+
+  /* Reaching production stays possible and stops being easy. */
+  const wp = readFileSync(join(findRoot(), "scripts/with-prod.ts"), "utf8");
+  eq("a writing run against production has to say so out loud",
+     /process\.env\.I_MEAN_PROD !== "yes"/.test(wp), true);
+  eq("and it names the database before it runs anything",
+     /\(LIVE\)/.test(wp), true);
+  eq("the read-only list is a list, not a guess",
+     /const READ_ONLY = new Set\(/.test(wp), true);
+
+  /* The sandbox builder must never be talked into running against
+     anything else — it applies migrations, which is the one thing you
+     cannot undo by reloading. */
+  const dev = readFileSync(join(findRoot(), "scripts/dev-db.ts"), "utf8");
+  eq("the sandbox builder refuses to migrate anything but the sandbox",
+     /refusing to migrate anything but/.test(dev), true);
+
+  /* One splitter, used by both runners. Two copies of something this
+     fiddly is two chances to get dollar-quoting wrong, and the error it
+     gives back does not mention the splitter. */
+  /* Tested, not pattern-matched. The bug this exists to prevent is a
+     split through the middle of a DO $$ ... $$ block, which Postgres
+     reports as "unterminated dollar-quoted string" — an error that says
+     nothing about the splitter that caused it. */
+  const block = `ALTER TABLE "A" ADD COLUMN "b" TEXT;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_enum WHERE enumlabel = 'FREE') THEN
+    ALTER TYPE "BookStatus" ADD VALUE 'FREE';
+  END IF;
+END $$;
+-- a trailing comment, which is not a statement
+CREATE INDEX "i" ON "A"("b");`;
+  const split = sqlStatements(block);
+  eq(`a dollar-quoted block stays in one piece (${split.length} statements)`, split.length, 3);
+  eq("and keeps the semicolons inside it", (split[1].match(/;/g) ?? []).length, 2);
+  eq("a comment on its own is not a statement", split.some((x) => x.startsWith("--")), false);
+  const am = readFileSync(join(findRoot(), "scripts/apply-migration.ts"), "utf8");
+  for (const [name, src] of [["dev-db", dev], ["apply-migration", am]] as const) {
+    eq(`${name} uses the shared one`, /from "\.\.\/lib\/db\/statements"/.test(src), true);
+  }
 }
 
 /* ---------------------------------------------------------
