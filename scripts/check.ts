@@ -5018,6 +5018,40 @@ CREATE INDEX "i" ON "A"("b");`;
 }
 
 /* ---------------------------------------------------------
+   The headers must not forbid what the app does.
+
+   Permissions-Policy read `camera=()` — the camera forbidden outright —
+   written when that was true, and never revisited when the ticket
+   scanner was built. A header telling the browser to refuse the one
+   device feature this app has, which Chromium honours strictly on a
+   top-level document; Safari's looser enforcement is the only reason it
+   ever appeared to work.
+
+   Nothing failed loudly. getUserMedia simply rejects, the scanner shows
+   "Camera access was refused", and it reads as the phone's permission
+   prompt having been declined.
+--------------------------------------------------------- */
+{
+  const px = readFileSync(join(findRoot(), "proxy.ts"), "utf8");
+  const policy = /Permissions-Policy"[^)]*?"([^"]+)"/.exec(px.replace(/\n/g, " "))?.[1] ?? "";
+  const directive = (name: string) => new RegExp(`${name}=\\(([^)]*)\\)`).exec(policy)?.[1];
+
+  const camera = directive("camera");
+  eq(`the camera is allowed to this origin (camera=(${camera ?? "absent"}))`, camera, "self");
+
+  /* Everything the app genuinely does not use stays shut, because the
+     value of this header is what it refuses. */
+  for (const off of ["microphone", "geolocation", "payment", "usb"]) {
+    eq(`${off} stays forbidden`, directive(off), "");
+  }
+
+  // And the component really does ask for the camera, or the above is
+  // permission granted for nothing.
+  const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+  eq("because the scanner asks for it", /getUserMedia\(/.test(cam), true);
+}
+
+/* ---------------------------------------------------------
    Summary
 --------------------------------------------------------- */
 /* ---------------------------------------------------------

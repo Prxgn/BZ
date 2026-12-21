@@ -61,11 +61,21 @@ export function proxy(request: NextRequest) {
   // URLs in this app carry record ids. Same-origin keeps them out of the
   // Referer header sent to anywhere else.
   response.headers.set("Referrer-Policy", "same-origin");
-  // The app asks for none of these. Saying so means an injected script can't
-  // either.
+  /* The app asks for none of these except the camera, and saying so means
+     an injected script cannot either.
+
+     The camera belongs on the list of things this page MAY use, not on the
+     list it forbids. It read `camera=()` — forbidden outright — from before
+     the scanner existed, and nobody updated it when the scanner was built.
+     That is a header telling the browser to refuse the one device feature
+     this app has, which Chromium honours strictly on the top-level
+     document; Safari's looser enforcement is the only reason it ever
+     appeared to work at all. `self` grants it to this origin and to nobody
+     embedded in it, which is the whole requirement: the scanner runs on
+     the page itself and the page may not be framed anyway. */
   response.headers.set(
     "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
   );
   // A store's back office has no business in a search index.
   response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
