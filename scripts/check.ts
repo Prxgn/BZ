@@ -14,6 +14,7 @@ import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { sqlStatements } from "../lib/db/statements";
+import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -5015,6 +5016,103 @@ CREATE INDEX "i" ON "A"("b");`;
   for (const [name, src] of [["dev-db", dev], ["apply-migration", am]] as const) {
     eq(`${name} uses the shared one`, /from "\.\.\/lib\/db\/statements"/.test(src), true);
   }
+}
+
+/* ---------------------------------------------------------
+   One barcode, written four ways.
+
+   A shop's scanner does not emit one format, and the price book matched
+   barcodes as plain strings. The same tin is a twelve-digit UPC-A on the
+   packet, the same number with a leading zero as EAN-13 from a European
+   vendor, eleven digits once a spreadsheet has eaten that zero, and eight
+   digits as UPC-E on a small pack. All four are one product and none of
+   them matched any other.
+
+   Nothing is broken today because the price book holds one item. The cost
+   arrives with the first real import, as invoice lines that say "not in
+   the price book" for things that are.
+--------------------------------------------------------- */
+section("Barcodes that are the same product");
+
+{
+  /* The determinate case, and the common one: zero-padding. These three
+     are provably the same number, so the key must be identical. */
+  const a = gtin("012345678905");        // UPC-A as printed
+  const b = gtin("0012345678905");       // EAN-13, same number
+  const c = gtin("12345678905");         // after Excel ate the zero
+  eq(`UPC-A and EAN-13 are one product (${a})`, a, b);
+  eq("and so is the version a spreadsheet damaged", a, c);
+  eq("the key is GTIN-14", a.length, 14);
+  eq("spacing and hyphens are not part of a barcode", gtin(" 0123-4567-8905 "), a);
+  eq("sameProduct says so directly", sameProduct("012345678905", "0012345678905"), true);
+  eq("and says no to a different product", sameProduct("012345678905", "012345678912"), false);
+  eq("two empties are not a match", sameProduct("", ""), false);
+
+  /* Shorter codes are a store's own invention — a PLU, a till key. Padding
+     those to fourteen would make 7 and 007 the same thing, so they are
+     compared as themselves. */
+  eq("a short internal code is left alone", gtin("7"), "7");
+  eq("and does not collide with another", sameProduct("7", "007"), false);
+
+  /* The check digit, computed rather than remembered: the last digit of a
+     valid barcode is whatever makes the weighted sum reach a multiple of
+     ten, so this is self-checking. */
+  const body = "01234567890";
+  const full = body + String(checkDigit(body));
+  eq(`a computed check digit validates (${full})`, checkDigitOk(full), true);
+  eq("and a wrong last digit does not",
+     checkDigitOk(body + String((checkDigit(body) + 1) % 10)), false);
+  eq("a known-good EAN-13 validates", checkDigitOk("0" + full), true);
+
+  /* UPC-E is a compression with four different expansion rules chosen by
+     its sixth data digit, so each branch gets exercised. Asserted
+     structurally — twelve digits with a self-consistent check digit —
+     because the expansion is the thing under test and quoting a
+     remembered pair would only test my memory of it. */
+  for (const tail of ["0", "1", "2", "3", "4", "5", "9"]) {
+    const e = "0" + "12345".slice(0, 5) + tail + "0";
+    const full12 = expandUpcE(e);
+    eq(`UPC-E ending ${tail} expands to a valid UPC-A (${full12})`,
+       full12 !== null && full12.length === 12 && checkDigitOk(full12), true);
+  }
+  eq("an expanded UPC-E keys the same as its UPC-A form",
+     gtin("01234500"), gtin(expandUpcE("01234500")!));
+  eq("a nine-digit code is not UPC-E", expandUpcE("012345000"), null);
+  eq("and neither is one starting 2", expandUpcE("21234500"), null);
+
+  // Junk in, nothing out — never a key that could collide with a product.
+  eq("letters are not a barcode", gtin("abc"), "");
+  eq("nor is nothing", gtin(""), "");
+  eq("nor is null", gtin(null), "");
+
+  /* There are two mod-10 implementations in this codebase — the one above
+     and the inline loop in looksLikeRetailBarcode, which decides whether a
+     scan is a till UPC rather than a lottery ticket. Both are right today.
+     Consolidating them would mean reaching into a well-tested lottery path
+     for tidiness, so instead they are made to agree: if anybody ever
+     "fixes" one, this says so. */
+  {
+    let compared = 0;
+    const disagreed: string[] = [];
+    for (let n = 0; n < 400; n++) {
+      // Spread across the space rather than counting from zero, so the
+      // sample is not all leading zeros.
+      const body = String(n * 2_750_019 + 7).padStart(11, "0").slice(-11);
+      for (const last of [checkDigit(body), (checkDigit(body) + 3) % 10]) {
+        const code = body + String(last);
+        compared++;
+        if (looksLikeRetailBarcode(code, false) !== checkDigitOk(code)) disagreed.push(code);
+      }
+    }
+    eq(`both check-digit implementations agree (${compared} codes)`, disagreed.slice(0, 3), []);
+  }
+
+  /* And the place it actually matters: invoice ingest matches vendor lines
+     against the price book, and that is what tells an owner their margins
+     cannot be tracked. */
+  const ingest = readFileSync(join(findRoot(), "app/api/invoices/ingest/route.ts"), "utf8");
+  eq("invoice matching compares the canonical form", /gtin\(/.test(ingest), true);
+  eq("and no longer matches on the raw string", /byUpc\.get\(l\.upc\)/.test(ingest), false);
 }
 
 /* ---------------------------------------------------------

@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
  *   I_MEAN_PROD=yes npx tsx scripts/with-prod.ts scripts/set-role.ts
  */
 
-const READ_ONLY = new Set(["scripts/tenant-audit.ts"]);
+const READ_ONLY = new Set(["scripts/tenant-audit.ts", "scripts/upc-audit.ts"]);
 
 function main() {
   const [target, ...rest] = process.argv.slice(2);

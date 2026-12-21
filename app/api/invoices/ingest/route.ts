@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { gtin } from "@/lib/pricebook/upc";
 import { requireSession } from "@/lib/auth/require";
 import { parseInvoice, type ParsedInvoice } from "@/lib/invoices/parse";
 import { analyzeInvoice, summarize } from "@/lib/insights/analyze";
@@ -74,15 +75,35 @@ export async function POST(request: Request) {
     }
   }
 
-  // --- Match against the price book -------------------------------------
-  const upcs = parsed.lines.map((l) => l.upc).filter(Boolean);
-  const known = upcs.length
-    ? await prisma.item.findMany({ where: { storeId: session.storeId, upc: { in: upcs } } })
-    : [];
-  const byUpc = new Map(known.map((i) => [i.upc, i]));
+  /* --- Match against the price book -------------------------------------
+
+     On the canonical barcode, not on the string the vendor sent. The same
+     product reaches this code written four ways — twelve digits on the
+     packet, thirteen from a European vendor, eleven once a spreadsheet has
+     eaten the leading zero, eight as UPC-E on a small pack — and matching
+     the raw strings finds none of them in the other's form. The owner then
+     reads "not in the price book" about things that are, and the margin on
+     them goes untracked.
+
+     This reads the store's whole price book rather than querying the exact
+     strings, because the item may be stored in a different form than the
+     invoice uses, so there is nothing exact to query for. An invoice is
+     ingested now and then and a price book is thousands of rows, not
+     millions. */
+  const known = await prisma.item.findMany({
+    where: { storeId: session.storeId },
+    select: { id: true, upc: true, unitCost: true, retailPrice: true },
+  });
+  const byUpc = new Map<string, (typeof known)[number]>();
+  for (const i of known) {
+    const key = gtin(i.upc);
+    // First one wins, so a duplicate entered twice cannot shuffle between
+    // ingests. scripts/upc-audit.ts reports any such pair.
+    if (key && !byUpc.has(key)) byUpc.set(key, i);
+  }
 
   const enriched = parsed.lines.map((l) => {
-    const item = l.upc ? byUpc.get(l.upc) : undefined;
+    const item = l.upc ? byUpc.get(gtin(l.upc)) : undefined;
     const costChanged = !!item && l.unitCost > 0 && Math.abs(item.unitCost - l.unitCost) > 0.001;
     return {
       ...l,
@@ -158,7 +179,7 @@ export async function POST(request: Request) {
 
   const changes = enriched.filter((l) => l.costChanged && l.itemId);
   for (const c of changes) {
-    const item = byUpc.get(c.upc)!;
+    const item = byUpc.get(gtin(c.upc))!;
     await prisma.$transaction([
       prisma.priceChange.create({
         data: {
