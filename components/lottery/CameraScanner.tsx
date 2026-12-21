@@ -302,11 +302,9 @@ export function CameraScanner({
           // automatic loop holds, met faster.
           if (n >= 2) {
             setGrabbing(false);
-            const first = offerFrame(gateRef.current, digits, Date.now());
-            const result = first.reason === "confirming"
-              ? offerFrame(gateRef.current, digits, Date.now()) : first;
-            setHint(result.accepted ? "Got it" : "Already scanned — point at the next one");
-            if (result.accepted && !pausedRef.current) onScanRef.current(result.accepted);
+            gateRef.current = { pending: null, lastAccepted: digits, lastAcceptedAt: Date.now() };
+            setHint("Got it");
+            if (!pausedRef.current) onScanRef.current(digits);
             return;
           }
         }
