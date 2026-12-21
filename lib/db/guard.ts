@@ -38,6 +38,21 @@ export function assertSafeDatabase(url: string | undefined): void {
   if (process.env.VERCEL_ENV === "production") return;
   if (process.env.ALLOW_PROD_DB_OUTSIDE_PRODUCTION === "yes") return;
 
+  /* Not during the build itself.
+ 
+     lib/prisma.ts builds its client when the module is first imported, and
+     `next build` imports every module — so throwing here failed the build
+     rather than the request, and a preview that cannot build is a preview
+     that does not exist. The point of this guard is a link somebody can
+     open safely, not the absence of a link.
+ 
+     The exemption is narrow. It covers the build machine, where nothing in
+     this app queries anything: every page that touches the database reads
+     cookies or is force-dynamic, so none is rendered at build time. Each
+     serverless invocation afterwards imports the module afresh, without
+     NEXT_PHASE set, and is checked. */
+  if (process.env.NEXT_PHASE === "phase-production-build") return;
+
   const name = databaseOf(url);
   if (name && name === PRODUCTION_DATABASE) {
     throw new Error(

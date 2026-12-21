@@ -4935,6 +4935,24 @@ section("Where this checkout is pointed");
     eq("and with-prod.ts may, because it says so out loud",
        refused(PROD, undefined, "yes"), false);
 
+    /* The build is exempt, and only the build. lib/prisma.ts builds its
+       client on first import and `next build` imports everything, so
+       throwing during the build failed the build instead of the request
+       — and a preview that cannot build is a preview that does not
+       exist. Every request afterwards is still checked. */
+    const inBuild = (url: string, vercelEnv?: string) => {
+      const saved = { V: process.env.VERCEL_ENV, P: process.env.NEXT_PHASE };
+      process.env.VERCEL_ENV = vercelEnv;
+      process.env.NEXT_PHASE = "phase-production-build";
+      let out = false;
+      try { assertSafeDatabase(url); } catch { out = true; }
+      process.env.VERCEL_ENV = saved.V;
+      process.env.NEXT_PHASE = saved.P;
+      return out;
+    };
+    eq("a preview still builds", inBuild(PROD, "preview"), false);
+    eq("but serving from it is still refused", refused(PROD, "preview"), true);
+
     // The guard is no use sitting in a file nobody calls.
     const client = readFileSync(join(findRoot(), "lib/prisma.ts"), "utf8");
     eq("every client goes through it", /assertSafeDatabase\(process\.env\.DATABASE_URL\)/.test(client), true);
