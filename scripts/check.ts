@@ -4910,8 +4910,13 @@ section("Where this checkout is pointed");
      the guard is in the code path instead. Tested as a table, because
      what matters is which combinations are refused, not how. */
   {
-    const PROD = "postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require";
-    const DEV = "postgresql://u:p@ep-x.aws.neon.tech/ticketledger_dev?sslmode=require";
+    /* No user:password@ in these. They are invented, but the credential
+       scanner in CI greps for the SHAPE of a connection string and cannot
+       tell an invented one from a real one — nor should it try, since the
+       day it starts making exceptions is the day a real one gets through.
+       The guard only reads the database name, so the host is enough. */
+    const PROD = "postgresql://ep-x.aws.neon.tech/neondb?sslmode=require";
+    const DEV = "postgresql://ep-x.aws.neon.tech/ticketledger_dev?sslmode=require";
     const refused = (url: string, vercelEnv?: string, allow?: string) => {
       const saved = { VERCEL_ENV: process.env.VERCEL_ENV, A: process.env.ALLOW_PROD_DB_OUTSIDE_PRODUCTION };
       process.env.VERCEL_ENV = vercelEnv;
