@@ -11,18 +11,64 @@ deployed on Vercel.
 
 ```bash
 npm install
-cp .env.example .env     # then fill in the two values below
-npx prisma migrate deploy
-npm run dev
+cp .env.example .env      # then fill in the values below
+npx tsx scripts/dev-db.ts # builds the sandbox database
+npm run dev               # http://localhost:3000
 ```
+
+Sign in as `dev` / `devdevdev`, manager PIN `1111`. That is the **Sandbox**
+store, in the sandbox database: empty, and nothing in it touches a real shop.
+
+`prisma migrate deploy` is not used here — it needs advisory locks over the
+non-pooled endpoint, which is unreachable from a laptop. `dev-db.ts` and
+`apply-migration.ts` run the same migration files by hand instead.
 
 `.env` needs:
 
 | Variable | What it is |
 | --- | --- |
-| `DATABASE_URL` | Neon **pooled** connection string — used by the app |
-| `DIRECT_DATABASE_URL` | Neon **direct** connection string — used by migrations only |
+| `DATABASE_URL` | Neon **pooled** string, naming `ticketledger_dev` — the app |
+| `DIRECT_DATABASE_URL` | Neon **direct** string, same database — migrations |
 | `AUTH_SECRET` | Any long random string; signs the session cookie |
+| `PROD_*` | The live database. Optional, and used only by `with-prod.ts` |
+
+Local development points at **ticketledger_dev**, a separate database with
+the same schema and none of the data. Reaching the live one is deliberate:
+
+```bash
+npx tsx scripts/with-prod.ts scripts/tenant-audit.ts            # read
+I_MEAN_PROD=yes npx tsx scripts/with-prod.ts scripts/set-role.ts # write
+```
+
+Outside a production deployment, opening the live database throws before the
+first query (`lib/db/guard.ts`). Pointing `DATABASE_URL` at it to make
+something work does not work, on purpose.
+
+## Working on it
+
+```bash
+npm run dev     # the app, on the sandbox
+npm run check   # ~1,990 checks; the build runs these first
+npx eslint .    # must stay at 22 errors, 7 warnings
+```
+
+Work on `dev`, not `main`. Pushing `dev` redeploys
+<https://ticketledger-git-dev-bizzee.vercel.app>, which runs against the
+sandbox database. `main` is the live app that ten stores use, so it gets
+merges, not direct pushes.
+
+```bash
+git switch dev
+# ...edit, then:
+npm run check && git commit -am "what changed and why" && git push
+```
+
+**Getting an agent on it.** `CLAUDE.md` is the briefing — the sandbox, the
+rule that every fix needs a check proven to fail when reverted, the lint
+baseline, the migration process, the tenancy invariants, the Turbopack
+client-bundle trap. Claude Code reads it automatically; point any other
+agent at it. Give an agent the repository and the `dev` branch and it has
+everything it needs, including a database it cannot do damage with.
 
 No credentials live in this repository. The seed scripts read passwords from
 the environment and refuse to run without them.
@@ -36,10 +82,11 @@ Commits must be authored by a GitHub account with access to the Vercel
 project, or the deployment is blocked with `TEAM_ACCESS_REQUIRED` before it
 builds. Vercel matches on the commit author's email, not on who pushed.
 
-One caution: previews use the same environment variables as production, which
-means the same database. A preview branch is not a sandbox — it writes to the
-live store's data. Use a Neon database branch for anything that isn't a
-read-only change.
+Previews have their own environment variables, pointing at
+`ticketledger_dev`. This was not always true: until 21 Dec 2026 they shared
+production's, so a preview branch wrote to a real store's books. If those
+variables are ever changed back, the preview refuses to serve rather than
+opening the live database — see `lib/db/guard.ts`.
 
 ## The build gate
 
