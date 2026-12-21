@@ -3676,3 +3676,30 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .sp-do{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
 .sp-margin{font-size:12.5px;font-weight:700;color:var(--ink-soft);}
 .sp-margin.bad{color:var(--red);}
+
+/* ---------- The box a scanned book goes into ----------
+
+   Counter and vending have numbered boxes; the safe does not. Shown only
+   once one of those is chosen, already filled with the first free number,
+   because the person holding the book is standing at the rack looking at
+   the gap they mean to fill. */
+.box-pick{
+  display:grid;grid-template-columns:1fr 92px;gap:4px 10px;align-items:center;
+  border:1px solid var(--line);border-radius:var(--radius);
+  padding:10px 12px;margin:10px 0 2px;background:var(--sunken);
+}
+.box-pick label{font-size:13px;font-weight:700;color:var(--ink);}
+.box-pick label .hint{display:block;font-size:11px;font-weight:400;color:var(--ink-soft);margin-top:1px;}
+.box-pick input{
+  width:100%;text-align:right;font-family:var(--mono);font-size:15px;font-weight:700;
+  padding:7px 9px;border:1px solid var(--line);border-radius:7px;
+  background:var(--card);color:var(--ink-strong);
+}
+.box-pick input:focus{outline:none;border-color:var(--gold);}
+.box-note{grid-column:1 / -1;font-size:11.5px;color:var(--ink-soft);}
+
+/* The one field standing between a scanned book and the shelf. Marked
+   only after a destination is chosen: before that nothing is wrong yet. */
+.form-field.needs input{border-color:var(--red);background:var(--card);}
+.form-field.needs label{color:var(--red);}
+.needs-note{display:block;font-size:10.5px;font-weight:600;color:var(--red);margin-top:1px;}

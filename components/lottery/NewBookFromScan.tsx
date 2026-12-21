@@ -5,7 +5,7 @@ import { Overlay } from "./primitives";
 import { useLottery } from "./context";
 import { SCAN_PROFILES } from "@/lib/lottery/scan/profiles";
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
-import { digitsOnly, lottoMoney } from "@/lib/lottery/logic";
+import { digitsOnly, lottoMoney, nextFreeSlot } from "@/lib/lottery/logic";
 
 // Scanning a ticket from a book the app has never seen used to be a dead end:
 // a toast telling you to go find the Receive form. That's the opposite of the
@@ -46,6 +46,9 @@ export function NewBookFromScan({
 }) {
   const { data, actions } = useLottery();
   const [dest, setDest] = useState<Destination | null>(null);
+  /* The box on the rack this book goes into. Filled in with the first
+     free one when a destination that has boxes is chosen. */
+  const [slot, setSlot] = useState("");
   const [gameName, setGameName] = useState("");
   // Only asked for when the barcode didn't split itself.
   const [game, setGame] = useState("");
@@ -149,6 +152,24 @@ export function NewBookFromScan({
   // The book number is the pack number — it's what's on the barcode, so it's
   // what a person can look up later without a decoder ring.
   const bookNumber = packNo || `${gameNo}-${scan.digits.slice(-6)}`;
+  /* What is standing in the way, named — but only once somebody has
+     said where the book is going, because before that nothing is wrong
+     yet and marking fields red would be nagging. A destination tapped on
+     a store with an empty game catalogue did nothing at all and said
+     nothing, and this is the half of that fix the eye lands on. */
+  const blockedBy: "price" | "count" | null =
+    dest === null ? null : priceNum <= 0 ? "price" : countNum <= 0 ? "count" : null;
+  const wantsBox = dest === "counter" || dest === "vending";
+  const slotNum = Number(slot) || 0;
+  /* Saying so beats refusing. A rack really does get two books in a box
+     for an hour while one is being changed over, so this is a warning
+     and not a block. */
+  const takenBy =
+    slotNum > 0
+      ? data.books.find(
+          (b) => b.slot === slotNum && (b.status === "counter" || b.status === "vending")
+        ) ?? null
+      : null;
   const already = data.books.find((b) => b.bookNumber === bookNumber);
 
   // Tapping a destination is the whole interaction when the game is already
@@ -157,6 +178,14 @@ export function NewBookFromScan({
   // genuinely missing.
   function chooseDestination(d: Destination) {
     setDest(d);
+    /* Counter and vending have a box, and a box you cannot set before the
+       book is saved is no use — so those two stop here and show the
+       number, already filled in with the first free one. Safe and free
+       have no box and keep the single tap they had. */
+    if (d === "counter" || d === "vending") {
+      if (slot === "") setSlot(String(nextFreeSlot(data.books)));
+      return;
+    }
     if (canSaveWith(d)) void save(d);
   }
 
@@ -182,6 +211,14 @@ export function NewBookFromScan({
         activateTo: target === "safe" ? null : target,
       });
       if (!ok) return;
+
+      /* The box, once the book exists to put in one. A separate call
+         because receiving and placing are separate things everywhere
+         else in this app, and a failure here must not lose the book that
+         is already on the shelf. */
+      if ((target === "counter" || target === "vending") && slotNum > 0) {
+        await actions.setBookSlot(bookNumber, slotNum).catch(() => {});
+      }
 
       // The numbers they just typed ARE the layout for this ticket length.
       // Teaching it here is what makes this the last time anyone is asked for
@@ -308,6 +345,33 @@ export function NewBookFromScan({
             ))}
           </div>
 
+          {wantsBox && (
+            <div className="box-pick">
+              <label htmlFor="scan-box">
+                {dest === "vending" ? "Machine box" : "Counter box"}
+                <span className="hint">Which numbered slot on the rack</span>
+              </label>
+              <input
+                id="scan-box"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                min="1"
+                className="no-spin"
+                value={slot}
+                onChange={(e) => setSlot(digitsOnly(e.target.value))}
+                placeholder="1"
+              />
+              <span className="box-note">
+                {slotNum > 0 && takenBy
+                  ? `Box ${slotNum} already holds ${takenBy.bookNumber}`
+                  : slotNum > 0
+                    ? `Box ${slotNum} is free`
+                    : "Leave it blank if the rack isn't numbered"}
+              </span>
+            </div>
+          )}
+
           {known ? (
             <p className="helper-inline">
               Recognised <strong>{known.gameName}</strong> — ${known.price} a ticket, {known.ticketCount} to a book.
@@ -338,8 +402,11 @@ export function NewBookFromScan({
               <label>Game name</label>
               <input value={gameName} onChange={(e) => setGameName(e.target.value)} placeholder={`Game ${scan.gameNumber}`} />
             </div>
-            <div className="form-field">
-              <label>Price a ticket</label>
+            <div className={`form-field${blockedBy === "price" ? " needs" : ""}`}>
+              <label>
+                Price a ticket
+                {blockedBy === "price" && <span className="needs-note">Needed before this book can be added</span>}
+              </label>
               {/* Whole dollars. Lottery tickets have never been priced in
                   cents, and the server refuses a fraction — so the field
                   shouldn't let one be typed in the first place. */}
@@ -354,8 +421,11 @@ export function NewBookFromScan({
                 placeholder="10"
               />
             </div>
-            <div className="form-field">
-              <label>Tickets in book</label>
+            <div className={`form-field${blockedBy === "count" ? " needs" : ""}`}>
+              <label>
+                Tickets in book
+                {blockedBy === "count" && <span className="needs-note">Needed before this book can be added</span>}
+              </label>
               <input
                 type="number"
                 inputMode="numeric"
@@ -364,7 +434,11 @@ export function NewBookFromScan({
                 className="no-spin"
                 value={ticketCount}
                 onChange={(e) => setTicketCount(digitsOnly(e.target.value))}
-                placeholder="050"
+                /* Not "050". A placeholder shaped like a padded number
+                   invites a padded number, and "00" is what came back —
+                   which is zero, which blocks the book with nothing on
+                   screen to say why. */
+                placeholder="How many"
               />
             </div>
           </div>
@@ -375,21 +449,31 @@ export function NewBookFromScan({
             </p>
           )}
 
-          {detailsComplete ? (
+          {detailsComplete && !wantsBox ? (
             <p className="helper-inline one-tap-note">
               Tap where it&apos;s going — that&apos;s it, no second step.
             </p>
           ) : (
             <button className="btn btn-primary btn-block" disabled={!ready || busy} onClick={() => save()}>
+            {/* A disabled button labelled "Add to counter" is a dead end:
+                somebody taps the destination, nothing happens, and the
+                screen never says why. On a store whose game catalogue is
+                empty — a new one — the missing piece is almost always the
+                book size, which Pennsylvania does not publish, so it is
+                the one field nothing can fill in for you. */}
             {busy
               ? "Adding…"
               : !identified
                 ? "Enter the game and pack numbers"
                 : !reconstructs
                   ? "Those numbers don't match the barcode"
-                : dest
-                  ? `Add to ${dest}`
-                  : "Pick a place first"}
+                  : priceNum <= 0
+                    ? "Enter what a ticket costs"
+                    : countNum <= 0
+                      ? "Enter how many tickets are in the book"
+                      : dest
+                        ? `Add to ${dest}${wantsBox && slotNum > 0 ? `, box ${slotNum}` : ""}`
+                        : "Pick a place first"}
             </button>
           )}
         </>

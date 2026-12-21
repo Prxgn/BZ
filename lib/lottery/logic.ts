@@ -210,6 +210,29 @@ export interface RackSlot {
  * them would be worse — and so does a second book sharing a box, which is
  * somebody mid-swap rather than a thing to hide.
  */
+/**
+ * The next box on the rack that nothing is sitting in.
+ *
+ * A book going onto the counter goes into a numbered box, and the person
+ * holding it is standing at the rack looking at the gap. Offering the
+ * lowest free number means the common case — filling the hole a sold-out
+ * book left, or carrying on along the row — needs no typing at all, and
+ * the number is on screen to check against the rack before it is saved.
+ *
+ * Only places that have boxes are counted. A book in the safe has no box
+ * and must not hold a number against one.
+ */
+export function nextFreeSlot(books: LotteryBook[]): number {
+  const taken = new Set<number>();
+  for (const b of books) {
+    if (b.status !== "counter" && b.status !== "vending") continue;
+    if (typeof b.slot === "number" && b.slot > 0) taken.add(b.slot);
+  }
+  let n = 1;
+  while (taken.has(n)) n++;
+  return n;
+}
+
 export function rackSlots(tiles: DisplayTile[]): RackSlot[] {
   const numbered = tiles.filter((t) => t.bin !== null && t.bin > 0);
   const loose = tiles.filter((t) => t.bin === null || t.bin <= 0);

@@ -42,6 +42,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
+import { nextFreeSlot } from "../lib/lottery/logic";
 import { BarcodeFormat, BinaryBitmap, DecodeHintType, HTMLCanvasElementLuminanceSource, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
@@ -5154,6 +5155,67 @@ section("Barcodes that are the same product");
   const ingest = readFileSync(join(findRoot(), "app/api/invoices/ingest/route.ts"), "utf8");
   eq("invoice matching compares the canonical form", /gtin\(/.test(ingest), true);
   eq("and no longer matches on the raw string", /byUpc\.get\(l\.upc\)/.test(ingest), false);
+}
+
+/* ---------------------------------------------------------
+   Scanning a book onto the counter, and into a box.
+
+   Tapping a destination saves the book outright when the game is already
+   known. On a store whose catalogue is empty — a new one — it did
+   nothing at all and said nothing: the tap set the destination, the
+   confirm button stayed disabled, and its label still read "Add to
+   counter". The missing piece is almost always the book size, which
+   Pennsylvania does not publish and nothing can fill in for you.
+--------------------------------------------------------- */
+section("Scanning a book onto the rack");
+
+{
+  const nb = readFileSync(join(findRoot(), "components/lottery/NewBookFromScan.tsx"), "utf8");
+
+  /* The button has to name what it is waiting for. Every reason it can
+     be disabled needs a label, or it is a dead end again. */
+  for (const [what, label] of [
+    ["a missing price", "Enter what a ticket costs"],
+    ["a missing book size", "Enter how many tickets are in the book"],
+    ["an unidentified barcode", "Enter the game and pack numbers"],
+  ] as const) {
+    eq(`the button says so on ${what}`, nb.includes(label), true);
+  }
+
+  /* And the eye has to land on it. A greyed-out button at the bottom of a
+     scrolling sheet is not where somebody is looking when the thing they
+     just tapped did nothing. */
+  eq("the field in the way is marked", /blockedBy === "count" \? " needs" : ""/.test(nb), true);
+  eq("but only once a destination has been chosen",
+     /dest === null \? null : priceNum <= 0 \? "price" : countNum <= 0 \? "count" : null/.test(nb), true);
+
+  /* "050" as a placeholder invites a padded number, and "00" came back —
+     which is zero, which blocks the book. */
+  eq("the book-size placeholder does not look like a padded number",
+     /placeholder="050"/.test(nb), false);
+
+  /* The box. A book on the counter sits in a numbered box, and setting it
+     afterwards from another screen is the step nobody takes. */
+  eq("a destination with boxes asks for one", /const wantsBox = dest === "counter" \|\| dest === "vending"/.test(nb), true);
+  eq("prefilled with the first free box", /setSlot\(String\(nextFreeSlot\(data\.books\)\)\)/.test(nb), true);
+  eq("and the box is saved once the book exists", /actions\.setBookSlot\(bookNumber, slotNum\)/.test(nb), true);
+
+  /* One tap still works where there is no box to pick; counter and
+     vending stop so the number can be seen before it is committed. */
+  eq("the safe keeps its single tap", /if \(canSaveWith\(d\)\) void save\(d\)/.test(nb), true);
+  eq("counter and vending stop to show the box",
+     /if \(d === "counter" \|\| d === "vending"\)[\s\S]{0,160}return;/.test(nb), true);
+
+  /* nextFreeSlot is the whole convenience: the common case is filling the
+     hole a sold-out book left, which should need no typing. */
+  const books = (slots: (number | null)[], status = "counter") =>
+    slots.map((slot, i) => ({ bookNumber: `b${i}`, slot, status })) as never[];
+  eq("an empty rack starts at box 1", nextFreeSlot([]), 1);
+  eq("a full run carries on past the end", nextFreeSlot(books([1, 2, 3])), 4);
+  eq("a gap is offered before the end", nextFreeSlot(books([1, 2, 4, 5])), 3);
+  eq("an unnumbered book holds no box", nextFreeSlot(books([null, null])), 1);
+  // A book in the safe has no box and must not reserve one.
+  eq("and nor does one in the safe", nextFreeSlot(books([1, 2], "safe")), 1);
 }
 
 /* ---------------------------------------------------------
