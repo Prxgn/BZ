@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
+import { scanSupport } from "@/lib/lottery/scan/camera";
+import { profileForDigits } from "@/lib/lottery/scan/profiles";
+import { resolveTicketScan } from "@/lib/lottery/scan/parse";
+import { lookupPaGame } from "@/lib/lottery/scan/paGames";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
 import { bookLabel, digitsOnly, fmtDate, lottoMoney, safeBooks, tierClass } from "@/lib/lottery/logic";
 import { localToday } from "@/lib/lottery/dates";
 import type { LotteryStateCode } from "@/lib/lottery/types";
+
+const CameraScanner = dynamic(() => import("./CameraScanner").then((m) => m.CameraScanner), { ssr: false });
 
 const LOTTERY_STATE_LABELS: Record<LotteryStateCode, string> = {
   FL: "Florida",
@@ -26,6 +33,15 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
   const [ticketCount, setTicketCount] = useState("");
   const [totalValue, setTotalValue] = useState("");
   const [touchedTotal, setTouchedTotal] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [reviewingScan, setReviewingScan] = useState(false);
+  const [scannedPack, setScannedPack] = useState("");
+  const [saving, setSaving] = useState(false);
+  const canCamera = useSyncExternalStore(
+    () => () => {},
+    () => scanSupport(window as never) !== "none",
+    () => false
+  );
 
   const known = gameNumber ? data.games[gameNumber.trim()] : undefined;
   const autoTotal = (Number(price) || 0) * (Number(ticketCount) || 0);
@@ -38,6 +54,31 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
     setTicketCount("");
     setTotalValue("");
     setTouchedTotal(false);
+    setScannedPack("");
+  }
+
+  function scanBook(raw: string) {
+    const parsed = resolveTicketScan(raw, data.lotteryState, data.books, data.scanProfile, data.scanLayouts);
+    if (!parsed) {
+      showToast("This barcode does not match the store's ticket layout. Enter the book manually.");
+      setCameraOpen(false);
+      return;
+    }
+    if (data.books.some((b) => b.bookNumber === parsed.packNumber ||
+      (b.gameNumber === parsed.gameNumber && b.packNumber === parsed.packNumber))) {
+      showToast(`${parsed.packNumber} is already on file. Scan the next book.`);
+      return;
+    }
+    reset();
+    const known = data.games[parsed.gameNumber];
+    const game = known ?? lookupPaGame(data.lotteryState, parsed.gameNumber);
+    setGameNumber(parsed.gameNumber);
+    setBookNumber(parsed.packNumber);
+    setScannedPack(parsed.packNumber);
+    setGameName(game?.gameName ?? "");
+    setPrice(game?.price ? String(game.price) : "");
+    setTicketCount(known?.ticketCount ? String(known.ticketCount) : "");
+    setReviewingScan(true);
   }
 
   function onGameNumberBlur() {
@@ -49,6 +90,7 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   async function submit() {
+    if (saving) return;
     if (!bookNumber.trim()) {
       showToast("Enter a book number");
       return;
@@ -56,6 +98,7 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
     const p = Number(price) || 0;
     const tc = Number(ticketCount) || 0;
     const tv = touchedTotal && totalValue !== "" ? Number(totalValue) : p * tc;
+    setSaving(true);
     const ok = await actions.receiveBook({
       bookNumber: bookNumber.trim(),
       gameNumber: gameNumber.trim(),
@@ -64,15 +107,30 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
       ticketCount: tc,
       totalValue: tv,
       dateReceived: selectedDate,
-    });
+      ...(scannedPack ? { packNumber: scannedPack } : {}),
+    }).finally(() => setSaving(false));
     if (!ok) return;
     showToast(`${bookNumber.trim()} added to Safe`);
     reset();
-    onClose();
+    if (cameraOpen) setReviewingScan(false);
+    else onClose();
   }
 
   return (
-    <Overlay open={open} onClose={onClose} title="Receive Books">
+    <>
+    <CameraScanner open={open && cameraOpen} paused={reviewingScan} hidden={reviewingScan}
+      onClose={() => { setCameraOpen(false); setReviewingScan(false); }}
+      accepts={(digits) => profileForDigits(data.lotteryState, digits.length, data.scanLayouts, data.scanProfile) !== null}
+      onScan={scanBook} />
+    <Overlay open={open && (!cameraOpen || reviewingScan)} onClose={() => {
+      if (cameraOpen) { reset(); setReviewingScan(false); }
+      else onClose();
+    }} title={reviewingScan ? "Review scanned book" : "Receive Books"}>
+      {canCamera && !cameraOpen && (
+        <button className="btn btn-gold btn-block" onClick={() => { reset(); setCameraOpen(true); }}>
+          Scan with the camera
+        </button>
+      )}
       <div className="form-grid">
         <div className="form-field">
           <label>Game Number</label>
@@ -143,10 +201,13 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
           />
         </div>
       </div>
-      <button className="btn btn-primary btn-block" onClick={submit}>
-        Add to Safe
+      <button className="btn btn-primary btn-block" disabled={saving} onClick={submit}>
+        {cameraOpen ? "Add to Safe & scan next" : "Add to Safe"}
       </button>
+      {cameraOpen && <button className="btn btn-ghost btn-block" disabled={saving}
+        onClick={() => { reset(); setReviewingScan(false); }}>Skip and scan next</button>}
     </Overlay>
+    </>
   );
 }
 
