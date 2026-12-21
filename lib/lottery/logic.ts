@@ -222,10 +222,20 @@ export interface RackSlot {
  * Only places that have boxes are counted. A book in the safe has no box
  * and must not hold a number against one.
  */
-export function nextFreeSlot(books: LotteryBook[]): number {
+export function nextFreeSlot(
+  books: LotteryBook[],
+  where: "counter" | "vending" = "counter",
+  machine?: number | null
+): number {
   const taken = new Set<number>();
   for (const b of books) {
-    if (b.status !== "counter" && b.status !== "vending") continue;
+    if (b.status !== where) continue;
+    /* Box 1 on the counter and box 1 in a machine are two different
+       places, and two machines have a box 1 each. Pooling them was the
+       first version of this and it would have offered box 2 in an empty
+       machine because the counter already had a book in box 1 — a
+       number that matches nothing anybody can see on the rack. */
+    if (where === "vending" && machine != null && b.vendingMachine !== machine) continue;
     if (typeof b.slot === "number" && b.slot > 0) taken.add(b.slot);
   }
   let n = 1;

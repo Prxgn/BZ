@@ -166,9 +166,7 @@ export function NewBookFromScan({
      and not a block. */
   const takenBy =
     slotNum > 0
-      ? data.books.find(
-          (b) => b.slot === slotNum && (b.status === "counter" || b.status === "vending")
-        ) ?? null
+      ? data.books.find((b) => b.slot === slotNum && b.status === dest) ?? null
       : null;
   const already = data.books.find((b) => b.bookNumber === bookNumber);
 
@@ -183,7 +181,7 @@ export function NewBookFromScan({
        number, already filled in with the first free one. Safe and free
        have no box and keep the single tap they had. */
     if (d === "counter" || d === "vending") {
-      if (slot === "") setSlot(String(nextFreeSlot(data.books)));
+      if (slot === "") setSlot(String(nextFreeSlot(data.books, d, d === "vending" ? 1 : null)));
       return;
     }
     if (canSaveWith(d)) void save(d);

@@ -5197,7 +5197,7 @@ section("Scanning a book onto the rack");
   /* The box. A book on the counter sits in a numbered box, and setting it
      afterwards from another screen is the step nobody takes. */
   eq("a destination with boxes asks for one", /const wantsBox = dest === "counter" \|\| dest === "vending"/.test(nb), true);
-  eq("prefilled with the first free box", /setSlot\(String\(nextFreeSlot\(data\.books\)\)\)/.test(nb), true);
+  eq("prefilled with the first free box in that place", /setSlot\(String\(nextFreeSlot\(data\.books, d, d === "vending" \? 1 : null\)\)\)/.test(nb), true);
   eq("and the box is saved once the book exists", /actions\.setBookSlot\(bookNumber, slotNum\)/.test(nb), true);
 
   /* One tap still works where there is no box to pick; counter and
@@ -5208,14 +5208,29 @@ section("Scanning a book onto the rack");
 
   /* nextFreeSlot is the whole convenience: the common case is filling the
      hole a sold-out book left, which should need no typing. */
-  const books = (slots: (number | null)[], status = "counter") =>
-    slots.map((slot, i) => ({ bookNumber: `b${i}`, slot, status })) as never[];
+  const books = (slots: (number | null)[], status = "counter", vendingMachine: number | null = null) =>
+    slots.map((slot, i) => ({ bookNumber: `b${i}`, slot, status, vendingMachine })) as never[];
   eq("an empty rack starts at box 1", nextFreeSlot([]), 1);
   eq("a full run carries on past the end", nextFreeSlot(books([1, 2, 3])), 4);
   eq("a gap is offered before the end", nextFreeSlot(books([1, 2, 4, 5])), 3);
   eq("an unnumbered book holds no box", nextFreeSlot(books([null, null])), 1);
   // A book in the safe has no box and must not reserve one.
   eq("and nor does one in the safe", nextFreeSlot(books([1, 2], "safe")), 1);
+
+  /* Box 1 on the counter and box 1 in a machine are two different places,
+     and two machines have a box 1 each. Pooling them — which the first
+     version of this did — offers box 2 in an empty machine because the
+     counter has a book in box 1, a number matching nothing on the rack.
+     Caught by putting a book on the counter and another in vending and
+     watching both be offered box 1. */
+  eq("a full counter does not use up the machine's boxes",
+     nextFreeSlot(books([1, 2], "counter"), "vending", 1), 1);
+  eq("nor the machine the counter's",
+     nextFreeSlot(books([1, 2], "vending", 1), "counter"), 1);
+  eq("a second machine numbers from one again",
+     nextFreeSlot(books([1, 2], "vending", 1), "vending", 2), 1);
+  eq("but the same machine carries on",
+     nextFreeSlot(books([1, 2], "vending", 1), "vending", 1), 3);
 }
 
 /* ---------------------------------------------------------
