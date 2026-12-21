@@ -171,6 +171,7 @@ export function CrudPanel({
   onToast,
   emptyText,
   defaults,
+  refreshKey,
 }: {
   title: string;
   endpoint: string;
@@ -179,8 +180,18 @@ export function CrudPanel({
   onToast: (m: string) => void;
   emptyText: string;
   defaults?: Record<string, unknown>;
+  /* Bumped by a caller that wrote to this endpoint by another route.
+     The panel keeps its own copy of the rows, so something saved past it
+     — the price book's scan box, for instance — left the table showing
+     nothing while the tile above it counted one. */
+  refreshKey?: number;
 }) {
-  const { rows, loading, create, remove } = useCollection(endpoint, onToast);
+  const { rows, loading, create, remove, reload } = useCollection(endpoint, onToast);
+  useEffect(() => {
+    // Not on first render; useCollection has already loaded by then.
+    if (refreshKey === undefined || refreshKey === 0) return;
+    void reload();
+  }, [refreshKey, reload]);
   const [draft, setDraft] = useState<Record<string, unknown>>(defaults ?? {});
   const [busy, setBusy] = useState(false);
 

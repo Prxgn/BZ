@@ -3650,3 +3650,29 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .newstore-bad{margin:2px 0 10px;font-size:12px;font-weight:600;color:var(--red);}
 .newstore-do{display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
 .newstore-note{font-size:11.5px;color:var(--ink-soft);}
+
+/* ---------- Scan and price ----------
+
+   The shop-floor half of the price book: something in your hand, what it
+   costs, what it sells for. The barcode box is the whole interface most of
+   the time, so it is the biggest thing here and it keeps the focus. */
+.sp-card{max-width:760px;}
+.sp-find{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;}
+.sp-code{
+  flex:1;min-width:200px;
+  font-family:var(--mono);font-size:15px;letter-spacing:.04em;
+  padding:9px 11px;border:1px solid var(--line);border-radius:8px;
+  background:var(--sunken);color:var(--ink);
+}
+.sp-code:focus{outline:none;border-color:var(--gold);background:var(--card);}
+.sp-result{
+  border-top:1px solid var(--line);
+  margin-top:10px;padding-top:11px;
+  display:flex;flex-direction:column;gap:10px;
+}
+.sp-what{display:flex;flex-direction:column;gap:1px;}
+.sp-name{font-size:14px;font-weight:700;}
+.sp-meta{font-size:11.5px;color:var(--ink-soft);font-family:var(--mono);}
+.sp-do{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.sp-margin{font-size:12.5px;font-weight:700;color:var(--ink-soft);}
+.sp-margin.bad{color:var(--red);}

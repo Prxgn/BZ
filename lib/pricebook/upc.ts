@@ -94,6 +94,31 @@ export function gtin(raw: unknown): string {
   return d;
 }
 
+/**
+ * The ways this barcode might already be sitting in the price book.
+ *
+ * Canonical matching is correct but needs every item in hand to do it,
+ * which is fine once per invoice and wasteful for a price check somebody
+ * does forty times along a shelf. These are the renderings an item is
+ * actually stored as — what was typed, and the same digits padded to each
+ * ordinary barcode length — so the common case is one indexed lookup.
+ *
+ * It is a fast path, not the answer: a UPC-A cannot produce the UPC-E it
+ * might be stored as, because that is a compression and not a padding. A
+ * miss here has to fall back to comparing canonically.
+ */
+export function upcVariants(raw: unknown): string[] {
+  const d = upcDigits(raw);
+  if (!d) return [];
+  const out = new Set<string>([String(raw ?? ""), d]);
+  const trimmed = d.replace(/^0+/, "") || "0";
+  for (const len of [11, 12, 13, 14]) {
+    if (trimmed.length <= len) out.add(trimmed.padStart(len, "0"));
+  }
+  out.add(trimmed);
+  return [...out].filter(Boolean);
+}
+
 /** Whether two barcodes, however written, are the same product. */
 export function sameProduct(a: unknown, b: unknown): boolean {
   const ka = gtin(a);

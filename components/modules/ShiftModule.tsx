@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { TANK_GRADES } from "@/lib/modules/fuel";
+import { ScanPrice } from "./ScanPrice";
 
 /* ---------------------------------------------------------
    Shifts — cash reconciliation per cashier, per shift.
@@ -466,7 +467,10 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
 --------------------------------------------------------- */
 export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
   const { rows: departments } = useCollection("/api/setup/departments", onToast);
-  const { rows: items } = useCollection("/api/pricebook/items", onToast);
+  const { rows: items, reload } = useCollection("/api/pricebook/items", onToast);
+  /* The table below keeps its own copy of these rows, so a price saved
+     through the scan box has to tell it to look again. */
+  const [saved, setSaved] = useState(0);
 
   const margins = items.map((i) => {
     const cost = Number(i.unitCost);
@@ -485,9 +489,20 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
           { label: "Priced below cost", value: String(belowCost), sub: belowCost ? "needs attention" : "none" },
         ]}
       />
+      {/* Before the table, because on a shop floor the item is in your
+          hand and the table is the thing you would rather not open. */}
+      <ScanPrice
+        departments={departments.map((d) => ({ id: String(d.id), name: String(d.name) }))}
+        onToast={onToast}
+        onChanged={() => {
+          void reload();
+          setSaved((n) => n + 1);
+        }}
+      />
       <CrudPanel
         title="Items"
         endpoint="/api/pricebook/items"
+        refreshKey={saved}
         onToast={onToast}
         emptyText="No items yet. Add what you sell so margins and reorder points can be tracked."
         defaults={{ taxable: true, active: true, packSize: 1 }}

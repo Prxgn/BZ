@@ -5085,6 +5085,47 @@ section("Barcodes that are the same product");
   eq("nor is nothing", gtin(""), "");
   eq("nor is null", gtin(null), "");
 
+  /* Scanning a shelf, which is the other half of the price book. The
+     barcode in your hand and the one in the book are written differently
+     as often as not, so both the lookup and the save compare canonical
+     forms — otherwise this flow creates a second row for a product the
+     book already has, which is worse than not finding it. */
+  {
+    const scan = readFileSync(join(findRoot(), "app/api/pricebook/scan/route.ts"), "utf8");
+    eq("the lookup matches on the canonical barcode", /gtin\(i\.upc\) === key/.test(scan), true);
+    eq("and tries the indexed renderings first", /upcVariants\(raw\)/.test(scan), true);
+    eq("saving looks the item up the same way", /findByBarcode\(session\.storeId, raw\)/.test(scan), true);
+
+    /* Stored as scanned. The canonical form is a comparison key, not a
+       replacement for what the packet says. */
+    eq("the barcode is stored as it was scanned", /upc: raw\.replace/.test(scan), true);
+
+    // A price is money. Anything else is a typo or an attack.
+    eq("a price must be a number and not negative",
+       /Number\.isFinite\(price\) \|\| price < 0/.test(scan), true);
+    eq("and is rounded to the penny", /Math\.round\(price \* 100\) \/ 100/.test(scan), true);
+
+    /* A department id arriving in the body is the one thing here that
+       could reach across stores, so it is looked up inside this one. */
+    eq("a department has to belong to this store",
+       /department\.findFirst\(\{[\s\S]{0,120}storeId: session\.storeId/.test(scan), true);
+
+    // Every price that moves leaves a dated row, the same table an
+    // invoice writes to, so one history covers both.
+    eq("a price that changes is recorded", /priceChange\.create/.test(scan), true);
+    eq("with what it was before", /oldPrice: existing \? existing\.retailPrice : null/.test(scan), true);
+    eq("and nothing is recorded when nothing moved", /if \(priceMoved \|\| costMoved\)/.test(scan), true);
+
+    /* The counter scanner is a keyboard. Supporting one is entirely a
+       matter of acting on Enter in the barcode box. */
+    const ui = readFileSync(join(findRoot(), "components/modules/ScanPrice.tsx"), "utf8");
+    eq("a counter scanner needs no setup", /e\.key === "Enter"/.test(ui), true);
+    eq("and the camera is the same reader the lottery uses",
+       /import\("\.\.\/lottery\/CameraScanner"\)/.test(ui), true);
+    eq("told which lengths are a retail barcode",
+       /digits\.length >= 11 && digits\.length <= 14/.test(ui), true);
+  }
+
   /* There are two mod-10 implementations in this codebase — the one above
      and the inline loop in looksLikeRetailBarcode, which decides whether a
      scan is a till UPC rather than a lottery ticket. Both are right today.
