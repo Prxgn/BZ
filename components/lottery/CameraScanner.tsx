@@ -195,10 +195,15 @@ export function CameraScanner({
   onScan,
   onClose,
   accepts,
+  paused = false,
+  hidden = false,
 }: {
   open: boolean;
   onScan: (raw: string) => void;
   onClose: () => void;
+  /** Keep the camera stream alive while a scanned book is being reviewed. */
+  paused?: boolean;
+  hidden?: boolean;
   /* What this store's tickets look like, so the camera is exactly as
      strict about a length as the rest of the app is. Without it a
      truncated read of a tilted ticket is merely unlikely to be taken;
@@ -220,11 +225,13 @@ export function CameraScanner({
      the whole thing looks like a camera that cannot see a barcode. */
   const busyRef = useRef(false);
   const onScanRef = useRef(onScan);
+  const pausedRef = useRef(paused);
   /* Held in a ref so a new predicate does not tear the camera down and
      build it again mid-scan. */
   const acceptsRef = useRef<Accepts>(() => false);
   useEffect(() => {
     onScanRef.current = onScan;
+    pausedRef.current = paused;
     acceptsRef.current = accepts ?? (() => false);
   });
 
@@ -295,9 +302,9 @@ export function CameraScanner({
           // automatic loop holds, met faster.
           if (n >= 2) {
             setGrabbing(false);
+            gateRef.current = { pending: null, lastAccepted: digits, lastAcceptedAt: Date.now() };
             setHint("Got it");
-            gateRef.current = newGateState();
-            onScanRef.current(digits);
+            if (!pausedRef.current) onScanRef.current(digits);
             return;
           }
         }
@@ -380,7 +387,7 @@ export function CameraScanner({
         const tick = async () => {
           if (cancelled) return;
           const v = frame();
-          if (v && !busyRef.current) {
+          if (v && !pausedRef.current && !busyRef.current) {
             busyRef.current = true;
             // A failed frame is a frame, not a fault. Both decoders return
             // an empty array for "nothing in shot"; only a genuine fault
@@ -391,6 +398,10 @@ export function CameraScanner({
                 busyRef.current = false;
               });
             if (cancelled) return;
+            if (pausedRef.current) {
+              timer = setTimeout(() => void tick(), 120);
+              return;
+            }
             if (found.length > 0) everFound = true;
 
             /* Twenty seconds of finding nothing is a hint, not a verdict,
@@ -454,7 +465,7 @@ export function CameraScanner({
   if (!open) return null;
 
   return (
-    <div className="cam-shell" role="dialog" aria-label="Scan a book with the camera">
+    <div className="cam-shell" style={hidden ? { display: "none" } : undefined} role="dialog" aria-label="Scan a book with the camera">
       <div className="cam-bar">
         <span className="cam-title">Scan a book</span>
         <button className="cam-x" onClick={onClose} aria-label="Close the camera">
