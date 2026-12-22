@@ -5264,6 +5264,11 @@ section("Scanning a book onto the rack");
   // And the component really does ask for the camera, or the above is
   // permission granted for nothing.
   const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+  const receive = readFileSync(join(findRoot(), "components/lottery/Modals.tsx"), "utf8");
+  eq("receiving offers the camera", /Scan with the camera/.test(receive) && /onScan=\{scanBook\}/.test(receive), true);
+  eq("a scanned book is reviewed before saving", /setReviewingScan\(true\)/.test(receive) && /Review scanned book/.test(receive), true);
+  eq("saving a scanned book resumes the same camera", /if \(cameraOpen\) setReviewingScan\(false\)/.test(receive) && /paused=\{reviewingScan\}/.test(receive), true);
+  eq("the camera keeps its stream while review pauses decoding", /pausedRef\.current/.test(cam) && /hidden \? \{ display: "none" \}/.test(cam), true);
   eq("because the scanner asks for it", /getUserMedia\(/.test(cam), true);
 }
 
