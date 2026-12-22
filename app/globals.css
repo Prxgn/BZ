@@ -2098,17 +2098,29 @@ tr.row-soldout .book-cell{opacity:.75;}
 .record-picker-head .close-x{background:none;border:none;cursor:pointer;font-size:12px;color:var(--ink-soft);}
 
 /* ---- messages ---- */
-.msg-list{display:flex;flex-direction:column;gap:10px;margin:10px 0;}
+.msg-list{display:flex;flex-direction:column;gap:12px;margin:12px 0;}
+/* Bubbles, because that is what a conversation looks like everywhere
+   else a person has ever had one. The corner nearest the sender is
+   squared off so which side a message is on is legible at a glance,
+   without reading the name above it. */
 .msg{
-  border:1px solid var(--line);border-radius:var(--radius);
-  padding:9px 11px;background:var(--card);
+  max-width:min(560px,86%);
+  border:1px solid var(--line);
+  border-radius:14px 14px 14px 4px;
+  padding:9px 12px;background:var(--card);
 }
-/* Your own messages sit to the right, the way every messaging app people
-   already use puts them. */
-.msg-mine{background:var(--gold-bg);border-color:var(--gold);margin-left:auto;}
-.msg{max-width:min(560px,100%);}
-.msg-head{display:flex;justify-content:space-between;gap:10px;font-size:10.5px;color:var(--ink-soft);margin-bottom:4px;}
-.msg-body{margin:0;font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;}
+/* Your own sit to the right, the way every messaging app people already
+   use puts them. */
+.msg-mine{
+  background:var(--gold-bg);border-color:var(--gold);
+  margin-left:auto;border-radius:14px 14px 4px 14px;
+}
+.msg-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+  font-size:10.5px;color:var(--ink-soft);margin-bottom:3px;
+}
+.msg-head strong{font-size:11.5px;font-weight:700;color:var(--ink);}
+.msg-body{margin:0;font-size:13.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}
 
 /* ---- attachments ---- */
 .att{display:block;margin-top:8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;text-decoration:none;color:inherit;}
@@ -3759,3 +3771,102 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   text-transform:uppercase;letter-spacing:.04em;color:var(--ink-soft);
 }
 .ps-tag.bad{color:var(--red);}
+
+/* ---------- The employee centre ----------
+
+   What somebody coming on shift wants to know is whether anything is
+   waiting for them and whether anyone has said anything. That was two
+   large tiles containing the numbers 4 and 0, then two grey boxes of
+   identical grey rows. The information was all there and none of it was
+   ranked. */
+.ec{display:flex;flex-direction:column;gap:14px;max-width:1180px;}
+
+.ec-head{
+  display:flex;flex-wrap:wrap;gap:8px 22px;align-items:baseline;
+  padding-bottom:10px;border-bottom:1px solid var(--line);
+}
+.ec-sum{font-size:14px;color:var(--ink-soft);}
+.ec-sum strong{font-size:20px;font-weight:800;color:var(--ink-strong);margin-right:5px;letter-spacing:-.02em;}
+.ec-late{
+  margin-left:9px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--red);background:color-mix(in srgb, var(--red) 12%, transparent);
+  border-radius:999px;padding:2px 9px;
+}
+
+/* Two columns of work, side by side, because they are answers to two
+   different questions and neither should push the other down the page. */
+.ec-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;align-items:start;}
+.ec-col{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.ec-colhead{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.ec-colhead h3{
+  margin:0;font-size:11px;font-weight:800;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-soft);
+}
+.ec-empty{font-size:13px;color:var(--ink-soft);margin:2px 0 0;}
+.ec-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;}
+
+/* A task is a thing to tick off, so the tick is the control and the row
+   is the thing — not a line of text with a Save-shaped button beside it. */
+.ec-task{
+  display:flex;gap:11px;align-items:flex-start;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;
+  /* The rail is the only colour on this screen, because the date is the
+     only urgent thing on it. */
+  border-left:3px solid transparent;
+}
+.ec-task.u-late{border-left-color:var(--red);}
+.ec-task.u-today{border-left-color:var(--gold);}
+.ec-tick{
+  flex:none;width:24px;height:24px;margin-top:1px;cursor:pointer;
+  border-radius:50%;border:1.5px solid var(--line);
+  background:transparent;color:transparent;font-size:13px;line-height:1;
+}
+.ec-tick:hover{border-color:var(--green-soft, var(--gold));color:var(--ink-soft);background:var(--sunken);}
+.ec-tick:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.ec-task-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}
+.ec-task-top{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;}
+.ec-task-title{font-size:14px;font-weight:600;color:var(--ink-strong);}
+.ec-task-detail{font-size:12.5px;color:var(--ink);}
+.ec-task-meta{font-size:11px;color:var(--ink-soft);}
+.ec-due{
+  font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--ink-soft);
+}
+.ec-due.u-late{color:var(--red);}
+.ec-due.u-today{color:var(--gold);}
+
+/* A conversation is a thing to open, so the whole row is the button. */
+.ec-thread{
+  display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;cursor:pointer;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;font:inherit;color:inherit;
+}
+.ec-thread:hover{border-color:var(--gold);}
+.ec-thread:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.ec-dot{flex:none;width:7px;height:7px;border-radius:50%;background:transparent;margin-top:7px;}
+.ec-thread.unread .ec-dot{background:var(--gold);}
+.ec-thread.unread .ec-thread-subject{font-weight:800;}
+.ec-thread-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}
+.ec-thread-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
+.ec-thread-subject{font-size:14px;font-weight:600;color:var(--ink-strong);}
+.ec-when{flex:none;font-size:11px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
+.ec-thread-preview{
+  font-size:12.5px;color:var(--ink-soft);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.ec-who{font-weight:700;color:var(--ink);margin-right:5px;}
+.ec-clip{color:var(--ink-soft);}
+.ec-closed{
+  flex:none;align-self:center;font-size:10px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.04em;color:var(--ink-soft);
+}
+
+/* Writing something opens in place at the top of its own column, so the
+   list below slides rather than the whole page jumping. */
+.ec-compose{
+  background:var(--sunken);border:1px solid var(--line);border-radius:12px;
+  padding:12px 13px;display:flex;flex-direction:column;gap:8px;
+}
+.ec-compose .form-field{margin:0;}
+.ec-compose-do{display:flex;gap:8px;align-items:center;}

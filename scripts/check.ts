@@ -5234,6 +5234,49 @@ section("Scanning a book onto the rack");
 }
 
 /* ---------------------------------------------------------
+   The employee centre.
+
+   A clerk sees three screens, and this is the one that tells them what
+   to do and lets them say something back. It showed four tasks as four
+   identical rows, so one that was two days overdue looked exactly like
+   one due next week, and the only ranking was the order they happened
+   to be created in.
+--------------------------------------------------------- */
+{
+  const ec = readFileSync(join(findRoot(), "components/modules/InboxModule.tsx"), "utf8");
+
+  /* Late first, then today, then dated, then undated. The date is the
+     only urgent thing on the screen and it was the one thing not shown
+     as urgent. */
+  eq("tasks are ranked by how late they are",
+     /const RANK = \{ late: 0, today: 1, soon: 2, none: 3 \}/.test(ec), true);
+  eq("and overdue is counted where somebody will see it", /const late = sorted\.filter/.test(ec), true);
+  eq("a due date is said in words, not as a date",
+     /return days === 1 \? "tomorrow" : `in \$\{days\} days`/.test(ec), true);
+
+  /* Colour is reserved for it. A screen where everything is coloured
+     ranks nothing. */
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  eq("overdue gets the only red on the screen", /\.ec-task\.u-late\{border-left-color:var\(--red\)/.test(css), true);
+  eq("and today the only gold", /\.ec-task\.u-today\{border-left-color:var\(--gold\)/.test(css), true);
+
+  /* Ticking something off is a tick, and opening a conversation is the
+     whole row — both are what the thing already looks like. */
+  eq("a task is ticked off, not submitted", /className="ec-tick"/.test(ec), true);
+  eq("and a conversation opens by its own row", /<button className=\{`ec-thread/.test(ec), true);
+  eq("an unread one says so without being read",
+     /\.ec-thread\.unread \.ec-dot\{background:var\(--gold\)/.test(css), true);
+
+  /* Two questions, two columns, and on a phone one under the other. */
+  eq("the two halves sit side by side where there is room",
+     /\.ec-cols\{display:grid;grid-template-columns:repeat\(auto-fit,minmax\(330px,1fr\)\)/.test(css), true);
+
+  // Messages read as a conversation, which is what they are.
+  eq("messages are bubbles", /\.msg\{[\s\S]{0,200}border-radius:14px 14px 14px 4px/.test(css), true);
+  eq("and your own are on the other side", /\.msg-mine\{[\s\S]{0,120}margin-left:auto/.test(css), true);
+}
+
+/* ---------------------------------------------------------
    The headers must not forbid what the app does.
 
    Permissions-Policy read `camera=()` — the camera forbidden outright —
