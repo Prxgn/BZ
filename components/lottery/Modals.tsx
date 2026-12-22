@@ -862,12 +862,19 @@ export function AddSettlementModal({ open, onClose }: { open: boolean; onClose: 
  * Changing an existing PIN asks for the old one. An owner who sets a PIN
  * and then leaves the screen unlocked should not find that whoever sits
  * down next can change the number without knowing it.
+ *
+ * Or for the owner's own password, when the old PIN is the thing that was
+ * forgotten. The route has always taken either; this screen only ever asked
+ * for the PIN, so a store that lost it could not set another one without
+ * somebody reaching into the live database by hand.
  */
 function ManagerPinSettings() {
   const { data, actions, role, showToast } = useLottery();
   const [pin, setPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
   const [currentPin, setCurrentPin] = useState("");
+  const [forgot, setForgot] = useState(false);
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
   if (role !== "OWNER") {
@@ -894,13 +901,22 @@ function ManagerPinSettings() {
       showToast("The two PINs don't match.");
       return;
     }
+    if (data.hasManagerPin && forgot && !password) {
+      showToast("Enter the password you sign in with.");
+      return;
+    }
     setBusy(true);
-    const ok = await actions.setManagerPin(pin, data.hasManagerPin ? { currentPin } : {});
+    // One proof or the other, never both: the route looks at currentPin
+    // first, so an empty one sent alongside a good password is a refusal.
+    const proof = !data.hasManagerPin ? {} : forgot ? { password } : { currentPin };
+    const ok = await actions.setManagerPin(pin, proof);
     setBusy(false);
     if (!ok) return;
     setPin("");
     setConfirmPin("");
     setCurrentPin("");
+    setPassword("");
+    setForgot(false);
     showToast(data.hasManagerPin ? "Manager PIN changed" : "Manager PIN set");
   };
 
@@ -913,7 +929,23 @@ function ManagerPinSettings() {
         {!data.hasManagerPin && " Until one is set, no book can be removed at all."}
       </p>
       <div className="form-grid">
-        {data.hasManagerPin && (
+        {data.hasManagerPin && forgot && (
+          <div className="form-field">
+            <label htmlFor="pin-owner-password">Your sign-in password</label>
+            {/* "new-password", though it is not one. A browser that has this
+                login saved ignores "off" and fills the box in by itself, and
+                then anybody at an unlocked screen has proved they are the
+                owner by pressing a button. */}
+            <input
+              id="pin-owner-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+        )}
+        {data.hasManagerPin && !forgot && (
           <div className="form-field">
             <label>Current PIN</label>
             <input
@@ -956,6 +988,22 @@ function ManagerPinSettings() {
       <button className="btn btn-ghost btn-block" disabled={busy} onClick={() => void save()}>
         {busy ? "Saving…" : data.hasManagerPin ? "Change the PIN" : "Set the PIN"}
       </button>
+      {data.hasManagerPin && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-block"
+          disabled={busy}
+          onClick={() => {
+            // Whatever was typed for the other proof goes with it, so a
+            // password never sits in a box nobody can see.
+            setForgot((f) => !f);
+            setCurrentPin("");
+            setPassword("");
+          }}
+        >
+          {forgot ? "Use the current PIN instead" : "Forgot the PIN? Use your password"}
+        </button>
+      )}
     </div>
   );
 }
