@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Overlay } from "./primitives";
 import { useLottery } from "./context";
+import { bookNumberForScan } from "@/lib/lottery/scan/parse";
 import { SCAN_PROFILES } from "@/lib/lottery/scan/profiles";
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
-import { digitsOnly, lottoMoney, nextFreeSlot } from "@/lib/lottery/logic";
+import { bookLabel, digitsOnly, lottoMoney, nextFreeSlot } from "@/lib/lottery/logic";
 
 // Scanning a ticket from a book the app has never seen used to be a dead end:
 // a toast telling you to go find the Receive form. That's the opposite of the
@@ -150,8 +151,11 @@ export function NewBookFromScan({
   const ready = dest !== null && detailsComplete;
 
   // The book number is the pack number — it's what's on the barcode, so it's
-  // what a person can look up later without a decoder ring.
-  const bookNumber = packNo || `${gameNo}-${scan.digits.slice(-6)}`;
+  // what a person can look up later without a decoder ring. The game goes in
+  // front only when another game's book already has that pack number.
+  const bookNumber = packNo
+    ? bookNumberForScan([...data.books, ...data.removedBooks], gameNo, packNo)
+    : `${gameNo}-${scan.digits.slice(-6)}`;
   /* What is standing in the way, named — but only once somebody has
      said where the book is going, because before that nothing is wrong
      yet and marking fields red would be nagging. A destination tapped on
@@ -263,7 +267,7 @@ export function NewBookFromScan({
               {identified && (
                 <div className="scan-book">
                   <span className="scan-book-label">Book</span>
-                  <strong>{`${gameNo}-${bookNumber}`}</strong>
+                  <strong>{bookLabel({ gameNumber: gameNo, bookNumber })}</strong>
                 </div>
               )}
               <div className="findings">
@@ -310,7 +314,7 @@ export function NewBookFromScan({
                   person actually checks against what's in their hand. */}
               <div className="scan-book">
                 <span className="scan-book-label">Book</span>
-                <strong>{gameNo ? `${gameNo}-${bookNumber}` : bookNumber}</strong>
+                <strong>{bookLabel({ gameNumber: gameNo, bookNumber })}</strong>
               </div>
               <div className="scan-id">
                 <span>

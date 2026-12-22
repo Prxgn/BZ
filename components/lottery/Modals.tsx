@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { scanSupport } from "@/lib/lottery/scan/camera";
 import { profileForDigits } from "@/lib/lottery/scan/profiles";
-import { resolveTicketScan } from "@/lib/lottery/scan/parse";
+import { bookNumberForScan, resolveTicketScan, sameGame } from "@/lib/lottery/scan/parse";
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
@@ -64,16 +64,24 @@ export function ReceiveModal({ open, onClose }: { open: boolean; onClose: () => 
       setCameraOpen(false);
       return;
     }
-    if (data.books.some((b) => b.bookNumber === parsed.packNumber ||
-      (b.gameNumber === parsed.gameNumber && b.packNumber === parsed.packNumber))) {
-      showToast(`${parsed.packNumber} is already on file. Scan the next book.`);
+    // The same pack of the same game. A pack number on its own is not enough:
+    // every game numbers its packs from the start.
+    const samePack = (b: { bookNumber: string; gameNumber: string; packNumber: string }) =>
+      (b.packNumber || b.bookNumber) === parsed.packNumber &&
+      (!b.gameNumber || sameGame(b.gameNumber, parsed.gameNumber));
+    if (data.books.some(samePack)) {
+      showToast(`${parsed.gameNumber}-${parsed.packNumber} is already on file. Scan the next book.`);
+      return;
+    }
+    if (data.removedBooks.some(samePack)) {
+      showToast(`${parsed.gameNumber}-${parsed.packNumber} was removed. Put it back from Lottery Office > Recently Removed.`);
       return;
     }
     reset();
     const known = data.games[parsed.gameNumber];
     const game = known ?? lookupPaGame(data.lotteryState, parsed.gameNumber);
     setGameNumber(parsed.gameNumber);
-    setBookNumber(parsed.packNumber);
+    setBookNumber(bookNumberForScan([...data.books, ...data.removedBooks], parsed.gameNumber, parsed.packNumber));
     setScannedPack(parsed.packNumber);
     setGameName(game?.gameName ?? "");
     setPrice(game?.price ? String(game.price) : "");

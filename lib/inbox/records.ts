@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { fmtDate, lottoMoney, money } from "@/lib/lottery/logic";
+import { bookLabel, fmtDate, lottoMoney, money } from "@/lib/lottery/logic";
 
 // Attaching a record to a message.
 //
@@ -76,7 +76,7 @@ export async function attachables(
       });
       return rows.map((b) => ({
         id: b.id,
-        label: b.gameNumber ? `${b.gameNumber}-${b.bookNumber}` : b.bookNumber,
+        label: bookLabel(b),
         sub: `$${b.price} · ${b.gameName || "Untitled"} · ${b.status.toLowerCase()}`,
       }));
     }
@@ -182,7 +182,7 @@ export async function snapshotRecord(
       });
       if (!b) return null;
       const last = b.readings[0];
-      return mk(`Book · ${b.gameNumber ? `${b.gameNumber}-${b.bookNumber}` : b.bookNumber}`, [
+      return mk(`Book · ${bookLabel(b)}`, [
         ["Game", `${b.gameNumber || "—"} ${b.gameName || ""}`.trim()],
         ["Price a ticket", `$${b.price}`],
         ["Tickets in book", String(b.ticketCount)],

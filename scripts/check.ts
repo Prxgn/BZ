@@ -23,7 +23,7 @@ import { instantSalesTodayTotal, startFor, totalDollarsForBooks, vendingBooks } 
 import { parseGameRows } from "../components/lottery/OfficePanels";
 import { PA_GAMES, lookupPaGame } from "../lib/lottery/scan/paGames";
 import { clampToToday, isFutureDate, isTooFarAhead, maxAcceptableDate } from "../lib/lottery/dates";
-import { parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse";
+import { bookNumberForScan, parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse";
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
 import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
@@ -7888,6 +7888,44 @@ section("One way through the day");
   eq("and deleted for good behind the PIN", /actions\.purgeBook\(target\.bookNumber, pin\)/.test(office), true);
 }
 
+/* ---- Two games, one pack number ---- */
+{
+  const root = findRoot();
+  const read = (p: string) => readFileSync(join(root, p), "utf8");
+  const other = { bookNumber: "0010769", gameNumber: "1796", packNumber: "0010769" };
+  const ticket = "1801001076900753"; // game 1801, pack 0010769, ticket 007
+
+  const fresh = resolveTicketScan(ticket, "PA", [other], null, {});
+  eq("a new book is not taken for another game's with the same pack", fresh?.bookNumber, null);
+  eq("it keeps its own game", fresh?.gameNumber, "1801");
+  eq("and its own ticket number", fresh?.ticketNumber, 7);
+
+  const mine = { bookNumber: "1801-0010769", gameNumber: "1801", packNumber: "0010769" };
+  eq("with both on file each scan finds its own book",
+     resolveTicketScan(ticket, "PA", [other, mine], null, {})?.bookNumber, "1801-0010769");
+  eq("a book with no game on file is still found by its pack",
+     resolveTicketScan(ticket, "PA", [{ ...other, gameNumber: "" }], null, {})?.bookNumber, "0010769");
+  eq("and its ticket number stops before the validation digits",
+     resolveTicketScan(ticket, "PA", [{ ...other, gameNumber: "" }], null, {})?.ticketNumber, 7);
+  eq("a game typed without its leading zero is the same game",
+     resolveTicketScan("019900923440011396954702", "NJ", [{ bookNumber: "B", gameNumber: "1990", packNumber: "092344" }], null, {})?.bookNumber, "B");
+
+  eq("a book is filed under its pack number", bookNumberForScan([], "1801", "0010769"), "0010769");
+  eq("unless another game has it", bookNumberForScan([other], "1801", "0010769"), "1801-0010769");
+  eq("the same game's pack is still a duplicate", bookNumberForScan([other], "1796", "0010769"), "0010769");
+  eq("the game is not written twice", bookLabel(mine), "1801-0010769");
+
+  for (const f of ["components/lottery/Modals.tsx", "components/lottery/NewBookFromScan.tsx"]) {
+    eq(`${f} counts removed books as holding their numbers`,
+       /bookNumberForScan\(\[\.\.\.data\.books, \.\.\.data\.removedBooks\]/.test(read(f)), true);
+  }
+  const add = read("app/api/lottery/books/route.ts");
+  eq("a removed book says where it went", /existing\?\.removedAt[^]{0,200}Recently Removed/.test(add), true);
+  const ms = read("components/lottery/LotteryApp.tsx").match(/setToast\(null\), ([^;]+)\);/)?.[1] ?? "0";
+  const shown = (n: number): number => new Function("msg", `return (${ms});`)({ length: n });
+  eq("a long refusal stays up long enough to read", shown(100) >= 6000, true);
+  eq("a short one still gets out of the way", shown(20) <= 3000, true);
+}
 
 console.log(
   failures === 0
