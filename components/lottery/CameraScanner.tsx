@@ -32,6 +32,9 @@ type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
 
 /** Whether a run of digits is a length this store's tickets actually use. */
 type Accepts = (digits: string) => boolean;
+type ScanMode = "lottery" | "retail";
+
+const RETAIL_FORMATS = ["upc_a", "upc_e", "ean_8", "ean_13", "itf", "code_128"];
 
 /**
  * The decoder this browser can give us, behind one signature.
@@ -46,7 +49,7 @@ type Accepts = (digits: string) => boolean;
  * which is normal on most frames, so it is swallowed here rather than left
  * for the caller to guess about.
  */
-async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<FrameDecoder> {
+async function makeDecoder(support: ScanSupport, accepts: Accepts, mode: ScanMode): Promise<FrameDecoder> {
   if (support === "native") {
     const Detector = (
       window as unknown as {
@@ -61,10 +64,14 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<Fram
        every frame rejects, the loop reads that as "nothing in shot", and
        the camera looks like it is simply never finding the barcode. */
     const supported = await Detector.getSupportedFormats?.().catch(() => [] as string[]);
-    const formats = pickNativeFormats(supported ?? [...CAMERA_FORMATS]);
+    const retail = (supported ?? []).filter((f) => RETAIL_FORMATS.includes(f));
+    const formats = mode === "retail"
+      ? (["upc_a", "upc_e", "ean_8", "ean_13"].every((f) => retail.includes(f)) ? retail : null)
+      : pickNativeFormats(supported ?? [...CAMERA_FORMATS]);
     if (formats) {
       const detector = new Detector({ formats });
-      return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
+      return async (video) => (await detector.detect(video)).map((f) => f.rawValue)
+        .filter((raw) => mode !== "retail" || accepts(raw.replace(/[^0-9]/g, "")));
     }
     // Falls through to the library below, which reads ITF everywhere.
   }
@@ -75,7 +82,10 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<Fram
   // The same symbologies the native path asks for, named the way this
   // library names them. Without the list it tries everything, which is
   // slower and more willing to find a barcode that is not there.
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, mode === "retail" ? [
+    BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_8, BarcodeFormat.EAN_13,
+    BarcodeFormat.ITF, BarcodeFormat.CODE_128,
+  ] : [
     BarcodeFormat.ITF,
     BarcodeFormat.CODE_128,
     BarcodeFormat.CODE_39,
@@ -186,7 +196,7 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<Fram
     const best = [...seen.entries()]
       .sort((a, b) => b[0].length - a[0].length || b[1] - a[1])
       .find(([digits]) => digits.length >= MIN_GUESS_DIGITS);
-    return best ? [best[0]] : [];
+    return best && mode !== "retail" ? [best[0]] : [];
   };
 }
 
@@ -197,6 +207,8 @@ export function CameraScanner({
   accepts,
   paused = false,
   hidden = false,
+  title = "Scan a book",
+  mode = "lottery",
 }: {
   open: boolean;
   onScan: (raw: string) => void;
@@ -204,6 +216,8 @@ export function CameraScanner({
   /** Keep the camera stream alive while a scanned book is being reviewed. */
   paused?: boolean;
   hidden?: boolean;
+  title?: string;
+  mode?: ScanMode;
   /* What this store's tickets look like, so the camera is exactly as
      strict about a length as the rest of the app is. Without it a
      truncated read of a tilted ticket is merely unlikely to be taken;
@@ -338,7 +352,7 @@ export function CameraScanner({
         /* Build the decoder before touching the camera. On Safari that means
            fetching one, and asking for the lens first would leave it running
            over a network round trip with nothing reading from it. */
-        const decode = await makeDecoder(support, acceptsRef.current);
+        const decode = await makeDecoder(support, acceptsRef.current, mode);
         if (cancelled) return;
         decoderRef.current = decode;
 
@@ -448,7 +462,7 @@ export function CameraScanner({
       if (timer) clearTimeout(timer);
       stop();
     };
-  }, [open, support, stop, frame]);
+  }, [open, support, stop, frame, mode]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -465,9 +479,9 @@ export function CameraScanner({
   if (!open) return null;
 
   return (
-    <div className="cam-shell" style={hidden ? { display: "none" } : undefined} role="dialog" aria-label="Scan a book with the camera">
+    <div className="cam-shell" style={hidden ? { display: "none" } : undefined} role="dialog" aria-label={`${title} with the camera`}>
       <div className="cam-bar">
-        <span className="cam-title">Scan a book</span>
+        <span className="cam-title">{title}</span>
         <button className="cam-x" onClick={onClose} aria-label="Close the camera">
           ✕
         </button>
