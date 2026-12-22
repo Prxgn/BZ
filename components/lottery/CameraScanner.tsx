@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  CAMERA_FORMATS,
   MIN_GUESS_DIGITS,
   SCAN_ANGLES,
+  formatsFor,
   newGateState,
   offerFrame,
   pickNativeFormats,
   scanSupport,
+  type ScanKind,
   type ScanSupport,
 } from "@/lib/lottery/scan/camera";
 
@@ -46,7 +47,7 @@ type Accepts = (digits: string) => boolean;
  * which is normal on most frames, so it is swallowed here rather than left
  * for the caller to guess about.
  */
-async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<FrameDecoder> {
+async function makeDecoder(support: ScanSupport, accepts: Accepts, kind: ScanKind): Promise<FrameDecoder> {
   if (support === "native") {
     const Detector = (
       window as unknown as {
@@ -61,7 +62,7 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<Fram
        every frame rejects, the loop reads that as "nothing in shot", and
        the camera looks like it is simply never finding the barcode. */
     const supported = await Detector.getSupportedFormats?.().catch(() => [] as string[]);
-    const formats = pickNativeFormats(supported ?? [...CAMERA_FORMATS]);
+    const formats = pickNativeFormats(supported ?? [...formatsFor(kind).all], kind);
     if (formats) {
       const detector = new Detector({ formats });
       return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
@@ -75,13 +76,26 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts): Promise<Fram
   // The same symbologies the native path asks for, named the way this
   // library names them. Without the list it tries everything, which is
   // slower and more willing to find a barcode that is not there.
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-    BarcodeFormat.ITF,
-    BarcodeFormat.CODE_128,
-    BarcodeFormat.CODE_39,
-    BarcodeFormat.CODE_93,
-    BarcodeFormat.CODABAR,
-  ]);
+  /* The symbologies this screen exists to read, named the way this
+     library names them. A lottery book is Interleaved 2 of 5; a tin of
+     beans is UPC-A or EAN-13, which are not on the lottery's list at all
+     — so the price book's camera, given that list, could never have read
+     a single product however well it was held. */
+  const BY_NAME: Record<string, number> = {
+    itf: BarcodeFormat.ITF,
+    code_128: BarcodeFormat.CODE_128,
+    code_39: BarcodeFormat.CODE_39,
+    code_93: BarcodeFormat.CODE_93,
+    codabar: BarcodeFormat.CODABAR,
+    ean_13: BarcodeFormat.EAN_13,
+    ean_8: BarcodeFormat.EAN_8,
+    upc_a: BarcodeFormat.UPC_A,
+    upc_e: BarcodeFormat.UPC_E,
+  };
+  hints.set(
+    DecodeHintType.POSSIBLE_FORMATS,
+    formatsFor(kind).all.map((f) => BY_NAME[f]).filter((v) => v !== undefined)
+  );
   // Worth the cost on a phone held at arm's length over a shelf, and
   // affordable now that it is searching a band rather than a whole frame.
   hints.set(DecodeHintType.TRY_HARDER, true);
@@ -195,6 +209,7 @@ export function CameraScanner({
   onScan,
   onClose,
   accepts,
+  kind = "lottery",
 }: {
   open: boolean;
   onScan: (raw: string) => void;
@@ -204,6 +219,10 @@ export function CameraScanner({
      truncated read of a tilted ticket is merely unlikely to be taken;
      with it, it is the wrong size and cannot be. */
   accepts?: (digits: string) => boolean;
+  /* Which symbologies to look for. A lottery book and a tin of beans are
+     printed in different ones, and a reader told to look for the wrong
+     one cannot read the right one at all. */
+  kind?: ScanKind;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -331,7 +350,7 @@ export function CameraScanner({
         /* Build the decoder before touching the camera. On Safari that means
            fetching one, and asking for the lens first would leave it running
            over a network round trip with nothing reading from it. */
-        const decode = await makeDecoder(support, acceptsRef.current);
+        const decode = await makeDecoder(support, acceptsRef.current, kind);
         if (cancelled) return;
         decoderRef.current = decode;
 
@@ -437,7 +456,7 @@ export function CameraScanner({
       if (timer) clearTimeout(timer);
       stop();
     };
-  }, [open, support, stop, frame]);
+  }, [open, support, stop, frame, kind]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];

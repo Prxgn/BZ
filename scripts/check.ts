@@ -41,7 +41,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
+import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
 import { BarcodeFormat, BinaryBitmap, DecodeHintType, HTMLCanvasElementLuminanceSource, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
@@ -7407,6 +7407,75 @@ section("Reading a barcode out of a frame");
     const sorted = [...SCAN_ANGLES].sort((a, b) => a - b);
     const widest = Math.max(...sorted.map((a, i) => (i === 0 ? a + 180 - sorted[sorted.length - 1] : a - sorted[i - 1])));
     eq(`and no gap wider than the reader tolerates (${widest}\u00b0)`, widest <= 30, true);
+  }
+
+  /* ---- A tin of beans is not a lottery book ----
+
+     The price book's camera was handed the lottery's symbology list —
+     ITF and the code_* family — and a shelf barcode is UPC-A or EAN-13,
+     which are not on it. A reader told to look for ITF cannot read a UPC
+     however well the phone is held, so that camera could never have read
+     a single product. Proven both ways below: the same picture decodes
+     with the product list and does not with the lottery's. */
+  {
+    // UPC-A: guard, six L-coded digits, centre guard, six R-coded, guard.
+    const L = ["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
+    const upcaModules = (digits: string): boolean[] => {
+      const bits: string[] = ["101"];
+      for (let i = 0; i < 6; i++) bits.push(L[Number(digits[i])]);
+      bits.push("01010");
+      // The right half is the complement of the left codes.
+      for (let i = 6; i < 12; i++) bits.push([...L[Number(digits[i])]].map((c) => (c === "1" ? "0" : "1")).join(""));
+      bits.push("101");
+      return [...bits.join("")].map((c) => c === "1");
+    };
+
+    const UPC = "012345678905";
+    const mods = upcaModules(UPC);
+    const SCALE = 3;
+    const bars: boolean[] = [];
+    for (const m of mods) for (let i = 0; i < SCALE; i++) bars.push(m);
+
+    const pic = frame(W, H, bars, H / 2, 220);
+    const withProduct = (px: Int32Array) => {
+      const hints = new Map<DecodeHintType, unknown>();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.UPC_A, BarcodeFormat.EAN_13]);
+      hints.set(DecodeHintType.TRY_HARDER, true);
+      try {
+        return new MultiFormatReader()
+          .decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(px, W, H))), hints as never)
+          .getText();
+      } catch {
+        return null;
+      }
+    };
+
+    eq(`a real UPC-A decodes (${withProduct(pic)})`, withProduct(pic), UPC);
+    // The lottery's own list, on the same picture. This is the bug.
+    eq("and the lottery's symbologies cannot read it at all", read(pic, W, H, null), null);
+
+    /* So the two screens are given different lists, and each one's
+       must-have is its own. */
+    eq("the price book looks for shelf barcodes",
+       formatsFor("product").all.includes("ean_13") && formatsFor("product").all.includes("upc_a"), true);
+    eq("the lottery looks for Interleaved 2 of 5", formatsFor("lottery").required, "itf");
+    eq("and the price book does not demand ITF of a phone", formatsFor("product").required, "ean_13");
+    // A carton in the stockroom is ITF-14 of the same product, so retail
+    // keeps ITF as well — it just no longer depends on it.
+    eq("retail still tries ITF for case codes", formatsFor("product").all.includes("itf"), true);
+
+    /* The native detector is gated on the format that screen needs, not
+       on the other screen's. */
+    eq("a phone that reads EAN-13 but not ITF still scans products",
+       pickNativeFormats(["ean_13", "upc_a"], "product") !== null, true);
+    eq("and is not used for the lottery", pickNativeFormats(["ean_13", "upc_a"], "lottery"), null);
+    eq("a phone that reads only ITF is right for the lottery",
+       pickNativeFormats(["itf"], "lottery"), ["itf"]);
+    eq("and not for products", pickNativeFormats(["itf"], "product"), null);
+
+    // And the price book actually asks for the product list.
+    const sp = readFileSync(join(findRoot(), "components/modules/ScanPrice.tsx"), "utf8");
+    eq("the price book's camera is told it is reading products", /kind="product"/.test(sp), true);
   }
 
   /* And the screen no longer claims otherwise. The dark surround round a
