@@ -6,6 +6,7 @@ import {
   SCAN_ANGLES,
   formatsFor,
   newGateState,
+  pickCamera,
   offerFrame,
   pickNativeFormats,
   scanSupport,
@@ -359,15 +360,53 @@ export function CameraScanner({
         // make the difference between a read and a near miss. Continuous
         // focus because the thing being read is held a hand's width away and
         // a fixed-focus frame of a close barcode is a blur.
-        const stream = await navigator.mediaDevices.getUserMedia({
+        const want = (extra: MediaTrackConstraints): MediaStreamConstraints => ({
           video: {
-            facingMode: { ideal: "environment" },
             width: { ideal: 1920 },
             height: { ideal: 1080 },
             focusMode: { ideal: "continuous" },
+            ...extra,
           } as MediaTrackConstraints,
           audio: false,
         });
+
+        let stream = await navigator.mediaDevices.getUserMedia(
+          want({ facingMode: { ideal: "environment" } })
+        );
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        /* Now pick the lens, which could not be done before.
+ 
+           A laptop has one camera and none of this matters — which is
+           exactly why this worked on a Mac and not on a phone. A phone
+           has three or four, and facingMode does not choose between
+           them: it hands back a virtual device that starts on the
+           ultra-wide and switches lens as the subject moves. The
+           ultra-wide cannot focus as close as anybody holds a ticket, and
+           every switch refocuses, so the frames around it are soft.
+ 
+           Device labels are empty until permission has been granted, so
+           the first stream above is what makes this possible at all. If
+           the browser already gave us the right one, nothing happens. */
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const wanted = pickCamera(devices as unknown as { deviceId: string; kind: string; label: string }[]);
+          const current = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+          if (wanted && wanted !== current) {
+            const better = await navigator.mediaDevices.getUserMedia(want({ deviceId: { exact: wanted } }));
+            // Only once the replacement is actually open, so a refusal
+            // leaves the working camera running rather than none.
+            stream.getTracks().forEach((t) => t.stop());
+            stream = better;
+          }
+        } catch {
+          /* Enumeration refused, or that lens would not open. The stream
+             already in hand is a camera, and a camera that might be the
+             wrong lens beats no camera at all. */
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;

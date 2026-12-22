@@ -113,6 +113,64 @@ export function offerFrame(state: GateState, decoded: string, now: number): Gate
 }
 
 /**
+ * Which of a phone's rear cameras to read a barcode with.
+ *
+ * A laptop has one camera and none of this matters, which is why the
+ * scanner worked on a Mac and not on a phone. A phone has three or four,
+ * and `facingMode: "environment"` does not pick between them — it hands
+ * back whatever the browser considers the back camera, which is usually
+ * a VIRTUAL device that switches lens as the subject moves.
+ *
+ * Both of its habits are fatal here. It starts on the ultra-wide, whose
+ * focus is fixed and whose minimum focus distance is further away than
+ * anybody holds a lottery book — so the barcode is a blur at the distance
+ * it is actually read at. And it changes lens mid-scan, which refocuses,
+ * so the frames either side of the switch are soft. A barcode reader
+ * needs the plain wide camera, held still, and nothing else.
+ *
+ * Labels are the only thing distinguishing them, they differ by platform,
+ * and they are empty until camera permission has been granted — so this
+ * runs after the first stream is open, not before.
+ *
+ * iOS offers "Back Camera" (the single wide lens, what is wanted),
+ * alongside "Back Dual Wide Camera" and "Back Triple Camera" (the
+ * switching ones) and "Back Ultra Wide Camera". Android labels its own
+ * "camera2 0, facing back" and so on, where 0 is conventionally the main
+ * sensor, and newer ones name the lens outright.
+ */
+const BACK = /back|rear|environment|facing back/i;
+/* Lenses that are wrong for a barcode a hand's width away: the ultra-wide
+   cannot focus that close, the telephoto cannot either, and the
+   dual/triple/virtual devices are the ones that switch. "Wide" alone is
+   not here — on iOS the plain back camera is a wide lens and is exactly
+   what is wanted; only "ultra wide" is a problem. */
+const WRONG_LENS = /ultra|telephoto|tele\b|macro|depth|dual|triple|virtual/i;
+
+export function pickCamera(devices: { deviceId: string; kind: string; label: string }[]): string | null {
+  const backs = devices.filter((d) => d.kind === "videoinput" && BACK.test(d.label));
+  if (backs.length === 0) return null;
+
+  // iOS names the one we want exactly, and it is never the right answer
+  // to guess past it.
+  const plain = backs.find((d) => /^back camera$/i.test(d.label.trim()));
+  if (plain) return plain.deviceId;
+
+  /* Drop the lenses we know are wrong, unless that leaves nothing — a
+     phone that only offers an ultra-wide is still better than no
+     camera. */
+  const usable = backs.filter((d) => !WRONG_LENS.test(d.label));
+  const pool = usable.length > 0 ? usable : backs;
+
+  /* Android labels its cameras "camera2 N, facing back" and says nothing
+     about the lens, so the index is all there is: zero is the main
+     sensor by convention, and a convention beats whatever order
+     enumerateDevices happened to return. Unnumbered labels all score the
+     same and a stable sort leaves them in the order given. */
+  const index = (d: { label: string }) => Number(/camera2 (\d+)/i.exec(d.label)?.[1] ?? 99);
+  return [...pool].sort((a, b) => index(a) - index(b))[0].deviceId;
+}
+
+/**
  * Which decoder this browser can offer.
  *
  * `BarcodeDetector` is native, fast and free, and Chrome on Android has it.

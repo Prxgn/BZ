@@ -41,7 +41,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
+import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
 import { BarcodeFormat, BinaryBitmap, DecodeHintType, HTMLCanvasElementLuminanceSource, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
@@ -7407,6 +7407,78 @@ section("Reading a barcode out of a frame");
     const sorted = [...SCAN_ANGLES].sort((a, b) => a - b);
     const widest = Math.max(...sorted.map((a, i) => (i === 0 ? a + 180 - sorted[sorted.length - 1] : a - sorted[i - 1])));
     eq(`and no gap wider than the reader tolerates (${widest}\u00b0)`, widest <= 30, true);
+  }
+
+  /* ---- Which of a phone's cameras ----
+
+     It worked on a Mac and not on a phone, and the reason is that a
+     laptop has one camera. A phone has three or four, and facingMode
+     does not choose between them: it hands back a virtual device that
+     starts on the ultra-wide and switches lens as the subject moves.
+     The ultra-wide cannot focus as close as anybody holds a ticket, and
+     every switch refocuses, so the frames around it are soft.
+
+     Labels are all there is to go on, they differ by platform, and they
+     are empty until permission is granted. Real label sets below. */
+  {
+    const dev = (label: string, deviceId = label) => ({ deviceId, kind: "videoinput", label });
+
+    // iPhone. "Back Camera" is the single wide lens and is the answer;
+    // the dual and triple devices are the ones that switch.
+    const iphone = [
+      dev("Front Camera"),
+      dev("Back Dual Wide Camera"),
+      dev("Back Camera"),
+      dev("Back Ultra Wide Camera"),
+      dev("Back Telephoto Camera"),
+    ];
+    eq("an iPhone gets the plain back camera", pickCamera(iphone), "Back Camera");
+
+    // Named lenses, no plain one: anything but the wrong lens.
+    const named = [dev("Front Camera"), dev("Back Ultra Wide Camera"), dev("Back Wide Camera")];
+    eq("a wide lens is right; only ULTRA wide is not", pickCamera(named), "Back Wide Camera");
+
+    /* Android names them by index and tells us nothing about the lens.
+       Zero is the main sensor by convention, and a convention beats
+       whatever order enumerateDevices happened to return. */
+    const android = [
+      dev("camera2 2, facing back"),
+      dev("camera2 1, facing front"),
+      dev("camera2 0, facing back"),
+    ];
+    eq("an Android falls back to the main sensor", pickCamera(android), "camera2 0, facing back");
+
+    // A laptop: one camera, nothing to choose, say so rather than
+    // forcing a deviceId that would pin the wrong one.
+    eq("a laptop is left alone", pickCamera([dev("FaceTime HD Camera")]), null);
+    eq("and so is a machine with no camera at all", pickCamera([]), null);
+    /* A phone that only offers an ultra-wide still gets a camera. The
+       filter drops lenses we distrust; it must not drop all of them. */
+    eq("an ultra-wide alone is better than nothing",
+       pickCamera([dev("Front Camera"), dev("Back Ultra Wide Camera")]), "Back Ultra Wide Camera");
+
+    // Microphones are not cameras.
+    eq("audio devices are ignored",
+       pickCamera([{ deviceId: "m", kind: "audioinput", label: "Back Camera mic" }]), null);
+
+    /* The switching devices must never be chosen while a real one is
+       there, because choosing one is the whole bug. */
+    for (const bad of ["Back Dual Wide Camera", "Back Triple Camera", "Back Ultra Wide Camera", "Back Telephoto Camera"]) {
+      eq(`${bad} loses to the plain one`,
+         pickCamera([dev(bad), dev("Back Camera")]), "Back Camera");
+    }
+
+    // And the scanner has to actually ask, after permission, since the
+    // labels are empty before it.
+    const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+    eq("the scanner picks a lens once it may read the labels",
+       /enumerateDevices\(\)[\s\S]{0,200}pickCamera\(/.test(cam), true);
+    eq("and pins it, rather than asking for a facing direction again",
+       /deviceId: \{ exact: wanted \}/.test(cam), true);
+    /* A refusal must leave the working camera running. Swapping first
+       and opening second would leave a phone with no camera at all. */
+    eq("the old stream is only dropped once the new one is open",
+       /const better = await navigator\.mediaDevices\.getUserMedia[\s\S]{0,200}stream\.getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\);[\s\S]{0,40}stream = better/.test(cam), true);
   }
 
   /* ---- A tin of beans is not a lottery book ----
