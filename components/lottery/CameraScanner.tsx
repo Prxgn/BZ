@@ -92,6 +92,11 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts, kind: ScanKin
     ean_8: BarcodeFormat.EAN_8,
     upc_a: BarcodeFormat.UPC_A,
     upc_e: BarcodeFormat.UPC_E,
+    /* GS1 DataBar, which is what loose produce, small packs and coupons
+       carry. The browser's own detector has no such format, so these two
+       exist only on this path — which is the point of still having it. */
+    databar: BarcodeFormat.RSS_14,
+    databar_expanded: BarcodeFormat.RSS_EXPANDED,
   };
   hints.set(
     DecodeHintType.POSSIBLE_FORMATS,

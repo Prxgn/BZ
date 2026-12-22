@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { TANK_GRADES } from "@/lib/modules/fuel";
 import { ScanPrice } from "./ScanPrice";
+import { PriceSearch } from "./PriceSearch";
 
 /* ---------------------------------------------------------
    Shifts — cash reconciliation per cashier, per shift.
@@ -471,6 +472,12 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
   /* The table below keeps its own copy of these rows, so a price saved
      through the scan box has to tell it to look again. */
   const [saved, setSaved] = useState(0);
+  /* Three jobs, one screen, and only one of them wanted at a time:
+     pricing what is in your hand, finding one line among thousands, and
+     keeping the list itself. Stacked, they made a page nobody could see
+     the top and bottom of at once. */
+  const [tab, setTab] = useState<"scan" | "search" | "list">("scan");
+  const depts = departments.map((d) => ({ id: String(d.id), name: String(d.name) }));
 
   const margins = items.map((i) => {
     const cost = Number(i.unitCost);
@@ -489,16 +496,39 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
           { label: "Priced below cost", value: String(belowCost), sub: belowCost ? "needs attention" : "none" },
         ]}
       />
-      {/* Before the table, because on a shop floor the item is in your
-          hand and the table is the thing you would rather not open. */}
-      <ScanPrice
-        departments={departments.map((d) => ({ id: String(d.id), name: String(d.name) }))}
-        onToast={onToast}
-        onChanged={() => {
-          void reload();
-          setSaved((n) => n + 1);
-        }}
-      />
+      <div className="pb-tabs">
+        {([
+          ["scan", "Scan & price", "Something in your hand"],
+          ["search", "Search", "Find a line among thousands"],
+          ["list", "All items", "Keep the list itself"],
+        ] as const).map(([id, label, why]) => (
+          <button
+            key={id}
+            className={`pb-tab${tab === id ? " on" : ""}`}
+            onClick={() => setTab(id)}
+            title={why}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Scanning first, because on a shop floor the item is in your hand
+          and the table is the thing you would rather not open. */}
+      {tab === "scan" && (
+        <ScanPrice
+          departments={depts}
+          onToast={onToast}
+          onChanged={() => {
+            void reload();
+            setSaved((n) => n + 1);
+          }}
+        />
+      )}
+
+      {tab === "search" && <PriceSearch departments={depts} onToast={onToast} />}
+
+      {tab === "list" && (
       <CrudPanel
         title="Items"
         endpoint="/api/pricebook/items"
@@ -534,6 +564,7 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
           },
         ]}
       />
+      )}
     </>
   );
 }

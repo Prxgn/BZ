@@ -36,11 +36,32 @@
  */
 export const LOTTERY_FORMATS = ["itf", "code_128", "code_39", "code_93", "codabar"] as const;
 
-/* Retail. EAN-13 and UPC-A are the same number in two renderings and both
-   turn up on a shelf; UPC-E is the compressed one on small packs. ITF
-   stays because a carton in the stockroom is ITF-14 — the case code for
-   the very same product. */
-export const PRODUCT_FORMATS = ["ean_13", "upc_a", "upc_e", "ean_8", "itf", "code_128"] as const;
+/* Retail, and everything a shop actually has on its shelves.
+ 
+   UPC-A and EAN-13 are the same number in two renderings and both turn
+   up; UPC-E is the compressed one on a small pack and EAN-8 the short
+   European equivalent. GS1 DataBar is the one people forget — it is what
+   is on loose produce, on small items with no room for a full barcode,
+   and on coupons, and a reader not told about it walks straight past a
+   whole aisle. ITF-14 and GS1-128 are case codes in the stockroom for the
+   very same products, and Code 39 is what older shelf-label printers put
+   out.
+ 
+   The browser's own detector has no DataBar in its list at all, so those
+   two drop out of the native set on their own and are read by the
+   library instead. Nothing has to know that here: the native path keeps
+   whatever the browser admits to supporting. */
+export const PRODUCT_FORMATS = [
+  "ean_13",
+  "upc_a",
+  "upc_e",
+  "ean_8",
+  "databar",
+  "databar_expanded",
+  "itf",
+  "code_128",
+  "code_39",
+] as const;
 
 /** Kept for callers that predate the split; the lottery is the default. */
 export const CAMERA_FORMATS = LOTTERY_FORMATS;

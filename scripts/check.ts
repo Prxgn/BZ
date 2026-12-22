@@ -7532,9 +7532,28 @@ section("Reading a barcode out of a frame");
        formatsFor("product").all.includes("ean_13") && formatsFor("product").all.includes("upc_a"), true);
     eq("the lottery looks for Interleaved 2 of 5", formatsFor("lottery").required, "itf");
     eq("and the price book does not demand ITF of a phone", formatsFor("product").required, "ean_13");
-    // A carton in the stockroom is ITF-14 of the same product, so retail
-    // keeps ITF as well — it just no longer depends on it.
-    eq("retail still tries ITF for case codes", formatsFor("product").all.includes("itf"), true);
+    /* Everything a shop actually has on its shelves, not just the two
+       obvious ones. DataBar is the one people forget: it is on loose
+       produce, on small packs with no room for a full barcode, and on
+       coupons, and a reader not told about it walks past a whole aisle. */
+    for (const f of ["ean_13", "upc_a", "upc_e", "ean_8", "databar", "databar_expanded", "itf", "code_128", "code_39"]) {
+      eq(`retail reads ${f}`, formatsFor("product").all.includes(f), true);
+    }
+
+    /* The browser's own detector has no DataBar format, so those drop
+       out of the native set by themselves and are read by the library.
+       Nothing has to special-case it — but if the filter ever stopped
+       dropping unknown names, a phone would be handed a format string
+       it does not know. */
+    eq("an unknown format is not asked of the native detector",
+       pickNativeFormats(["ean_13", "upc_a"], "product"), ["ean_13", "upc_a"]);
+
+    /* And the lottery is untouched by all of it. Adding retail formats
+       to the wrong list would slow every ticket scan down hunting for
+       barcodes a lottery book never carries. */
+    eq("the lottery is not asked to look for groceries",
+       formatsFor("lottery").all.some((f) => ["ean_13", "upc_a", "databar"].includes(f)), false);
+    eq("and still leads with its own", formatsFor("lottery").all[0], "itf");
 
     /* The native detector is gated on the format that screen needs, not
        on the other screen's. */

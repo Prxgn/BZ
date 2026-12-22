@@ -3703,3 +3703,59 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .form-field.needs input{border-color:var(--red);background:var(--card);}
 .form-field.needs label{color:var(--red);}
 .needs-note{display:block;font-size:10.5px;font-weight:600;color:var(--red);margin-top:1px;}
+
+/* ---------- The price centre ----------
+
+   Three jobs on one screen — price what is in your hand, find one line
+   among thousands, keep the list — and only ever one of them wanted at a
+   time. Stacked they made a page whose top and bottom could not be seen
+   at once. */
+.pb-tabs{display:flex;gap:4px;margin-bottom:12px;flex-wrap:wrap;}
+.pb-tab{
+  font-size:13px;font-weight:600;color:var(--ink-soft);cursor:pointer;
+  background:transparent;border:1px solid transparent;border-radius:999px;
+  padding:6px 14px;
+}
+.pb-tab:hover{color:var(--ink);}
+.pb-tab.on{background:var(--ink-strong);color:var(--paper);border-color:var(--ink-strong);}
+
+.ps-card{max-width:1100px;}
+.ps-count{font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
+
+/* One row of plain boxes, not a wall of controls. Anything left blank is
+   simply not asked about, so an empty form means "everything". */
+.ps-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;}
+.ps-filters input, .ps-filters select{
+  font-family:var(--sans);font-size:13px;
+  border:1px solid var(--line);border-radius:7px;padding:6px 9px;
+  background:var(--sunken);color:var(--ink);min-width:0;
+}
+.ps-filters input:focus, .ps-filters select:focus{outline:none;border-color:var(--gold);background:var(--card);}
+.ps-wide{flex:1;min-width:180px;}
+.ps-compare{border-top:1px dashed var(--line);padding-top:9px;}
+.ps-cmp{display:flex;align-items:center;gap:6px;}
+.ps-cmp label{font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+.ps-cmp input{width:86px;text-align:right;font-family:var(--mono);}
+.ps-do{
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+  border-top:1px dashed var(--line);padding-top:10px;margin-bottom:10px;
+}
+.ps-do select{
+  font-family:var(--sans);font-size:13px;
+  border:1px solid var(--line);border-radius:7px;padding:6px 9px;
+  background:var(--sunken);color:var(--ink);
+}
+
+/* A long result set scrolls inside its own box, so the filters stay put
+   and the page itself never scrolls sideways. */
+.ps-results{max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:var(--radius);}
+.ps-results table{margin:0;}
+.ps-results thead th{position:sticky;top:0;background:var(--card);z-index:1;}
+.ps-mono{font-family:var(--mono);font-size:12px;}
+.ps-dim{color:var(--ink-soft);}
+.ps-bad td{background:color-mix(in srgb, var(--red) 7%, transparent);}
+.ps-tag{
+  display:inline-block;margin-left:6px;font-size:10px;font-weight:700;
+  text-transform:uppercase;letter-spacing:.04em;color:var(--ink-soft);
+}
+.ps-tag.bad{color:var(--red);}
