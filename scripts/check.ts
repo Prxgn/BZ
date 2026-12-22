@@ -5968,25 +5968,26 @@ section("Fitting the close-out on a screen");
   const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
   const sheet = readFileSync(join(findRoot(), "components/modules/DaySheet.tsx"), "utf8");
 
-  /* The sheet reads across — what came in, where it went — and the two
-     halves are nowhere near the same length. Single file down each one
-     left a column of white half the page tall under the shorter side. */
-  eq("each half packs into sub-columns when there is room",
-     /@container mainarea \(min-width:1040px\)\{\s*\.cs-col\{display:block;columns:2/.test(css), true);
-  eq("the heading belongs to the whole half", /\.cs-colhead\{column-span:all;\}/.test(css), true);
-  // Four grades against four columns of figures do not fit a half-column.
-  eq("and so does anything with its own columns of figures",
-     /\.cs-col \.cs-group\.cs-wide\{column-span:all;\}/.test(css), true);
-  /* It used to need the whole half. Keying the rows by grade CODE, which is
-     what every forecourt reads, bought back the width those four columns of
-     figures needed — so it fits a packed sub-column like everything else. */
+  /* The sheet reads across — what came in, where it went. Each half used
+     to pack itself into two sub-columns above 1040px, to use up the white
+     space under the shorter side. It bought that at a price nobody had
+     measured: four columns of figures across the screen, with nothing
+     marking where IN stopped and OUT began, so the whole band read as one
+     undifferentiated field of numbers.
+
+     White space under the shorter half is not a problem. Not being able
+     to tell the two answers apart is. One column each now, and each half
+     is a panel carrying its own name and its own total. */
+  eq("a half is one column of sections", /\.cs-col\{display:block;columns:2/.test(css), false);
+  eq("and reads as a panel of its own",
+     /\.cs-col\{[\s\S]{0,220}border-radius:var\(--radius\)/.test(css), true);
+
+  /* Keying the fuel rows by grade CODE — which is what every forecourt
+     reads — is what let that section fit beside the others at all, and
+     still keeps it narrow now the halves are single file. */
   eq("fuel rows are keyed by grade code",
      /<label title=\{gradeName\(grade\)\}>\{grade\}<\/label>/.test(sheet), true);
-  eq("so the fuel card no longer spans its half", /className="cs-group cs-wide"/.test(sheet), false);
-  // Columns rather than a grid: a grid lines the rows up, and cards this
-  // uneven would only move the white space rather than remove it.
-  eq("cards are not split down the middle of a column",
-     /\.cs-col \.cs-group\{break-inside:avoid/.test(css), true);
+  eq("and nothing has to span its half any more", /className="cs-group cs-wide"/.test(sheet), false);
 
   /* A close-out is a ledger, not a form. 33px a row put the day over two
      screens; the input carries the height and the row adds almost nothing. */
@@ -6025,7 +6026,16 @@ section("Fitting the close-out on a screen");
   /* The verdict is one strip, not a banner and a bar stacked on it. The two
      of them took the top third of the screen to say "balanced". */
   eq("the progress sits on the verdict strip",
-     /<div className="cs-sides">[^]*?<div className="cs-bar">/.test(sheet), true);
+     /<div className="cs-gap">[^]*?<div className="cs-bar">/.test(sheet), true);
+
+  /* And the strip no longer repeats the two totals. Each half of the
+     sheet carries its own name and figure across the top of it, so the
+     strip's copy was the same number printed twice three inches higher
+     — with the value between the two labels, where which one it
+     belonged to was a guess. */
+  eq("the totals are said once, by the half they belong to",
+     /<div className="cs-sides">/.test(sheet), false);
+  eq("and each half still says its own", (sheet.match(/className="cs-colhead"/g) ?? []).length, 2);
   const heroMax = Number(/\.cs-gap \.v\{[^}]*?font-size:clamp\([^,]+,[^,]+,(\d+)px\)/.exec(css)?.[1] ?? 99);
   eq(`the verdict figure is a figure, not a headline (${heroMax}px)`, heroMax <= 26, true);
 
@@ -6047,9 +6057,16 @@ section("Fitting the close-out on a screen");
   eq(`a half of the sheet fits the two cards it splits into (${halfMin}px)`, halfMin >= 400, true);
   eq("and it is allowed to grow into the room it has",
      /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,1fr\)\)/.test(css), true);
-  // The split is what makes that a requirement rather than a preference.
-  eq("because a half really does split in two",
-     /\.cs-col\{display:block;columns:2/.test(css), true);
+  /* A half used to split into two sub-columns of its own, which put four
+     columns of figures across the screen with nothing marking where what
+     came IN stopped and what went OUT began — four peers read as one
+     undifferentiated field of numbers. One column each now, and the two
+     halves are panels so they look like the two things they are. */
+  eq("a half is no longer split into two more", /\.cs-col\{display:block;columns:2/.test(css), false);
+  eq("and a half looks like a panel",
+     /\.cs-col\{[\s\S]{0,200}border:1px solid var\(--line\)/.test(css), true);
+  eq("with its name and its own total on one line",
+     /\.cs-colhead\{[\s\S]{0,200}justify-content:space-between/.test(css), true);
   // The purchase form had the same problem: three number columns a foot
   // from the department they belong to.
   const buyMax = Number(/\.buy-card\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);

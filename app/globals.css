@@ -2878,14 +2878,27 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    at 300px once capped the CARDS at about 146px, and every label in the
    sheet wrapped onto three lines. */
 .cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:6px;align-items:start;}
-.cs-col{display:flex;flex-direction:column;gap:5px;min-width:0;}
+/* A half of the sheet is a panel, because it is one of the two answers
+   the close-out gives and it was previously indistinguishable from the
+   column beside it. */
+.cs-col{
+  display:flex;flex-direction:column;gap:5px;min-width:0;
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  padding:12px 14px 10px;
+}
+/* The half's own name and its own total, on one line and plainly
+   together. Laid across the top of the sheet they read as
+   "TOTAL IN  $0.00  TOTAL OUT  $0.00", and which figure belonged to
+   which label was a guess. */
 .cs-colhead{
   display:flex;align-items:baseline;justify-content:space-between;gap:10px;
-  font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--ink-soft);
-  padding-bottom:5px;border-bottom:2px solid var(--line);margin:0;
+  font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);
+  padding-bottom:7px;margin:0 0 4px;border-bottom:2px solid var(--ink-strong);
 }
 .cs-colhead span{
-  font-family:var(--mono);font-size:15px;font-weight:800;letter-spacing:-.6px;
+  font-family:var(--mono);font-size:17px;font-weight:800;letter-spacing:-.6px;
   text-transform:none;color:var(--ink-strong);font-variant-numeric:tabular-nums;
 }
 
@@ -2894,13 +2907,19 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    modelled on draws no boxes at all — a bold heading, a hairline under it,
    then rows — and reads far quieter for it. The card is kept only where a
    thing genuinely is a separate object: the counting cards at the bottom. */
-.cs-group{background:transparent;border:0;border-radius:0;padding:0 2px 2px;}
+.cs-group{background:transparent;border:0;border-radius:0;padding:0 0 2px;margin-top:9px;}
+.cs-group:first-of-type{margin-top:2px;}
 .cs-grouphead{
   border-bottom:1px solid var(--line);
   padding-bottom:2px;margin-bottom:3px;
 }
 .cs-grouphead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
-.cs-grouphead .t{font-size:13px;font-weight:800;letter-spacing:-.2px;}
+/* A section's name has to win against the twenty figures under it, or
+   Sales, Lottery and Fuel read as three more rows of the same list. */
+.cs-grouphead .t{
+  font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--ink-soft);
+}
 .cs-grouphead .a{font-family:var(--mono);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
 /* The section blurb earns its line once, under the heading, and then gets
    out of the way — it is orientation, not instruction. */
@@ -3024,14 +3043,14 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    rather than a grid because a grid lines the rows up, and cards this
    uneven would just move the white space rather than remove it.
 --------------------------------------------------------- */
-@container mainarea (min-width:1040px){
-  .cs-col{display:block;columns:2;column-gap:8px;}
-  .cs-col .cs-group{break-inside:avoid;margin-bottom:6px;}
-  /* The heading belongs to the whole half, not to its first column. */
-  .cs-colhead{column-span:all;}
-  /* And so does anything with its own columns of figures to fit. */
-  .cs-col .cs-group.cs-wide{column-span:all;}
-}
+/* The halves used to split into two sub-columns each above 1040px, which
+   put four columns of figures across the screen with nothing marking
+   where what came IN stopped and what went OUT began. Four peers, read
+   as one undifferentiated field of numbers.
+
+   They are one column each now. The sheet is taller and still fits a
+   screen, and the two questions it answers are finally two things to
+   look at instead of four. */
 
 /* ---------------------------------------------------------
    HOW THE PANELS SIT

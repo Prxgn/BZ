@@ -405,16 +405,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 : "The day took more than has been accounted for."}
           </span>
         </div>
-        <div className="cs-sides">
-          <div className="cs-side">
-            <span className="k">Total in</span>
-            <span className="v">{money(totalIn)}</span>
-          </div>
-          <div className="cs-side">
-            <span className="k">Total out</span>
-            <span className="v">{money(totalOut)}</span>
-          </div>
-        </div>
+        {/* The two totals used to be repeated here. Each half of the
+            sheet now carries its own name and its own figure across the
+            top of it, so saying them again three inches above was the
+            same number printed twice — and the strip's version put the
+            value between the two labels, where which one it belonged to
+            was a guess. */}
         {/* The progress and the way into editing live on the same strip as
             the verdict rather than on a second one under it. Two full-width
             bars above the figures cost a third of the screen between them
