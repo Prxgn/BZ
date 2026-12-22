@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { serializeBook } from "@/lib/lottery/serialize";
+import { paArtwork } from "@/lib/lottery/scan/paArtwork";
 
 // Receive a new book into the Safe — mirrors submitReceive() from
 // ticketledger_1.html, including "learn this game" behavior.
@@ -95,16 +96,36 @@ export async function POST(request: Request) {
   });
 
   if (gameNumber) {
+    /* The ticket's own picture, for the board above the counter.
+ 
+       Nothing used to set this except a one-off backfill script somebody
+       had to remember to run, so the only store with artwork was the one
+       it had been run against — and even there, every game learned
+       afterwards came up blank. A picture that depends on a script being
+       re-run is a picture that is wrong by default.
+ 
+       Only Pennsylvania has a published artwork list here, and the route
+       that serves it refuses anything else, so filing a URL for another
+       state would put a broken image on a customer-facing screen. */
+    const store = await prisma.store.findUnique({
+      where: { id: session.storeId },
+      select: { lotteryState: true },
+    });
+    const art = store?.lotteryState === "PA" ? paArtwork(gameNumber) : null;
+
     // Create the catalog entry the first time a game is seen; after that only
     // fill in blanks. Never overwrite a price or size that is already on
     // record — see the check above for why.
     await prisma.game.upsert({
       where: { storeId_gameNumber: { storeId: session.storeId, gameNumber } },
-      create: { storeId: session.storeId, gameNumber, gameName, price, ticketCount },
+      create: { storeId: session.storeId, gameNumber, gameName, price, ticketCount, ...(art ? { imageUrl: art } : {}) },
       update: {
         ...(known?.gameName ? {} : { gameName }),
         ...(known && known.price > 0 ? {} : { price }),
         ...(known && known.ticketCount > 0 ? {} : { ticketCount }),
+        // Filled in if it is missing, never replaced: a store that has
+        // set its own picture keeps it.
+        ...(known?.imageUrl || !art ? {} : { imageUrl: art }),
       },
     });
   }

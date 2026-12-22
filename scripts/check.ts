@@ -7478,6 +7478,34 @@ section("Reading a barcode out of a frame");
     eq("the price book's camera is told it is reading products", /kind="product"/.test(sp), true);
   }
 
+  /* ---- The board's pictures have to appear by themselves ----
+
+     Game.imageUrl was written by exactly one thing: a backfill script
+     somebody had to remember to run. So the only store with artwork was
+     the one it had been run against, and even there every game learned
+     afterwards came up blank. A picture that depends on a script being
+     re-run is a picture that is wrong by default. */
+  {
+    const route = readFileSync(join(findRoot(), "app/api/lottery/books/route.ts"), "utf8");
+    eq("a game learns its own picture when it is first seen",
+       /create: \{ storeId: session\.storeId, gameNumber, gameName, price, ticketCount, \.\.\.\(art \? \{ imageUrl: art \} : \{\}\) \}/.test(route), true);
+    eq("and a game already on file has the gap filled",
+       /\.\.\.\(known\?\.imageUrl \|\| !art \? \{\} : \{ imageUrl: art \}\)/.test(route), true);
+
+    /* Only Pennsylvania has a published list here, and the route that
+       serves the picture refuses every other state — so filing a URL for
+       one of those would hang a broken image on a screen a customer is
+       standing in front of. */
+    eq("only a Pennsylvania store gets one",
+       /store\?\.lotteryState === "PA" \? paArtwork\(gameNumber\) : null/.test(route), true);
+
+    // And the thing it files is this app's own address, not the lottery's,
+    // because img-src is 'self' and a shop network may not reach them.
+    eq("the picture is served from this app", paArtwork("1807"), "/api/lottery/art/1807");
+    eq("a game with no artwork files nothing", paArtwork("0000"), null);
+    eq("and neither does an empty game number", paArtwork(""), null);
+  }
+
   /* And the screen no longer claims otherwise. The dark surround round a
      box said, truthfully at the time, that only what was inside it was
      read; keeping it while reading everything would be the same lie the
