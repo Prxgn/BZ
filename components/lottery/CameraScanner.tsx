@@ -218,6 +218,7 @@ export function CameraScanner({
   kind = "lottery",
   paused = false,
   hidden = false,
+  title = "Scan a book",
 }: {
   open: boolean;
   onScan: (raw: string) => void;
@@ -225,6 +226,7 @@ export function CameraScanner({
   /** Keep the camera stream alive while a scanned book is being reviewed. */
   paused?: boolean;
   hidden?: boolean;
+  title?: string;
   /* What this store's tickets look like, so the camera is exactly as
      strict about a length as the rest of the app is. Without it a
      truncated read of a tilted ticket is merely unlikely to be taken;
@@ -528,9 +530,9 @@ export function CameraScanner({
   if (!open) return null;
 
   return (
-    <div className="cam-shell" style={hidden ? { display: "none" } : undefined} role="dialog" aria-label="Scan a book with the camera">
+    <div className="cam-shell" style={hidden ? { display: "none" } : undefined} role="dialog" aria-label={`${title} with the camera`}>
       <div className="cam-bar">
-        <span className="cam-title">Scan a book</span>
+        <span className="cam-title">{title}</span>
         <button className="cam-x" onClick={onClose} aria-label="Close the camera">
           ✕
         </button>

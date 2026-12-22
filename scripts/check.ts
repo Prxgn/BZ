@@ -6720,6 +6720,23 @@ section("Taking a book out of the system");
   eq("only an owner may set the PIN", /requireOwner\(request\)/.test(pinRoute), true);
   eq("changing it needs the old one or a password", /provePermission\(/.test(pinRoute), true);
 
+  // The route took a password from the start and the screen never offered it,
+  // so a store that forgot its PIN was locked out of changing it by a form.
+  {
+    const modals = readFileSync(join(root, "components/lottery/Modals.tsx"), "utf8");
+    const settings = modals.slice(modals.indexOf("function ManagerPinSettings"), modals.indexOf("export function StoreSettingsModal"));
+    const sent = settings.match(/const proof = ([^;]+);/)?.[1] ?? "";
+    const proofFor = (hasManagerPin: boolean, forgot: boolean): string =>
+      sent ? JSON.stringify(new Function("data", "forgot", "password", "currentPin", `return (${sent});`)({ hasManagerPin }, forgot, "pw", "9")) : "nothing";
+    eq("a forgotten PIN can be replaced with the owner's password", proofFor(true, true), '{"password":"pw"}');
+    eq("a remembered one still goes as the PIN", proofFor(true, false), '{"currentPin":"9"}');
+    eq("a first PIN needs neither", proofFor(false, false), "{}");
+    eq("and the proof is what is actually sent", /setManagerPin\(pin, proof\)/.test(settings), true);
+    eq("the screen has a way to say it was forgotten", /setForgot\(\(?\w+\)? => !\w+\)/.test(settings), true);
+    const box = settings.match(/<input[^>]*?value=\{password\}/)?.[0] ?? "";
+    eq("a saved login is not filled in as the proof", /type="password"/.test(box) && /autoComplete="new-password"/.test(box), true);
+  }
+
   // Stored the way a password is stored. Nothing in the database, a backup
   // or a response can be read back into the digits somebody types.
   eq("the PIN is hashed, not kept", /hashPassword\(pin\)/.test(pinLib), true);
