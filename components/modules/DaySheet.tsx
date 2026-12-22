@@ -428,7 +428,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       {/* Left is what the day produced, right is what can be shown for it.
           Reading across the two is the reconciliation. */}
       <div className="cs-flow">
-        <section className="cs-col">
+        <section className="cs-col cs-in">
           <h2 className="cs-colhead">
             Total in <span>{money(totalIn)}</span>
           </h2>
@@ -553,7 +553,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           </div>
         </section>
 
-        <section className="cs-col">
+        <section className="cs-col cs-out">
           <h2 className="cs-colhead">
             Total out <span>{money(totalOut)}</span>
           </h2>

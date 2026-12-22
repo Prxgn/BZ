@@ -5979,8 +5979,23 @@ section("Fitting the close-out on a screen");
      to tell the two answers apart is. One column each now, and each half
      is a panel carrying its own name and its own total. */
   eq("a half is one column of sections", /\.cs-col\{display:block;columns:2/.test(css), false);
-  eq("and reads as a panel of its own",
-     /\.cs-col\{[\s\S]{0,220}border-radius:var\(--radius\)/.test(css), true);
+  /* Marked out by colour rather than by a box. A blue heading and a red
+     one are told apart from across the room; two identical grey boxes
+     are not, and the boxes cost a border round everything. */
+  eq("the halves are told apart by colour", /\.cs-in \.cs-colhead span\{color:var\(--money-in\)/.test(css), true);
+  eq("and the other one by the other colour", /\.cs-out \.cs-colhead span\{color:var\(--money-out\)/.test(css), true);
+  eq("with a rule between them, not a box", /\.cs-col \+ \.cs-col\{border-left:1px solid/.test(css), true);
+
+  /* Section totals carry the direction too, because that is what a
+     person reads from a distance. Line items do not: a column where
+     every number is coloured is a column where none of them stands
+     out. */
+  eq("section totals carry the direction", /\.cs-in \.cs-grouphead \.a\{color:var\(--money-in\)/.test(css), true);
+  eq("and the figures the app works out get their own colour",
+     /\.cs-verdict\.short \.cs-gap \.v\{color:var\(--money-out\)/.test(css), true);
+  // Both themes, or the colour is unreadable on one of them.
+  eq("money colours are defined for the dark theme too",
+     (css.match(/--money-in:/g) ?? []).length, 2);
 
   /* Keying the fuel rows by grade CODE — which is what every forecourt
      reads — is what let that section fit beside the others at all, and
@@ -6063,8 +6078,6 @@ section("Fitting the close-out on a screen");
      undifferentiated field of numbers. One column each now, and the two
      halves are panels so they look like the two things they are. */
   eq("a half is no longer split into two more", /\.cs-col\{display:block;columns:2/.test(css), false);
-  eq("and a half looks like a panel",
-     /\.cs-col\{[\s\S]{0,200}border:1px solid var\(--line\)/.test(css), true);
   eq("with its name and its own total on one line",
      /\.cs-colhead\{[\s\S]{0,200}justify-content:space-between/.test(css), true);
   // The purchase form had the same problem: three number columns a foot
