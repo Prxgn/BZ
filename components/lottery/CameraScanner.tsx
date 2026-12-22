@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  CAMERA_FORMATS,
   MIN_GUESS_DIGITS,
   SCAN_ANGLES,
+  formatsFor,
   newGateState,
+  pickCamera,
   offerFrame,
   pickNativeFormats,
   scanSupport,
+  type ScanKind,
   type ScanSupport,
 } from "@/lib/lottery/scan/camera";
 
@@ -32,9 +34,6 @@ type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
 
 /** Whether a run of digits is a length this store's tickets actually use. */
 type Accepts = (digits: string) => boolean;
-type ScanMode = "lottery" | "retail";
-
-const RETAIL_FORMATS = ["upc_a", "upc_e", "ean_8", "ean_13", "itf", "code_128"];
 
 /**
  * The decoder this browser can give us, behind one signature.
@@ -49,7 +48,7 @@ const RETAIL_FORMATS = ["upc_a", "upc_e", "ean_8", "ean_13", "itf", "code_128"];
  * which is normal on most frames, so it is swallowed here rather than left
  * for the caller to guess about.
  */
-async function makeDecoder(support: ScanSupport, accepts: Accepts, mode: ScanMode): Promise<FrameDecoder> {
+async function makeDecoder(support: ScanSupport, accepts: Accepts, kind: ScanKind): Promise<FrameDecoder> {
   if (support === "native") {
     const Detector = (
       window as unknown as {
@@ -64,14 +63,10 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts, mode: ScanMod
        every frame rejects, the loop reads that as "nothing in shot", and
        the camera looks like it is simply never finding the barcode. */
     const supported = await Detector.getSupportedFormats?.().catch(() => [] as string[]);
-    const retail = (supported ?? []).filter((f) => RETAIL_FORMATS.includes(f));
-    const formats = mode === "retail"
-      ? (["upc_a", "upc_e", "ean_8", "ean_13"].every((f) => retail.includes(f)) ? retail : null)
-      : pickNativeFormats(supported ?? [...CAMERA_FORMATS]);
+    const formats = pickNativeFormats(supported ?? [...formatsFor(kind).all], kind);
     if (formats) {
       const detector = new Detector({ formats });
-      return async (video) => (await detector.detect(video)).map((f) => f.rawValue)
-        .filter((raw) => mode !== "retail" || accepts(raw.replace(/[^0-9]/g, "")));
+      return async (video) => (await detector.detect(video)).map((f) => f.rawValue);
     }
     // Falls through to the library below, which reads ITF everywhere.
   }
@@ -82,16 +77,31 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts, mode: ScanMod
   // The same symbologies the native path asks for, named the way this
   // library names them. Without the list it tries everything, which is
   // slower and more willing to find a barcode that is not there.
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, mode === "retail" ? [
-    BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_8, BarcodeFormat.EAN_13,
-    BarcodeFormat.ITF, BarcodeFormat.CODE_128,
-  ] : [
-    BarcodeFormat.ITF,
-    BarcodeFormat.CODE_128,
-    BarcodeFormat.CODE_39,
-    BarcodeFormat.CODE_93,
-    BarcodeFormat.CODABAR,
-  ]);
+  /* The symbologies this screen exists to read, named the way this
+     library names them. A lottery book is Interleaved 2 of 5; a tin of
+     beans is UPC-A or EAN-13, which are not on the lottery's list at all
+     — so the price book's camera, given that list, could never have read
+     a single product however well it was held. */
+  const BY_NAME: Record<string, number> = {
+    itf: BarcodeFormat.ITF,
+    code_128: BarcodeFormat.CODE_128,
+    code_39: BarcodeFormat.CODE_39,
+    code_93: BarcodeFormat.CODE_93,
+    codabar: BarcodeFormat.CODABAR,
+    ean_13: BarcodeFormat.EAN_13,
+    ean_8: BarcodeFormat.EAN_8,
+    upc_a: BarcodeFormat.UPC_A,
+    upc_e: BarcodeFormat.UPC_E,
+    /* GS1 DataBar, which is what loose produce, small packs and coupons
+       carry. The browser's own detector has no such format, so these two
+       exist only on this path — which is the point of still having it. */
+    databar: BarcodeFormat.RSS_14,
+    databar_expanded: BarcodeFormat.RSS_EXPANDED,
+  };
+  hints.set(
+    DecodeHintType.POSSIBLE_FORMATS,
+    formatsFor(kind).all.map((f) => BY_NAME[f]).filter((v) => v !== undefined)
+  );
   // Worth the cost on a phone held at arm's length over a shelf, and
   // affordable now that it is searching a band rather than a whole frame.
   hints.set(DecodeHintType.TRY_HARDER, true);
@@ -196,7 +206,7 @@ async function makeDecoder(support: ScanSupport, accepts: Accepts, mode: ScanMod
     const best = [...seen.entries()]
       .sort((a, b) => b[0].length - a[0].length || b[1] - a[1])
       .find(([digits]) => digits.length >= MIN_GUESS_DIGITS);
-    return best && mode !== "retail" ? [best[0]] : [];
+    return best ? [best[0]] : [];
   };
 }
 
@@ -205,10 +215,10 @@ export function CameraScanner({
   onScan,
   onClose,
   accepts,
+  kind = "lottery",
   paused = false,
   hidden = false,
   title = "Scan a book",
-  mode = "lottery",
 }: {
   open: boolean;
   onScan: (raw: string) => void;
@@ -217,12 +227,15 @@ export function CameraScanner({
   paused?: boolean;
   hidden?: boolean;
   title?: string;
-  mode?: ScanMode;
   /* What this store's tickets look like, so the camera is exactly as
      strict about a length as the rest of the app is. Without it a
      truncated read of a tilted ticket is merely unlikely to be taken;
      with it, it is the wrong size and cannot be. */
   accepts?: (digits: string) => boolean;
+  /* Which symbologies to look for. A lottery book and a tin of beans are
+     printed in different ones, and a reader told to look for the wrong
+     one cannot read the right one at all. */
+  kind?: ScanKind;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -352,7 +365,7 @@ export function CameraScanner({
         /* Build the decoder before touching the camera. On Safari that means
            fetching one, and asking for the lens first would leave it running
            over a network round trip with nothing reading from it. */
-        const decode = await makeDecoder(support, acceptsRef.current, mode);
+        const decode = await makeDecoder(support, acceptsRef.current, kind);
         if (cancelled) return;
         decoderRef.current = decode;
 
@@ -361,15 +374,53 @@ export function CameraScanner({
         // make the difference between a read and a near miss. Continuous
         // focus because the thing being read is held a hand's width away and
         // a fixed-focus frame of a close barcode is a blur.
-        const stream = await navigator.mediaDevices.getUserMedia({
+        const want = (extra: MediaTrackConstraints): MediaStreamConstraints => ({
           video: {
-            facingMode: { ideal: "environment" },
             width: { ideal: 1920 },
             height: { ideal: 1080 },
             focusMode: { ideal: "continuous" },
+            ...extra,
           } as MediaTrackConstraints,
           audio: false,
         });
+
+        let stream = await navigator.mediaDevices.getUserMedia(
+          want({ facingMode: { ideal: "environment" } })
+        );
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        /* Now pick the lens, which could not be done before.
+ 
+           A laptop has one camera and none of this matters — which is
+           exactly why this worked on a Mac and not on a phone. A phone
+           has three or four, and facingMode does not choose between
+           them: it hands back a virtual device that starts on the
+           ultra-wide and switches lens as the subject moves. The
+           ultra-wide cannot focus as close as anybody holds a ticket, and
+           every switch refocuses, so the frames around it are soft.
+ 
+           Device labels are empty until permission has been granted, so
+           the first stream above is what makes this possible at all. If
+           the browser already gave us the right one, nothing happens. */
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const wanted = pickCamera(devices as unknown as { deviceId: string; kind: string; label: string }[]);
+          const current = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+          if (wanted && wanted !== current) {
+            const better = await navigator.mediaDevices.getUserMedia(want({ deviceId: { exact: wanted } }));
+            // Only once the replacement is actually open, so a refusal
+            // leaves the working camera running rather than none.
+            stream.getTracks().forEach((t) => t.stop());
+            stream = better;
+          }
+        } catch {
+          /* Enumeration refused, or that lens would not open. The stream
+             already in hand is a camera, and a camera that might be the
+             wrong lens beats no camera at all. */
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -462,7 +513,7 @@ export function CameraScanner({
       if (timer) clearTimeout(timer);
       stop();
     };
-  }, [open, support, stop, frame, mode]);
+  }, [open, support, stop, frame, kind]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];

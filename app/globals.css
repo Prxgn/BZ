@@ -36,6 +36,13 @@
      the navy chrome. Identical value here, so light is unchanged. */
   --gold-bg:#FBF2DF;
   --red:#C0453B;
+  /* Money has a direction, and the sheet reads far faster when it is
+     coloured by it: what came in, what went out, and the figures the
+     app works out from both. Taken from the system this is modelled on,
+     where every figure on the close-out carries its direction. */
+  --money-in:#1F7BC4;
+  --money-out:#C0453B;
+  --money-calc:#B07D1A;
   /* The background role of --red, split out for the same reason as
      --ink-strong: white sits on it, so it must stay dark while the text
      role lightens. Identical value here. */
@@ -2098,17 +2105,29 @@ tr.row-soldout .book-cell{opacity:.75;}
 .record-picker-head .close-x{background:none;border:none;cursor:pointer;font-size:12px;color:var(--ink-soft);}
 
 /* ---- messages ---- */
-.msg-list{display:flex;flex-direction:column;gap:10px;margin:10px 0;}
+.msg-list{display:flex;flex-direction:column;gap:12px;margin:12px 0;}
+/* Bubbles, because that is what a conversation looks like everywhere
+   else a person has ever had one. The corner nearest the sender is
+   squared off so which side a message is on is legible at a glance,
+   without reading the name above it. */
 .msg{
-  border:1px solid var(--line);border-radius:var(--radius);
-  padding:9px 11px;background:var(--card);
+  max-width:min(560px,86%);
+  border:1px solid var(--line);
+  border-radius:14px 14px 14px 4px;
+  padding:9px 12px;background:var(--card);
 }
-/* Your own messages sit to the right, the way every messaging app people
-   already use puts them. */
-.msg-mine{background:var(--gold-bg);border-color:var(--gold);margin-left:auto;}
-.msg{max-width:min(560px,100%);}
-.msg-head{display:flex;justify-content:space-between;gap:10px;font-size:10.5px;color:var(--ink-soft);margin-bottom:4px;}
-.msg-body{margin:0;font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;}
+/* Your own sit to the right, the way every messaging app people already
+   use puts them. */
+.msg-mine{
+  background:var(--gold-bg);border-color:var(--gold);
+  margin-left:auto;border-radius:14px 14px 4px 14px;
+}
+.msg-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+  font-size:10.5px;color:var(--ink-soft);margin-bottom:3px;
+}
+.msg-head strong{font-size:11.5px;font-weight:700;color:var(--ink);}
+.msg-body{margin:0;font-size:13.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}
 
 /* ---- attachments ---- */
 .att{display:block;margin-top:8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;text-decoration:none;color:inherit;}
@@ -2667,6 +2686,9 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   --gold-ink:#AEB8C6;
 
   --red:#E8938A;
+  --money-in:#6FB4E8;
+  --money-out:#E8938A;
+  --money-calc:#D9A441;
   --red-bg:#8E2F27;
   --red-soft:#3A1B17;
 
@@ -2866,14 +2888,28 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    at 300px once capped the CARDS at about 146px, and every label in the
    sheet wrapped onto three lines. */
 .cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:6px;align-items:start;}
-.cs-col{display:flex;flex-direction:column;gap:5px;min-width:0;}
+/* A half of the sheet needed marking out, because it was
+   indistinguishable from the column beside it. A box did that, and the
+   colour now does it better — a blue heading and a red one are told
+   apart from across the room, where two identical grey boxes are not.
+   So the box goes: a rule between the halves and nothing else, which is
+   both quieter and what the ledger this is modelled on does. */
+.cs-col{
+  display:flex;flex-direction:column;gap:5px;min-width:0;
+  padding:2px 0 6px;
+}
+.cs-col + .cs-col{border-left:1px solid var(--line);padding-left:20px;}
+/* The half's own name and its own total, on one line and plainly
+   together. Laid across the top of the sheet they read as
+   "TOTAL IN  $0.00  TOTAL OUT  $0.00", and which figure belonged to
+   which label was a guess. */
 .cs-colhead{
   display:flex;align-items:baseline;justify-content:space-between;gap:10px;
-  font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--ink-soft);
-  padding-bottom:5px;border-bottom:2px solid var(--line);margin:0;
+  font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);
+  padding-bottom:7px;margin:0 0 4px;border-bottom:2px solid var(--ink-strong);
 }
 .cs-colhead span{
-  font-family:var(--mono);font-size:15px;font-weight:800;letter-spacing:-.6px;
+  font-family:var(--mono);font-size:17px;font-weight:800;letter-spacing:-.6px;
   text-transform:none;color:var(--ink-strong);font-variant-numeric:tabular-nums;
 }
 
@@ -2882,13 +2918,19 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    modelled on draws no boxes at all — a bold heading, a hairline under it,
    then rows — and reads far quieter for it. The card is kept only where a
    thing genuinely is a separate object: the counting cards at the bottom. */
-.cs-group{background:transparent;border:0;border-radius:0;padding:0 2px 2px;}
+.cs-group{background:transparent;border:0;border-radius:0;padding:0 0 2px;margin-top:9px;}
+.cs-group:first-of-type{margin-top:2px;}
 .cs-grouphead{
   border-bottom:1px solid var(--line);
   padding-bottom:2px;margin-bottom:3px;
 }
 .cs-grouphead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
-.cs-grouphead .t{font-size:13px;font-weight:800;letter-spacing:-.2px;}
+/* A section's name has to win against the twenty figures under it, or
+   Sales, Lottery and Fuel read as three more rows of the same list. */
+.cs-grouphead .t{
+  font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--ink-soft);
+}
 .cs-grouphead .a{font-family:var(--mono);font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink-strong);}
 /* The section blurb earns its line once, under the heading, and then gets
    out of the way — it is orientation, not instruction. */
@@ -3012,14 +3054,14 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    rather than a grid because a grid lines the rows up, and cards this
    uneven would just move the white space rather than remove it.
 --------------------------------------------------------- */
-@container mainarea (min-width:1040px){
-  .cs-col{display:block;columns:2;column-gap:8px;}
-  .cs-col .cs-group{break-inside:avoid;margin-bottom:6px;}
-  /* The heading belongs to the whole half, not to its first column. */
-  .cs-colhead{column-span:all;}
-  /* And so does anything with its own columns of figures to fit. */
-  .cs-col .cs-group.cs-wide{column-span:all;}
-}
+/* The halves used to split into two sub-columns each above 1040px, which
+   put four columns of figures across the screen with nothing marking
+   where what came IN stopped and what went OUT began. Four peers, read
+   as one undifferentiated field of numbers.
+
+   They are one column each now. The sheet is taller and still fits a
+   screen, and the two questions it answers are finally two things to
+   look at instead of four. */
 
 /* ---------------------------------------------------------
    HOW THE PANELS SIT
@@ -3703,3 +3745,193 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .form-field.needs input{border-color:var(--red);background:var(--card);}
 .form-field.needs label{color:var(--red);}
 .needs-note{display:block;font-size:10.5px;font-weight:600;color:var(--red);margin-top:1px;}
+
+/* ---------- The price centre ----------
+
+   Three jobs on one screen — price what is in your hand, find one line
+   among thousands, keep the list — and only ever one of them wanted at a
+   time. Stacked they made a page whose top and bottom could not be seen
+   at once. */
+.pb-tabs{display:flex;gap:4px;margin-bottom:12px;flex-wrap:wrap;}
+.pb-tab{
+  font-size:13px;font-weight:600;color:var(--ink-soft);cursor:pointer;
+  background:transparent;border:1px solid transparent;border-radius:999px;
+  padding:6px 14px;
+}
+.pb-tab:hover{color:var(--ink);}
+.pb-tab.on{background:var(--ink-strong);color:var(--paper);border-color:var(--ink-strong);}
+
+.ps-card{max-width:1100px;}
+.ps-count{font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
+
+/* One row of plain boxes, not a wall of controls. Anything left blank is
+   simply not asked about, so an empty form means "everything". */
+.ps-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;}
+.ps-filters input, .ps-filters select{
+  font-family:var(--sans);font-size:13px;
+  border:1px solid var(--line);border-radius:7px;padding:6px 9px;
+  background:var(--sunken);color:var(--ink);min-width:0;
+}
+.ps-filters input:focus, .ps-filters select:focus{outline:none;border-color:var(--gold);background:var(--card);}
+.ps-wide{flex:1;min-width:180px;}
+.ps-compare{border-top:1px dashed var(--line);padding-top:9px;}
+.ps-cmp{display:flex;align-items:center;gap:6px;}
+.ps-cmp label{font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+.ps-cmp input{width:86px;text-align:right;font-family:var(--mono);}
+.ps-do{
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+  border-top:1px dashed var(--line);padding-top:10px;margin-bottom:10px;
+}
+.ps-do select{
+  font-family:var(--sans);font-size:13px;
+  border:1px solid var(--line);border-radius:7px;padding:6px 9px;
+  background:var(--sunken);color:var(--ink);
+}
+
+/* A long result set scrolls inside its own box, so the filters stay put
+   and the page itself never scrolls sideways. */
+.ps-results{max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:var(--radius);}
+.ps-results table{margin:0;}
+.ps-results thead th{position:sticky;top:0;background:var(--card);z-index:1;}
+.ps-mono{font-family:var(--mono);font-size:12px;}
+.ps-dim{color:var(--ink-soft);}
+.ps-bad td{background:color-mix(in srgb, var(--red) 7%, transparent);}
+.ps-tag{
+  display:inline-block;margin-left:6px;font-size:10px;font-weight:700;
+  text-transform:uppercase;letter-spacing:.04em;color:var(--ink-soft);
+}
+.ps-tag.bad{color:var(--red);}
+
+/* ---------- The employee centre ----------
+
+   What somebody coming on shift wants to know is whether anything is
+   waiting for them and whether anyone has said anything. That was two
+   large tiles containing the numbers 4 and 0, then two grey boxes of
+   identical grey rows. The information was all there and none of it was
+   ranked. */
+.ec{display:flex;flex-direction:column;gap:14px;max-width:1180px;}
+
+.ec-head{
+  display:flex;flex-wrap:wrap;gap:8px 22px;align-items:baseline;
+  padding-bottom:10px;border-bottom:1px solid var(--line);
+}
+.ec-sum{font-size:14px;color:var(--ink-soft);}
+.ec-sum strong{font-size:20px;font-weight:800;color:var(--ink-strong);margin-right:5px;letter-spacing:-.02em;}
+.ec-late{
+  margin-left:9px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--red);background:color-mix(in srgb, var(--red) 12%, transparent);
+  border-radius:999px;padding:2px 9px;
+}
+
+/* Two columns of work, side by side, because they are answers to two
+   different questions and neither should push the other down the page. */
+.ec-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;align-items:start;}
+.ec-col{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.ec-colhead{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.ec-colhead h3{
+  margin:0;font-size:11px;font-weight:800;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-soft);
+}
+.ec-empty{font-size:13px;color:var(--ink-soft);margin:2px 0 0;}
+.ec-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;}
+
+/* A task is a thing to tick off, so the tick is the control and the row
+   is the thing — not a line of text with a Save-shaped button beside it. */
+.ec-task{
+  display:flex;gap:11px;align-items:flex-start;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;
+  /* The rail is the only colour on this screen, because the date is the
+     only urgent thing on it. */
+  border-left:3px solid transparent;
+}
+.ec-task.u-late{border-left-color:var(--red);}
+.ec-task.u-today{border-left-color:var(--gold);}
+.ec-tick{
+  flex:none;width:24px;height:24px;margin-top:1px;cursor:pointer;
+  border-radius:50%;border:1.5px solid var(--line);
+  background:transparent;color:transparent;font-size:13px;line-height:1;
+}
+.ec-tick:hover{border-color:var(--green-soft, var(--gold));color:var(--ink-soft);background:var(--sunken);}
+.ec-tick:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.ec-task-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}
+.ec-task-top{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;}
+.ec-task-title{font-size:14px;font-weight:600;color:var(--ink-strong);}
+.ec-task-detail{font-size:12.5px;color:var(--ink);}
+.ec-task-meta{font-size:11px;color:var(--ink-soft);}
+.ec-due{
+  font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--ink-soft);
+}
+.ec-due.u-late{color:var(--red);}
+.ec-due.u-today{color:var(--gold);}
+
+/* A conversation is a thing to open, so the whole row is the button. */
+.ec-thread{
+  display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;cursor:pointer;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;font:inherit;color:inherit;
+}
+.ec-thread:hover{border-color:var(--gold);}
+.ec-thread:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.ec-dot{flex:none;width:7px;height:7px;border-radius:50%;background:transparent;margin-top:7px;}
+.ec-thread.unread .ec-dot{background:var(--gold);}
+.ec-thread.unread .ec-thread-subject{font-weight:800;}
+.ec-thread-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}
+.ec-thread-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
+.ec-thread-subject{font-size:14px;font-weight:600;color:var(--ink-strong);}
+.ec-when{flex:none;font-size:11px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
+.ec-thread-preview{
+  font-size:12.5px;color:var(--ink-soft);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.ec-who{font-weight:700;color:var(--ink);margin-right:5px;}
+.ec-clip{color:var(--ink-soft);}
+.ec-closed{
+  flex:none;align-self:center;font-size:10px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.04em;color:var(--ink-soft);
+}
+
+/* Writing something opens in place at the top of its own column, so the
+   list below slides rather than the whole page jumping. */
+.ec-compose{
+  background:var(--sunken);border:1px solid var(--line);border-radius:12px;
+  padding:12px 13px;display:flex;flex-direction:column;gap:8px;
+}
+.ec-compose .form-field{margin:0;}
+.ec-compose-do{display:flex;gap:8px;align-items:center;}
+
+
+/* ---------- Money has a direction ----------
+
+   Every figure on this sheet is either something that came in or
+   something that went out, and until now they were all the same colour,
+   so telling them apart meant reading the heading above them. Blue in,
+   red out, and the figures the app works out from both in amber — the
+   way the system this is modelled on does it, and the reason that one
+   can be read at a glance.
+
+   Only the TOTALS are coloured, not every line. A column where every
+   number is coloured is a column where none of them stands out; what a
+   person wants from across the room is the section totals and the two
+   big ones at the top. */
+.cs-in .cs-colhead{border-bottom-color:var(--money-in);}
+.cs-in .cs-colhead span{color:var(--money-in);}
+.cs-in .cs-grouphead .a{color:var(--money-in);}
+
+.cs-out .cs-colhead{border-bottom-color:var(--money-out);}
+.cs-out .cs-colhead span{color:var(--money-out);}
+.cs-out .cs-grouphead .a{color:var(--money-out);}
+
+/* The verdict is neither in nor out — it is what the two of them leave
+   over, so it gets the third colour and says which way it fell. */
+.cs-gap .v{color:var(--money-calc);}
+.cs-verdict.balanced .cs-gap .v{color:var(--ink-strong);}
+.cs-verdict.short .cs-gap .v{color:var(--money-out);}
+.cs-verdict.over .cs-gap .v{color:var(--money-calc);}
+.cs-gap .k{
+  background:var(--sunken);border-radius:999px;padding:3px 9px;
+  border:1px solid var(--line);
+}
+.cs-verdict.short .cs-gap .k{color:var(--money-out);border-color:var(--money-out);}
+.cs-verdict.over .cs-gap .k{color:var(--money-calc);border-color:var(--money-calc);}

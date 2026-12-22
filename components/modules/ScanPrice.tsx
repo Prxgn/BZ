@@ -270,6 +270,10 @@ export function ScanPrice({
       <CameraScanner
         open={cameraOpen}
         onClose={() => setCameraOpen(false)}
+        /* Shelf barcodes, not lottery books. Without this the reader is
+           told to look for Interleaved 2 of 5 and cannot see a UPC at
+           all, however well the phone is held. */
+        kind="product"
         /* The lengths a retail barcode comes in. Telling the reader what
            counts lets it stop at the first angle that produces one. */
         accepts={(digits) => digits.length === 8 || (digits.length >= 11 && digits.length <= 14)}

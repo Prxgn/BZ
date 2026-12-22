@@ -41,7 +41,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
-import { MIN_GUESS_DIGITS, newGateState, offerFrame, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
+import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
 import { BarcodeFormat, BinaryBitmap, DecodeHintType, HTMLCanvasElementLuminanceSource, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from "@zxing/library";
 import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/logic";
@@ -5234,6 +5234,49 @@ section("Scanning a book onto the rack");
 }
 
 /* ---------------------------------------------------------
+   The employee centre.
+
+   A clerk sees three screens, and this is the one that tells them what
+   to do and lets them say something back. It showed four tasks as four
+   identical rows, so one that was two days overdue looked exactly like
+   one due next week, and the only ranking was the order they happened
+   to be created in.
+--------------------------------------------------------- */
+{
+  const ec = readFileSync(join(findRoot(), "components/modules/InboxModule.tsx"), "utf8");
+
+  /* Late first, then today, then dated, then undated. The date is the
+     only urgent thing on the screen and it was the one thing not shown
+     as urgent. */
+  eq("tasks are ranked by how late they are",
+     /const RANK = \{ late: 0, today: 1, soon: 2, none: 3 \}/.test(ec), true);
+  eq("and overdue is counted where somebody will see it", /const late = sorted\.filter/.test(ec), true);
+  eq("a due date is said in words, not as a date",
+     /return days === 1 \? "tomorrow" : `in \$\{days\} days`/.test(ec), true);
+
+  /* Colour is reserved for it. A screen where everything is coloured
+     ranks nothing. */
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  eq("overdue gets the only red on the screen", /\.ec-task\.u-late\{border-left-color:var\(--red\)/.test(css), true);
+  eq("and today the only gold", /\.ec-task\.u-today\{border-left-color:var\(--gold\)/.test(css), true);
+
+  /* Ticking something off is a tick, and opening a conversation is the
+     whole row — both are what the thing already looks like. */
+  eq("a task is ticked off, not submitted", /className="ec-tick"/.test(ec), true);
+  eq("and a conversation opens by its own row", /<button className=\{`ec-thread/.test(ec), true);
+  eq("an unread one says so without being read",
+     /\.ec-thread\.unread \.ec-dot\{background:var\(--gold\)/.test(css), true);
+
+  /* Two questions, two columns, and on a phone one under the other. */
+  eq("the two halves sit side by side where there is room",
+     /\.ec-cols\{display:grid;grid-template-columns:repeat\(auto-fit,minmax\(330px,1fr\)\)/.test(css), true);
+
+  // Messages read as a conversation, which is what they are.
+  eq("messages are bubbles", /\.msg\{[\s\S]{0,200}border-radius:14px 14px 14px 4px/.test(css), true);
+  eq("and your own are on the other side", /\.msg-mine\{[\s\S]{0,120}margin-left:auto/.test(css), true);
+}
+
+/* ---------------------------------------------------------
    The headers must not forbid what the app does.
 
    Permissions-Policy read `camera=()` — the camera forbidden outright —
@@ -5925,25 +5968,41 @@ section("Fitting the close-out on a screen");
   const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
   const sheet = readFileSync(join(findRoot(), "components/modules/DaySheet.tsx"), "utf8");
 
-  /* The sheet reads across — what came in, where it went — and the two
-     halves are nowhere near the same length. Single file down each one
-     left a column of white half the page tall under the shorter side. */
-  eq("each half packs into sub-columns when there is room",
-     /@container mainarea \(min-width:1040px\)\{\s*\.cs-col\{display:block;columns:2/.test(css), true);
-  eq("the heading belongs to the whole half", /\.cs-colhead\{column-span:all;\}/.test(css), true);
-  // Four grades against four columns of figures do not fit a half-column.
-  eq("and so does anything with its own columns of figures",
-     /\.cs-col \.cs-group\.cs-wide\{column-span:all;\}/.test(css), true);
-  /* It used to need the whole half. Keying the rows by grade CODE, which is
-     what every forecourt reads, bought back the width those four columns of
-     figures needed — so it fits a packed sub-column like everything else. */
+  /* The sheet reads across — what came in, where it went. Each half used
+     to pack itself into two sub-columns above 1040px, to use up the white
+     space under the shorter side. It bought that at a price nobody had
+     measured: four columns of figures across the screen, with nothing
+     marking where IN stopped and OUT began, so the whole band read as one
+     undifferentiated field of numbers.
+
+     White space under the shorter half is not a problem. Not being able
+     to tell the two answers apart is. One column each now, and each half
+     is a panel carrying its own name and its own total. */
+  eq("a half is one column of sections", /\.cs-col\{display:block;columns:2/.test(css), false);
+  /* Marked out by colour rather than by a box. A blue heading and a red
+     one are told apart from across the room; two identical grey boxes
+     are not, and the boxes cost a border round everything. */
+  eq("the halves are told apart by colour", /\.cs-in \.cs-colhead span\{color:var\(--money-in\)/.test(css), true);
+  eq("and the other one by the other colour", /\.cs-out \.cs-colhead span\{color:var\(--money-out\)/.test(css), true);
+  eq("with a rule between them, not a box", /\.cs-col \+ \.cs-col\{border-left:1px solid/.test(css), true);
+
+  /* Section totals carry the direction too, because that is what a
+     person reads from a distance. Line items do not: a column where
+     every number is coloured is a column where none of them stands
+     out. */
+  eq("section totals carry the direction", /\.cs-in \.cs-grouphead \.a\{color:var\(--money-in\)/.test(css), true);
+  eq("and the figures the app works out get their own colour",
+     /\.cs-verdict\.short \.cs-gap \.v\{color:var\(--money-out\)/.test(css), true);
+  // Both themes, or the colour is unreadable on one of them.
+  eq("money colours are defined for the dark theme too",
+     (css.match(/--money-in:/g) ?? []).length, 2);
+
+  /* Keying the fuel rows by grade CODE — which is what every forecourt
+     reads — is what let that section fit beside the others at all, and
+     still keeps it narrow now the halves are single file. */
   eq("fuel rows are keyed by grade code",
      /<label title=\{gradeName\(grade\)\}>\{grade\}<\/label>/.test(sheet), true);
-  eq("so the fuel card no longer spans its half", /className="cs-group cs-wide"/.test(sheet), false);
-  // Columns rather than a grid: a grid lines the rows up, and cards this
-  // uneven would only move the white space rather than remove it.
-  eq("cards are not split down the middle of a column",
-     /\.cs-col \.cs-group\{break-inside:avoid/.test(css), true);
+  eq("and nothing has to span its half any more", /className="cs-group cs-wide"/.test(sheet), false);
 
   /* A close-out is a ledger, not a form. 33px a row put the day over two
      screens; the input carries the height and the row adds almost nothing. */
@@ -5982,7 +6041,16 @@ section("Fitting the close-out on a screen");
   /* The verdict is one strip, not a banner and a bar stacked on it. The two
      of them took the top third of the screen to say "balanced". */
   eq("the progress sits on the verdict strip",
-     /<div className="cs-sides">[^]*?<div className="cs-bar">/.test(sheet), true);
+     /<div className="cs-gap">[^]*?<div className="cs-bar">/.test(sheet), true);
+
+  /* And the strip no longer repeats the two totals. Each half of the
+     sheet carries its own name and figure across the top of it, so the
+     strip's copy was the same number printed twice three inches higher
+     — with the value between the two labels, where which one it
+     belonged to was a guess. */
+  eq("the totals are said once, by the half they belong to",
+     /<div className="cs-sides">/.test(sheet), false);
+  eq("and each half still says its own", (sheet.match(/className="cs-colhead"/g) ?? []).length, 2);
   const heroMax = Number(/\.cs-gap \.v\{[^}]*?font-size:clamp\([^,]+,[^,]+,(\d+)px\)/.exec(css)?.[1] ?? 99);
   eq(`the verdict figure is a figure, not a headline (${heroMax}px)`, heroMax <= 26, true);
 
@@ -6004,9 +6072,14 @@ section("Fitting the close-out on a screen");
   eq(`a half of the sheet fits the two cards it splits into (${halfMin}px)`, halfMin >= 400, true);
   eq("and it is allowed to grow into the room it has",
      /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,1fr\)\)/.test(css), true);
-  // The split is what makes that a requirement rather than a preference.
-  eq("because a half really does split in two",
-     /\.cs-col\{display:block;columns:2/.test(css), true);
+  /* A half used to split into two sub-columns of its own, which put four
+     columns of figures across the screen with nothing marking where what
+     came IN stopped and what went OUT began — four peers read as one
+     undifferentiated field of numbers. One column each now, and the two
+     halves are panels so they look like the two things they are. */
+  eq("a half is no longer split into two more", /\.cs-col\{display:block;columns:2/.test(css), false);
+  eq("with its name and its own total on one line",
+     /\.cs-colhead\{[\s\S]{0,200}justify-content:space-between/.test(css), true);
   // The purchase form had the same problem: three number columns a foot
   // from the department they belong to.
   const buyMax = Number(/\.buy-card\{max-width:(\d+)px/.exec(css)?.[1] ?? 99999);
@@ -7429,6 +7502,194 @@ section("Reading a barcode out of a frame");
     const sorted = [...SCAN_ANGLES].sort((a, b) => a - b);
     const widest = Math.max(...sorted.map((a, i) => (i === 0 ? a + 180 - sorted[sorted.length - 1] : a - sorted[i - 1])));
     eq(`and no gap wider than the reader tolerates (${widest}\u00b0)`, widest <= 30, true);
+  }
+
+  /* ---- Which of a phone's cameras ----
+
+     It worked on a Mac and not on a phone, and the reason is that a
+     laptop has one camera. A phone has three or four, and facingMode
+     does not choose between them: it hands back a virtual device that
+     starts on the ultra-wide and switches lens as the subject moves.
+     The ultra-wide cannot focus as close as anybody holds a ticket, and
+     every switch refocuses, so the frames around it are soft.
+
+     Labels are all there is to go on, they differ by platform, and they
+     are empty until permission is granted. Real label sets below. */
+  {
+    const dev = (label: string, deviceId = label) => ({ deviceId, kind: "videoinput", label });
+
+    // iPhone. "Back Camera" is the single wide lens and is the answer;
+    // the dual and triple devices are the ones that switch.
+    const iphone = [
+      dev("Front Camera"),
+      dev("Back Dual Wide Camera"),
+      dev("Back Camera"),
+      dev("Back Ultra Wide Camera"),
+      dev("Back Telephoto Camera"),
+    ];
+    eq("an iPhone gets the plain back camera", pickCamera(iphone), "Back Camera");
+
+    // Named lenses, no plain one: anything but the wrong lens.
+    const named = [dev("Front Camera"), dev("Back Ultra Wide Camera"), dev("Back Wide Camera")];
+    eq("a wide lens is right; only ULTRA wide is not", pickCamera(named), "Back Wide Camera");
+
+    /* Android names them by index and tells us nothing about the lens.
+       Zero is the main sensor by convention, and a convention beats
+       whatever order enumerateDevices happened to return. */
+    const android = [
+      dev("camera2 2, facing back"),
+      dev("camera2 1, facing front"),
+      dev("camera2 0, facing back"),
+    ];
+    eq("an Android falls back to the main sensor", pickCamera(android), "camera2 0, facing back");
+
+    // A laptop: one camera, nothing to choose, say so rather than
+    // forcing a deviceId that would pin the wrong one.
+    eq("a laptop is left alone", pickCamera([dev("FaceTime HD Camera")]), null);
+    eq("and so is a machine with no camera at all", pickCamera([]), null);
+    /* A phone that only offers an ultra-wide still gets a camera. The
+       filter drops lenses we distrust; it must not drop all of them. */
+    eq("an ultra-wide alone is better than nothing",
+       pickCamera([dev("Front Camera"), dev("Back Ultra Wide Camera")]), "Back Ultra Wide Camera");
+
+    // Microphones are not cameras.
+    eq("audio devices are ignored",
+       pickCamera([{ deviceId: "m", kind: "audioinput", label: "Back Camera mic" }]), null);
+
+    /* The switching devices must never be chosen while a real one is
+       there, because choosing one is the whole bug. */
+    for (const bad of ["Back Dual Wide Camera", "Back Triple Camera", "Back Ultra Wide Camera", "Back Telephoto Camera"]) {
+      eq(`${bad} loses to the plain one`,
+         pickCamera([dev(bad), dev("Back Camera")]), "Back Camera");
+    }
+
+    // And the scanner has to actually ask, after permission, since the
+    // labels are empty before it.
+    const cam = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
+    eq("the scanner picks a lens once it may read the labels",
+       /enumerateDevices\(\)[\s\S]{0,200}pickCamera\(/.test(cam), true);
+    eq("and pins it, rather than asking for a facing direction again",
+       /deviceId: \{ exact: wanted \}/.test(cam), true);
+    /* A refusal must leave the working camera running. Swapping first
+       and opening second would leave a phone with no camera at all. */
+    eq("the old stream is only dropped once the new one is open",
+       /const better = await navigator\.mediaDevices\.getUserMedia[\s\S]{0,200}stream\.getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\);[\s\S]{0,40}stream = better/.test(cam), true);
+  }
+
+  /* ---- A tin of beans is not a lottery book ----
+
+     The price book's camera was handed the lottery's symbology list —
+     ITF and the code_* family — and a shelf barcode is UPC-A or EAN-13,
+     which are not on it. A reader told to look for ITF cannot read a UPC
+     however well the phone is held, so that camera could never have read
+     a single product. Proven both ways below: the same picture decodes
+     with the product list and does not with the lottery's. */
+  {
+    // UPC-A: guard, six L-coded digits, centre guard, six R-coded, guard.
+    const L = ["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
+    const upcaModules = (digits: string): boolean[] => {
+      const bits: string[] = ["101"];
+      for (let i = 0; i < 6; i++) bits.push(L[Number(digits[i])]);
+      bits.push("01010");
+      // The right half is the complement of the left codes.
+      for (let i = 6; i < 12; i++) bits.push([...L[Number(digits[i])]].map((c) => (c === "1" ? "0" : "1")).join(""));
+      bits.push("101");
+      return [...bits.join("")].map((c) => c === "1");
+    };
+
+    const UPC = "012345678905";
+    const mods = upcaModules(UPC);
+    const SCALE = 3;
+    const bars: boolean[] = [];
+    for (const m of mods) for (let i = 0; i < SCALE; i++) bars.push(m);
+
+    const pic = frame(W, H, bars, H / 2, 220);
+    const withProduct = (px: Int32Array) => {
+      const hints = new Map<DecodeHintType, unknown>();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.UPC_A, BarcodeFormat.EAN_13]);
+      hints.set(DecodeHintType.TRY_HARDER, true);
+      try {
+        return new MultiFormatReader()
+          .decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(px, W, H))), hints as never)
+          .getText();
+      } catch {
+        return null;
+      }
+    };
+
+    eq(`a real UPC-A decodes (${withProduct(pic)})`, withProduct(pic), UPC);
+    // The lottery's own list, on the same picture. This is the bug.
+    eq("and the lottery's symbologies cannot read it at all", read(pic, W, H, null), null);
+
+    /* So the two screens are given different lists, and each one's
+       must-have is its own. */
+    eq("the price book looks for shelf barcodes",
+       formatsFor("product").all.includes("ean_13") && formatsFor("product").all.includes("upc_a"), true);
+    eq("the lottery looks for Interleaved 2 of 5", formatsFor("lottery").required, "itf");
+    eq("and the price book does not demand ITF of a phone", formatsFor("product").required, "ean_13");
+    /* Everything a shop actually has on its shelves, not just the two
+       obvious ones. DataBar is the one people forget: it is on loose
+       produce, on small packs with no room for a full barcode, and on
+       coupons, and a reader not told about it walks past a whole aisle. */
+    for (const f of ["ean_13", "upc_a", "upc_e", "ean_8", "databar", "databar_expanded", "itf", "code_128", "code_39"]) {
+      eq(`retail reads ${f}`, formatsFor("product").all.includes(f), true);
+    }
+
+    /* The browser's own detector has no DataBar format, so those drop
+       out of the native set by themselves and are read by the library.
+       Nothing has to special-case it — but if the filter ever stopped
+       dropping unknown names, a phone would be handed a format string
+       it does not know. */
+    eq("an unknown format is not asked of the native detector",
+       pickNativeFormats(["ean_13", "upc_a"], "product"), ["ean_13", "upc_a"]);
+
+    /* And the lottery is untouched by all of it. Adding retail formats
+       to the wrong list would slow every ticket scan down hunting for
+       barcodes a lottery book never carries. */
+    eq("the lottery is not asked to look for groceries",
+       formatsFor("lottery").all.some((f) => ["ean_13", "upc_a", "databar"].includes(f)), false);
+    eq("and still leads with its own", formatsFor("lottery").all[0], "itf");
+
+    /* The native detector is gated on the format that screen needs, not
+       on the other screen's. */
+    eq("a phone that reads EAN-13 but not ITF still scans products",
+       pickNativeFormats(["ean_13", "upc_a"], "product") !== null, true);
+    eq("and is not used for the lottery", pickNativeFormats(["ean_13", "upc_a"], "lottery"), null);
+    eq("a phone that reads only ITF is right for the lottery",
+       pickNativeFormats(["itf"], "lottery"), ["itf"]);
+    eq("and not for products", pickNativeFormats(["itf"], "product"), null);
+
+    // And the price book actually asks for the product list.
+    const sp = readFileSync(join(findRoot(), "components/modules/ScanPrice.tsx"), "utf8");
+    eq("the price book's camera is told it is reading products", /kind="product"/.test(sp), true);
+  }
+
+  /* ---- The board's pictures have to appear by themselves ----
+
+     Game.imageUrl was written by exactly one thing: a backfill script
+     somebody had to remember to run. So the only store with artwork was
+     the one it had been run against, and even there every game learned
+     afterwards came up blank. A picture that depends on a script being
+     re-run is a picture that is wrong by default. */
+  {
+    const route = readFileSync(join(findRoot(), "app/api/lottery/books/route.ts"), "utf8");
+    eq("a game learns its own picture when it is first seen",
+       /create: \{ storeId: session\.storeId, gameNumber, gameName, price, ticketCount, \.\.\.\(art \? \{ imageUrl: art \} : \{\}\) \}/.test(route), true);
+    eq("and a game already on file has the gap filled",
+       /\.\.\.\(known\?\.imageUrl \|\| !art \? \{\} : \{ imageUrl: art \}\)/.test(route), true);
+
+    /* Only Pennsylvania has a published list here, and the route that
+       serves the picture refuses every other state — so filing a URL for
+       one of those would hang a broken image on a screen a customer is
+       standing in front of. */
+    eq("only a Pennsylvania store gets one",
+       /store\?\.lotteryState === "PA" \? paArtwork\(gameNumber\) : null/.test(route), true);
+
+    // And the thing it files is this app's own address, not the lottery's,
+    // because img-src is 'self' and a shop network may not reach them.
+    eq("the picture is served from this app", paArtwork("1807"), "/api/lottery/art/1807");
+    eq("a game with no artwork files nothing", paArtwork("0000"), null);
+    eq("and neither does an empty game number", paArtwork(""), null);
   }
 
   /* And the screen no longer claims otherwise. The dark surround round a

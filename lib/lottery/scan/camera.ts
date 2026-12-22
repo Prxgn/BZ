@@ -20,8 +20,60 @@
  * a store's inventory is counted in.
  */
 
-/** Symbologies worth trying. Lottery books are ITF; the rest cost nothing. */
-export const CAMERA_FORMATS = ["itf", "code_128", "code_39", "code_93", "codabar"] as const;
+/**
+ * What the camera is looking for, which is not the same in both places it
+ * is used.
+ *
+ * A lottery book is printed in Interleaved 2 of 5. A tin of beans is not —
+ * it carries UPC-A or EAN-13, which are different symbologies entirely. A
+ * reader told to look for ITF cannot read a UPC no matter how well it is
+ * held, and that is not a tuning problem but a flat impossibility: the
+ * price book's camera was given the lottery's list and so could never have
+ * read a single product.
+ *
+ * Each list leads with what that screen actually exists to read, and
+ * carries the others because they cost nothing to try.
+ */
+export const LOTTERY_FORMATS = ["itf", "code_128", "code_39", "code_93", "codabar"] as const;
+
+/* Retail, and everything a shop actually has on its shelves.
+ 
+   UPC-A and EAN-13 are the same number in two renderings and both turn
+   up; UPC-E is the compressed one on a small pack and EAN-8 the short
+   European equivalent. GS1 DataBar is the one people forget — it is what
+   is on loose produce, on small items with no room for a full barcode,
+   and on coupons, and a reader not told about it walks straight past a
+   whole aisle. ITF-14 and GS1-128 are case codes in the stockroom for the
+   very same products, and Code 39 is what older shelf-label printers put
+   out.
+ 
+   The browser's own detector has no DataBar in its list at all, so those
+   two drop out of the native set on their own and are read by the
+   library instead. Nothing has to know that here: the native path keeps
+   whatever the browser admits to supporting. */
+export const PRODUCT_FORMATS = [
+  "ean_13",
+  "upc_a",
+  "upc_e",
+  "ean_8",
+  "databar",
+  "databar_expanded",
+  "itf",
+  "code_128",
+  "code_39",
+] as const;
+
+/** Kept for callers that predate the split; the lottery is the default. */
+export const CAMERA_FORMATS = LOTTERY_FORMATS;
+
+export type ScanKind = "lottery" | "product";
+
+/** The symbologies, and the one that must be there, for each screen. */
+export function formatsFor(kind: ScanKind): { all: readonly string[]; required: string } {
+  return kind === "product"
+    ? { all: PRODUCT_FORMATS, required: "ean_13" }
+    : { all: LOTTERY_FORMATS, required: "itf" };
+}
 
 export interface GateResult {
   /** The scan to hand on, or null while the gate is still unconvinced. */
@@ -79,6 +131,64 @@ export function offerFrame(state: GateState, decoded: string, now: number): Gate
   state.lastAccepted = digits;
   state.lastAcceptedAt = now;
   return { accepted: digits, reason: null };
+}
+
+/**
+ * Which of a phone's rear cameras to read a barcode with.
+ *
+ * A laptop has one camera and none of this matters, which is why the
+ * scanner worked on a Mac and not on a phone. A phone has three or four,
+ * and `facingMode: "environment"` does not pick between them — it hands
+ * back whatever the browser considers the back camera, which is usually
+ * a VIRTUAL device that switches lens as the subject moves.
+ *
+ * Both of its habits are fatal here. It starts on the ultra-wide, whose
+ * focus is fixed and whose minimum focus distance is further away than
+ * anybody holds a lottery book — so the barcode is a blur at the distance
+ * it is actually read at. And it changes lens mid-scan, which refocuses,
+ * so the frames either side of the switch are soft. A barcode reader
+ * needs the plain wide camera, held still, and nothing else.
+ *
+ * Labels are the only thing distinguishing them, they differ by platform,
+ * and they are empty until camera permission has been granted — so this
+ * runs after the first stream is open, not before.
+ *
+ * iOS offers "Back Camera" (the single wide lens, what is wanted),
+ * alongside "Back Dual Wide Camera" and "Back Triple Camera" (the
+ * switching ones) and "Back Ultra Wide Camera". Android labels its own
+ * "camera2 0, facing back" and so on, where 0 is conventionally the main
+ * sensor, and newer ones name the lens outright.
+ */
+const BACK = /back|rear|environment|facing back/i;
+/* Lenses that are wrong for a barcode a hand's width away: the ultra-wide
+   cannot focus that close, the telephoto cannot either, and the
+   dual/triple/virtual devices are the ones that switch. "Wide" alone is
+   not here — on iOS the plain back camera is a wide lens and is exactly
+   what is wanted; only "ultra wide" is a problem. */
+const WRONG_LENS = /ultra|telephoto|tele\b|macro|depth|dual|triple|virtual/i;
+
+export function pickCamera(devices: { deviceId: string; kind: string; label: string }[]): string | null {
+  const backs = devices.filter((d) => d.kind === "videoinput" && BACK.test(d.label));
+  if (backs.length === 0) return null;
+
+  // iOS names the one we want exactly, and it is never the right answer
+  // to guess past it.
+  const plain = backs.find((d) => /^back camera$/i.test(d.label.trim()));
+  if (plain) return plain.deviceId;
+
+  /* Drop the lenses we know are wrong, unless that leaves nothing — a
+     phone that only offers an ultra-wide is still better than no
+     camera. */
+  const usable = backs.filter((d) => !WRONG_LENS.test(d.label));
+  const pool = usable.length > 0 ? usable : backs;
+
+  /* Android labels its cameras "camera2 N, facing back" and says nothing
+     about the lens, so the index is all there is: zero is the main
+     sensor by convention, and a convention beats whatever order
+     enumerateDevices happened to return. Unnumbered labels all score the
+     same and a stable sort leaves them in the order given. */
+  const index = (d: { label: string }) => Number(/camera2 (\d+)/i.exec(d.label)?.[1] ?? 99);
+  return [...pool].sort((a, b) => index(a) - index(b))[0].deviceId;
 }
 
 /**
@@ -177,11 +287,17 @@ export const MIN_GUESS_DIGITS = 12;
  * whether the object exists, and ITF is the one that has to be there —
  * every lottery book in the app is printed in it.
  */
-export function pickNativeFormats(supported: readonly string[]): string[] | null {
-  const usable = CAMERA_FORMATS.filter((f) => supported.includes(f));
-  // No ITF, no use: the rest of the list is a bonus on top of the one
-  // symbology this app actually exists to read.
-  if (!usable.includes("itf")) return null;
+export function pickNativeFormats(
+  supported: readonly string[],
+  kind: ScanKind = "lottery"
+): string[] | null {
+  const { all, required } = formatsFor(kind);
+  const usable = all.filter((f) => supported.includes(f));
+  /* The must-have differs by screen. Requiring ITF of a detector being
+     used to read shelf barcodes would send a phone that reads EAN-13
+     perfectly well down the slow path for no reason — and requiring
+     EAN-13 of the lottery would do the mirror image. */
+  if (!usable.includes(required)) return null;
   return usable;
 }
 
