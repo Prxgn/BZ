@@ -534,6 +534,7 @@ model Department {
 
   lines PurchaseLine[]
   items Item[]
+  sheetLines DaySheetLine[]
 
   @@index([storeId])
 }
@@ -1277,8 +1278,15 @@ model DaySheetLine {
   sortOrder Int             @default(0)
   active    Boolean         @default(true)
 
+  /** The store's own department, for a sales line. It holds the name and the
+      tax class. Null on a line from before the two were one list, which
+      goes by `taxable` until somebody picks it a class. */
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: NoAction)
+
   entries DaySheetEntry[]
 
+  @@unique([storeId, departmentId])
   @@index([storeId, section])
 }
 
@@ -1332,6 +1340,9 @@ model DaySheet {
   date           String
   totalizerBegin Float  @default(0)
   totalizerEnd   Float  @default(0)
+  /** What the register says it collected, typed over the figure worked out
+      from the departments. Null means the worked-out one stands. */
+  salesTaxOverride Float?
   voids          Float  @default(0)
   customerCount  Int    @default(0)
   openingMoney   Float  @default(0)

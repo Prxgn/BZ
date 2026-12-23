@@ -10,12 +10,19 @@ import {
   billTotal,
   coinTotal,
   daySheetTotals,
+  taxCountedFrom,
+  taxSetupFor,
+  withTaxFrom,
   fuelPricePerGallon,
   fuelSaleTotal,
   type DaySheetSection,
+  classTax,
   type FuelSale,
+  type SheetTax,
 } from "@/lib/modules/daySheet";
 import { FUEL_GRADES, gradeName } from "@/lib/modules/fuel";
+import { TAX_CLASSES, type TaxClass } from "@/lib/tax/rates";
+import { SheetDepartments, type ChangeDepartments, type SheetDepartment } from "./SheetDepartments";
 
 // Closing out a day.
 //
@@ -37,6 +44,8 @@ interface Line {
   section: Section;
   name: string;
   taxable: boolean;
+  taxClass: TaxClass;
+  departmentId: string | null;
   negative: boolean;
   sortOrder: number;
   active: boolean;
@@ -55,6 +64,7 @@ interface Sheet {
   checkCommission: number;
   checkOpeningOverride: number | null;
   lotteryOverride: number | null;
+  salesTaxOverride: number | null;
   [denomination: string]: number | string | null;
 }
 
@@ -71,8 +81,17 @@ const BLANK: Sheet = {
   checkCommission: 0,
   checkOpeningOverride: null,
   lotteryOverride: null,
+  salesTaxOverride: null,
   ...Object.fromEntries([...BILLS, ...COINS].map(([k]) => [k, 0])),
 };
+
+/** How this store's tax is worked out, which the server resolves. */
+interface TaxRules {
+  rates: { standard: number; food: number };
+  inclusive: boolean;
+  configured: boolean;
+}
+const NO_TAX: TaxRules = { rates: { standard: 0, food: 0 }, inclusive: false, configured: false };
 
 interface Checks {
   opening: number;
@@ -111,44 +130,26 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
 
-  /* Which optional counting cards this store wants. Read from the store
+  /* Which optional parts of the sheet this store wants. Read from the store
      rather than held per person: whether a shop counts its safe every
      night is how that shop works, not a preference of whoever is on. */
-  const [extraIds, setExtraIds] = useState<string[]>([]);
-  useEffect(() => {
-    const ac = new AbortController();
-    fetch("/api/store", { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((st: { sheetExtras?: string | null } | null) => {
-        if (!st) return;
-        try {
-          const v = JSON.parse(st.sheetExtras ?? "[]");
-          setExtraIds(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-        } catch {
-          // Unreadable means none, which is the default anyway.
-          setExtraIds([]);
-        }
-      })
-      .catch(() => {
-        /* aborted, or offline — the sheet keeps what it had */
-      });
-    return () => ac.abort();
-  }, []);
-  const extras = new Set(extraIds);
+  const [extras, setExtras] = useState<string[]>([]);
+  const [departments, setDepartments] = useState<SheetDepartment[]>([]);
+  const [taxRules, setTaxRules] = useState<TaxRules>(NO_TAX);
 
-  const toggleExtra = useCallback(async (id: string, on: boolean) => {
-    const next = on ? [...new Set([...extraIds, id])] : extraIds.filter((x) => x !== id);
-    setExtraIds(next);
+  const saveExtras = useCallback(async (next: string[]) => {
+    const before = extras;
+    setExtras(next);
     const res = await fetch("/api/store", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sheetExtras: next }),
-    });
-    if (!res.ok) {
+    }).catch(() => null);
+    if (!res?.ok) {
       onToast("Couldn't save that");
-      setExtraIds(extraIds);
+      setExtras(before);
     }
-  }, [extraIds, onToast]);
+  }, [extras, onToast]);
   const loading = loadedDate !== date;
 
   /* -------------------------------------------------------
@@ -177,6 +178,9 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         if (!res.ok) throw new Error();
         const body = await res.json();
         setLines(body.lines ?? []);
+        setDepartments(body.departments ?? []);
+        setExtras(body.extras ?? []);
+        setTaxRules(body.tax ?? NO_TAX);
         setAmounts(body.amounts ?? {});
         setTyped({});
         setFuelTyped({});
@@ -207,6 +211,9 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       .then((body) => {
         if (!body) return;
         setLines(body.lines ?? []);
+        setDepartments(body.departments ?? []);
+        setExtras(body.extras ?? []);
+        setTaxRules(body.tax ?? NO_TAX);
         setAmounts(body.amounts ?? {});
         setTyped({});
         setFuelTyped({});
@@ -330,6 +337,24 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     onToast(`${name} added`);
   }
 
+  const changeDepartments: ChangeDepartments = async (method, body) => {
+    const res = await fetch("/api/daysheet/departments", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    const got = await res?.json().catch(() => null);
+    if (!res?.ok || !got) {
+      onToast(got?.error ?? "No connection, so that didn't save. Try it again.");
+      return false;
+    }
+    // The answer carries the whole list, so nothing half-typed elsewhere on
+    // the sheet is lost to a reload.
+    setLines(got.lines);
+    setDepartments(got.departments);
+    return true;
+  };
+
   async function renameLine(line: Line) {
     const name = window.prompt("Rename this line", line.name)?.trim();
     if (!name || name === line.name) return;
@@ -345,7 +370,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   // Removed rather than deleted. A line carries every amount ever entered
   // against it, so deleting one takes a slice out of every past day with it.
   async function removeLine(line: Line) {
-    if (!window.confirm(`Remove "${line.name}"?\n\nFigures already entered against it are kept.`)) return;
+    if (!window.confirm(`Remove "${line.name}"?\n\nFigures already entered against it are kept, but past days stop counting them until you add it back.`)) return;
     const res = await fetch("/api/daysheet/lines", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -386,9 +411,16 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const lotteryTyped = sheet.lotteryOverride !== null && sheet.lotteryOverride !== undefined;
   const lotteryUsed = lotteryTyped ? Number(sheet.lotteryOverride) : lottery.total;
 
+  const taxFrom = taxCountedFrom(extras);
+  const typedTax = sheet.salesTaxOverride;
   const t = useMemo(
-    () => daySheetTotals(shown, live, { lottery: lotteryUsed, fuel: fuelSaleTotal(liveFuel) }),
-    [shown, live, lotteryUsed, liveFuel]
+    () =>
+      daySheetTotals(shown, live, {
+        lottery: lotteryUsed,
+        fuel: fuelSaleTotal(liveFuel),
+        salesTax: taxSetupFor(extras, date, taxRules.rates, taxRules.inclusive, typedTax),
+      }),
+    [shown, live, lotteryUsed, liveFuel, extras, date, taxRules, typedTax]
   );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
@@ -435,7 +467,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             {filled} of {shown.length} entered
           </span>
           <button className={`btn btn-sm ${editing ? "btn-gold" : "btn-ghost"}`} onClick={() => setEditing((v) => !v)}>
-            {editing ? "Done" : "Edit lines"}
+            {editing ? "Done" : "Edit departments"}
           </button>
         </div>
       </div>
@@ -462,8 +494,27 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               onRename={renameLine}
               onRemove={removeLine}
               onAdd={() => addLine(sec.id)}
+              departments={sec.id === "SALES" ? departments : undefined}
+              onDepartments={changeDepartments}
             />
           ))}
+
+          {(t.tax || editing) && (
+            <SalesTax
+              key={`${date}-salesTax`}
+              tax={t.tax}
+              salesByClass={t.salesByClass}
+              rules={taxRules}
+              from={taxFrom}
+              date={date}
+              editing={editing}
+              ownLine={shown.find((l) => (l.section === "SALES" || l.section === "OTHER_INCOME") && /\btax(es)?\b/i.test(l.name) && !/\bnon\b/i.test(l.name))?.name}
+              typed={typedTax}
+              onCountFrom={(from) => void saveExtras(withTaxFrom(extras, from))}
+              onSave={(v) => saveField("salesTaxOverride", v)}
+              onLive={(v) => setSheet((x) => ({ ...x, salesTaxOverride: v }))}
+            />
+          )}
 
           {/* Not typed. The store counted these tickets on the Lottery screen
               already, and asking for the same figure twice is asking for the
@@ -602,8 +653,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             all. For the ones that never do, these were twenty-two empty
             boxes sitting under the day's figures making the sheet look
             like far more work than it is. Off unless asked for, in Edit
-            lines. */}
-        {extras.has("safe") && (
+            departments. */}
+        {extras.includes("safe") && (
         <div className="card">
           <div className="card-head">
             <h3>Safe</h3>
@@ -624,7 +675,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         </div>
         )}
 
-        {extras.has("change") && (
+        {extras.includes("change") && (
         <div className="card">
           <div className="card-head">
             <h3>Change</h3>
@@ -641,7 +692,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 onSave={(v: number) => saveField(key, v)}
               />
             ))}
-            {extras.has("safe") && (
+            {extras.includes("safe") && (
               <div className="field-row readonly">
                 <label>Safe and change together</label>
                 <span className="row-value">{money(bills + coins)}</span>
@@ -765,8 +816,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           {([["safe", "Safe"], ["change", "Change"]] as const).map(([id, label]) => (
             <button
               key={id}
-              className={`btn btn-sm ${extras.has(id) ? "btn-gold" : "btn-ghost"}`}
-              onClick={() => void toggleExtra(id, !extras.has(id))}
+              className={`btn btn-sm ${extras.includes(id) ? "btn-gold" : "btn-ghost"}`}
+              onClick={() => void saveExtras(extras.includes(id) ? extras.filter((x) => x !== id) : [...extras, id])}
             >
               {label}
             </button>
@@ -779,8 +830,125 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           telling twice — saving in particular, which people stop wondering
           about the first time they leave a box and the figure stays. */}
       <p className="footer-note">
-        Nothing needs saving. Use <strong>Edit lines</strong> to change which lines this store has.
+        Nothing needs saving. Use <strong>Edit departments</strong> to change departments, their tax classes and the other lines.
       </p>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------
+   The tax on the day's sales.
+--------------------------------------------------------- */
+// The cash and cards on the other side include the sales tax, and department
+// sales do not. This is what goes between them. Worked out rather than asked
+// for, with a box for the register's own figure because a register rounds on
+// every sale and this rounds once.
+function SalesTax({
+  tax,
+  salesByClass,
+  rules,
+  from,
+  date,
+  editing,
+  ownLine,
+  typed,
+  onCountFrom,
+  onSave,
+  onLive,
+}: {
+  tax: SheetTax | null;
+  salesByClass: Record<TaxClass, number>;
+  rules: TaxRules;
+  from: string | null;
+  date: string;
+  editing: boolean;
+  /** A line the store already types its tax on, if it looks like it has one. */
+  ownLine?: string;
+  typed: number | null;
+  onCountFrom: (from: string | null) => void;
+  onSave: (v: number | null) => void;
+  onLive: (v: number | null) => void;
+}) {
+  // Going back to the worked-out figure has to empty the box as well.
+  const [cleared, setCleared] = useState(0);
+  const day = (iso: string) =>
+    new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+  return (
+    <div className="cs-group cs-salestax" title="What the register charged on top of the sales above">
+      <div className="cs-grouphead">
+        <span className="t">Sales tax</span>
+        {tax?.typed && <span className="cs-flagword">typed in</span>}
+        <span className="a">{tax ? money(tax.used) : "Not counted"}</span>
+      </div>
+
+      {tax && (
+        <>
+          {(["STANDARD", "FOOD"] as const)
+            .filter((c) => c === "STANDARD" || salesByClass[c] !== 0)
+            .map((c) => {
+              const rate = c === "STANDARD" ? rules.rates.standard : rules.rates.food;
+              return (
+                <div className="field-row readonly" key={c}>
+                  <label>
+                    {TAX_CLASSES.find((x) => x.value === c)?.label}
+                    <span className="hint">{`${rate}% ${rules.inclusive ? "inside" : "on"} ${money(salesByClass[c])}`}</span>
+                  </label>
+                  <span className="row-value">{money(classTax(salesByClass[c], c, rules.rates, rules.inclusive).tax)}</span>
+                </div>
+              );
+            })}
+          <NumRow
+            key={`typed-${cleared}`}
+            label="Or type the register's figure"
+            value={typed ?? 0}
+            onSave={(v) => onSave(v || null)}
+            onLive={(v) => onLive(v || null)}
+          />
+          {tax.typed && (
+            <button
+              className="btn btn-sm btn-ghost btn-block"
+              onClick={() => {
+                setCleared((n) => n + 1);
+                onSave(null);
+              }}
+            >
+              Go back to the worked-out figure
+            </button>
+          )}
+          {!rules.configured && (
+            <p className="footer-note cs-warn">
+              No tax rate set for this store. Pick its state under Tax › Rates &amp; setup.
+            </p>
+          )}
+          {rules.inclusive && (
+            <p className="footer-note">Already inside the sales above, so it isn&apos;t added to Total in again.</p>
+          )}
+        </>
+      )}
+
+      {editing && (
+        <>
+          {!tax && (
+            <button className="btn btn-sm btn-gold btn-block" onClick={() => onCountFrom(date)}>
+              Count sales tax from {day(date)}
+            </button>
+          )}
+          {!tax && from && <p className="footer-note">Counted from {day(from)} on.</p>}
+          {!tax && (
+            <p className={`footer-note${ownLine ? " cs-warn" : ""}`}>
+              {ownLine
+                ? `This sheet has a line called ${ownLine}. Remove it if that is where the tax gets typed, or it will be counted twice.`
+                : "If this store types its sales tax on a line of its own, remove that line first, or it will be counted twice."}
+            </p>
+          )}
+          {tax && from && (
+            <button className="btn btn-sm btn-ghost btn-block" onClick={() => onCountFrom(null)}>
+              Stop counting sales tax (counted since {day(from)})
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -798,6 +966,8 @@ function Group({
   onRename,
   onRemove,
   onAdd,
+  departments,
+  onDepartments,
 }: {
   sec: { id: Section; label: string; blurb: string };
   lines: Line[];
@@ -811,6 +981,9 @@ function Group({
   onRename: (l: Line) => void;
   onRemove: (l: Line) => void;
   onAdd: () => void;
+  /** Given for sales, whose lines are the store's departments. */
+  departments?: SheetDepartment[];
+  onDepartments?: ChangeDepartments;
 }) {
   return (
     <div className="cs-group" title={sec.blurb}>
@@ -820,43 +993,59 @@ function Group({
       </div>
 
       {lines.length === 0 && <p className="footer-note">Nothing here yet.</p>}
-      {lines.map((l) => (
-        <div className="field-row" key={l.id}>
-          <label>
-            {l.name}
-            {sec.id === "SALES" && !l.taxable && <span className="hint">Not taxed</span>}
-          </label>
-          {editing ? (
-            <span className="cs-lineactions">
-              <button className="btn btn-sm btn-ghost" onClick={() => onRename(l)}>
-                Rename
-              </button>
-              <button className="btn btn-sm btn-ghost" onClick={() => onRemove(l)}>
-                Remove
-              </button>
-            </span>
-          ) : (
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              inputMode="decimal"
-              className="no-spin"
-              /* Controlled off the typed layer, so the totals above move
-                 with the keystroke. Saving still waits for blur — writing
-                 every keystroke would store a half-typed "17" as 1. */
-              value={typed[l.id] ?? (amounts[l.id] ? String(amounts[l.id]) : "")}
-              placeholder="0.00"
-              onChange={(e) => onType(l.id, e.target.value)}
-              onBlur={(e) => onSave(l.id, e.target.value)}
-            />
+      {editing && departments && onDepartments ? (
+        <SheetDepartments
+          lines={lines}
+          departments={departments}
+          onChange={onDepartments}
+          onRemove={(id) => {
+            const l = lines.find((x) => x.id === id);
+            if (l) onRemove(l);
+          }}
+        />
+      ) : (
+        <>
+          {lines.map((l) => (
+            <div className="field-row" key={l.id}>
+              <label>
+                {l.name}
+                {sec.id === "SALES" && l.taxClass !== "STANDARD" && (
+                  <span className="hint">{l.departmentId ? TAX_CLASSES.find((c) => c.value === l.taxClass)?.label : "Not taxed"}</span>
+                )}
+              </label>
+              {editing ? (
+                <span className="cs-lineactions">
+                  <button className="btn btn-sm btn-ghost" onClick={() => onRename(l)}>
+                    Rename
+                  </button>
+                  <button className="btn btn-sm btn-ghost" onClick={() => onRemove(l)}>
+                    Remove
+                  </button>
+                </span>
+              ) : (
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  className="no-spin"
+                  /* Controlled off the typed layer, so the totals above move
+                     with the keystroke. Saving still waits for blur — writing
+                     every keystroke would store a half-typed "17" as 1. */
+                  value={typed[l.id] ?? (amounts[l.id] ? String(amounts[l.id]) : "")}
+                  placeholder="0.00"
+                  onChange={(e) => onType(l.id, e.target.value)}
+                  onBlur={(e) => onSave(l.id, e.target.value)}
+                />
+              )}
+            </div>
+          ))}
+          {editing && (
+            <button className="btn btn-sm btn-gold btn-block" onClick={onAdd} style={{ marginTop: 9 }}>
+              + Add a line
+            </button>
           )}
-        </div>
-      ))}
-      {editing && (
-        <button className="btn btn-sm btn-gold btn-block" onClick={onAdd} style={{ marginTop: 9 }}>
-          + Add a line
-        </button>
+        </>
       )}
     </div>
   );

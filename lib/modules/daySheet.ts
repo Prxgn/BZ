@@ -8,6 +8,8 @@
  * quietly disagreeing about the same day.
  */
 
+import { asTaxClass, backOutTax, rateForClass, taxOn, type ResolvedRates, type TaxClass } from "@/lib/tax/rates";
+
 export type DaySheetSection = "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME";
 
 export interface SheetLine {
@@ -15,6 +17,8 @@ export interface SheetLine {
   section: DaySheetSection;
   /** Whether this line's figure is taxed. Only meaningful under SALES. */
   taxable: boolean;
+  /** Its department's tax class. Without one, `taxable` decides. */
+  taxClass?: TaxClass;
   /**
    * A line that subtracts from its own group rather than adding to it: a
    * refunds line under sales, a cash-short line under what was accounted for.
@@ -34,6 +38,9 @@ export interface SheetTotals {
   sales: number;
   taxableSales: number;
   nonTaxableSales: number;
+  salesByClass: Record<TaxClass, number>;
+  /** Null where the store does not count sales tax on this day. */
+  tax: SheetTax | null;
   otherIncome: number;
   /** What the lottery took, from the Lottery module. Part of what came in. */
   lottery: number;
@@ -107,6 +114,123 @@ export interface SheetExtras {
       is: the money is in the same drawer and the tenders already include
       it, so leaving it out reads as short by the whole forecourt. */
   fuel?: number;
+  /** How sales tax is worked out, on a day this store counts it. */
+  salesTax?: SheetTaxSetup | null;
+}
+
+/* ---------------------------------------------------------
+   Sales tax on the close-out.
+
+   Department sales are read off the register before tax, and the cash and
+   cards on the other side include it. With no tax on the came-in side, every
+   day read Over by exactly the tax.
+--------------------------------------------------------- */
+
+export interface SheetTaxSetup {
+  rates: Pick<ResolvedRates, "standard" | "food">;
+  /** The register's department totals already have the tax in them. */
+  inclusive: boolean;
+  /** The register's own figure, when somebody typed it. */
+  typed: number | null;
+}
+
+export interface SheetTax {
+  worked: number;
+  used: number;
+  /** What it adds to the day. Nothing, where the sales already include it. */
+  added: number;
+  typed: boolean;
+}
+
+/** What one class of sales comes to before tax, and the tax on it. */
+export function classTax(
+  amount: number,
+  cls: TaxClass,
+  rates: SheetTaxSetup["rates"],
+  inclusive: boolean
+): { base: number; tax: number } {
+  const rate = rateForClass(cls, rates);
+  return inclusive ? backOutTax(amount, rate) : { base: amount, tax: taxOn(amount, rate) };
+}
+
+function sheetTax(sales: Record<TaxClass, number>, setup: SheetTaxSetup): SheetTax {
+  const cents = (Object.keys(sales) as TaxClass[]).reduce(
+    (t, c) => t + Math.round(classTax(sales[c], c, setup.rates, setup.inclusive).tax * 100),
+    0
+  );
+  const worked = cents / 100;
+  const typed = setup.typed !== null;
+  const used = setup.typed ?? worked;
+  return { worked, used, added: setup.inclusive ? 0 : used, typed };
+}
+
+/**
+ * The optional parts of the sheet a store has turned on.
+ *
+ * Sales tax carries the day it was turned on ("tax:2026-12-23"). Days closed
+ * before that balanced without it, some because the tax was typed on a line
+ * of its own, and counting it on those would put every one of them out.
+ */
+export function parseSheetExtras(raw: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(raw || "[]");
+    return Array.isArray(v) ? v.filter(isSheetExtra) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isSheetExtra(x: unknown): x is string {
+  return x === "safe" || x === "change" || (typeof x === "string" && /^tax:\d{4}-\d{2}-\d{2}$/.test(x));
+}
+
+export function taxCountedFrom(extras: string[]): string | null {
+  return extras.find((x) => x.startsWith("tax:"))?.slice(4) ?? null;
+}
+
+/** The list with sales tax counted from a day, or not at all. */
+export function withTaxFrom(extras: string[], from: string | null): string[] {
+  return [...extras.filter((x) => !x.startsWith("tax:")), ...(from ? [`tax:${from}`] : [])];
+}
+
+/** How a store's tax is worked out on one day, or null if it isn't. */
+export function taxSetupFor(
+  extras: string[],
+  date: string,
+  rates: SheetTaxSetup["rates"],
+  inclusive: boolean,
+  typed: number | null | undefined
+): SheetTaxSetup | null {
+  const from = taxCountedFrom(extras);
+  return from && date >= from ? { rates, inclusive, typed: typed ?? null } : null;
+}
+
+/** Registers and people spell the same department differently. */
+export function departmentKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "") || name.trim().toLowerCase();
+}
+
+interface StoredLine {
+  name: string;
+  taxable: boolean;
+  department?: { name: string; taxClass: string } | null;
+}
+
+/**
+ * A line as it should be read: its department's name and class, where it has
+ * one. Read through rather than copied, so a change in Setup needs no second
+ * write that could be missed.
+ */
+export function resolveSheetLine<T extends StoredLine>(l: T): Omit<T, "department"> & { taxClass: TaxClass } {
+  const { department, ...line } = l;
+  const flagged: TaxClass = l.taxable ? "STANDARD" : "EXEMPT";
+  const taxClass = department ? asTaxClass(department.taxClass) ?? flagged : flagged;
+  return {
+    ...line,
+    name: department?.name ?? l.name,
+    taxClass,
+    taxable: taxClass === "STANDARD" || taxClass === "FOOD",
+  };
 }
 
 export function daySheetTotals(
@@ -121,16 +245,14 @@ export function daySheetTotals(
   };
 
   const bySection: Record<DaySheetSection, number> = { SALES: 0, MONEY_IN: 0, PAYOUT: 0, OTHER_INCOME: 0 };
-  let taxableSales = 0;
-  let nonTaxableSales = 0;
+  const salesByClass: Record<TaxClass, number> = { STANDARD: 0, FOOD: 0, FUEL: 0, EXEMPT: 0 };
   let filled = 0;
 
   for (const l of shown) {
     const v = signed(l);
     bySection[l.section] += v;
     if (l.section === "SALES") {
-      if (l.taxable) taxableSales += v;
-      else nonTaxableSales += v;
+      salesByClass[l.taxClass ?? (l.taxable ? "STANDARD" : "EXEMPT")] += v;
     }
     if ((amounts[l.id] || 0) !== 0) filled++;
   }
@@ -141,14 +263,17 @@ export function daySheetTotals(
   const paidOut = bySection.PAYOUT;
   const lottery = extras.lottery ?? 0;
   const fuel = extras.fuel ?? 0;
-  const cameIn = sales + otherIncome + lottery + fuel;
+  const tax = extras.salesTax ? sheetTax(salesByClass, extras.salesTax) : null;
+  const cameIn = sales + otherIncome + lottery + fuel + (tax?.added ?? 0);
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
 
   return {
     sales,
-    taxableSales,
-    nonTaxableSales,
+    taxableSales: salesByClass.STANDARD + salesByClass.FOOD,
+    nonTaxableSales: salesByClass.FUEL + salesByClass.EXEMPT,
+    salesByClass,
+    tax,
     otherIncome,
     lottery,
     fuel,

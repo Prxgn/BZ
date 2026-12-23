@@ -20,6 +20,11 @@
 
 export type TaxClass = "STANDARD" | "FOOD" | "FUEL" | "EXEMPT";
 
+/** A stored class, or null if it is not one of ours. */
+export function asTaxClass(raw: unknown): TaxClass | null {
+  return raw === "STANDARD" || raw === "FOOD" || raw === "FUEL" || raw === "EXEMPT" ? raw : null;
+}
+
 export const TAX_CLASSES: { value: TaxClass; label: string; hint: string }[] = [
   { value: "STANDARD", label: "Standard", hint: "General merchandise, prepared food, candy, soda, tobacco" },
   { value: "FOOD", label: "Grocery food", hint: "Unprepared food — many states exempt or reduce this" },
@@ -147,7 +152,7 @@ export function resolveRates(s: TaxSettings): ResolvedRates {
   };
 }
 
-export function rateForClass(cls: TaxClass, r: ResolvedRates): number {
+export function rateForClass(cls: TaxClass, r: Pick<ResolvedRates, "standard" | "food">): number {
   switch (cls) {
     case "STANDARD":
       return r.standard;

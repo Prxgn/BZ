@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, type SheetLine } from "@/lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
+import { sheetLinesFor } from "@/lib/modules/sheetLines";
+import { resolveRates } from "@/lib/tax/rates";
 import { costPerGallonDelivered } from "@/lib/modules/fuel";
 
 // Monthly, Report, and Inventory are all the same question asked over
@@ -23,7 +25,11 @@ export async function GET(request: Request) {
 
   const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports, sheetLines, sheetEntries, sheets, sheetFuel] =
     await Promise.all([
-    prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: { commissionRate: true } }),
+    prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: {
+        commissionRate: true, sheetExtras: true,
+        taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true,
+      },
+    }),
     prisma.dailySale.findMany({ where: { storeId, date: range }, orderBy: { date: "asc" } }),
     prisma.purchase.findMany({
       where: { storeId, date: range },
@@ -58,7 +64,7 @@ export async function GET(request: Request) {
     // The close-out sheet. This is what the Daily module writes, and until now
     // nothing read it — a store could close out every day of the month by hand
     // and still be told it had sold nothing.
-    prisma.daySheetLine.findMany({ where: { storeId } }),
+    sheetLinesFor(storeId),
     prisma.daySheetEntry.findMany({ where: { storeId, date: range } }),
     prisma.daySheet.findMany({ where: { storeId, date: range } }),
     // Fuel keyed on the close-out. The month's fuel sales come from here,
@@ -98,13 +104,19 @@ export async function GET(request: Request) {
     m[e.lineId] = e.amount;
     amountsByDate.set(e.date, m);
   }
+  const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
+  const extras = parseSheetExtras(store.sheetExtras);
+  const rates = resolveRates(store);
+  const sheetTotals = (date: string, amounts: Record<string, number>) =>
+    daySheetTotals(sheetLines, amounts, {
+      salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride),
+    });
   const sheetByDate = new Map(
     [...amountsByDate.entries()].map(([date, amounts]) => [
       date,
-      daySheetTotals(sheetLines as SheetLine[], amounts),
+      sheetTotals(date, amounts),
     ])
   );
-  const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
 
   // Fuel keyed on the close-out, by day — money and gallons both. The
   // gallons used to be thrown away here, which left every store that enters
@@ -125,11 +137,11 @@ export async function GET(request: Request) {
      signed off, not a second opinion about it.
   ------------------------------------------------------- */
   const lineById = new Map(sheetLines.map((l) => [l.id, l]));
-  const byLine = new Map<string, { id: string; name: string; section: string; taxable: boolean; amount: number }>();
+  const byLine = new Map<string, { id: string; name: string; section: string; taxClass: string; amount: number }>();
   for (const e of sheetEntries) {
     const l = lineById.get(e.lineId);
     if (!l || !l.active) continue;
-    const cur = byLine.get(l.id) ?? { id: l.id, name: l.name, section: l.section, taxable: l.taxable, amount: 0 };
+    const cur = byLine.get(l.id) ?? { id: l.id, name: l.name, section: l.section, taxClass: l.taxClass, amount: 0 };
     cur.amount += l.negative ? -e.amount : e.amount;
     byLine.set(l.id, cur);
   }
@@ -145,28 +157,30 @@ export async function GET(request: Request) {
   const money = [...new Set([...amountsByDate.keys(), ...sheets.map((x) => x.date)])]
     .sort()
     .map((date) => {
-    const t = sheetByDate.get(date);
+    const t = sheetByDate.get(date) ?? sheetTotals(date, {});
     const meta = sheetMetaByDate.get(date);
     const lotto = lottoByDate.get(date);
     const drawer = checkDrawer(checkDays, date);
     return {
       date,
-      sales: t?.sales ?? 0,
-      otherIncome: t?.otherIncome ?? 0,
+      sales: t.sales,
+      salesTax: t.tax?.added ?? 0,
+      otherIncome: t.otherIncome,
       // A typed lottery figure wins here for the same reason it wins on the
       // sheet: somebody looked at it. A day that read one way on the
       // close-out and another on the month would be worse than either.
       lottery: sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0),
       fuel: sheetFuelByDate.get(date) ?? 0,
-      accountedFor: t?.accountedFor ?? 0,
-      paidOut: t?.paidOut ?? 0,
+      accountedFor: t.accountedFor,
+      paidOut: t.paidOut,
       // The gap as the sheet itself states it, including the lottery that
       // screen counts on the came-in side.
       gap:
-        (t?.accountedFor ?? 0) +
-        (t?.paidOut ?? 0) -
-        ((t?.sales ?? 0) +
-          (t?.otherIncome ?? 0) +
+        t.accountedFor +
+        t.paidOut -
+        (t.sales +
+          (t.tax?.added ?? 0) +
+          t.otherIncome +
           (sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0)) +
           (sheetFuelByDate.get(date) ?? 0)),
       safe: meta ? billTotal(meta as unknown as Record<string, number>) : 0,
@@ -185,7 +199,7 @@ export async function GET(request: Request) {
     // carried rows of nothing but dashes.
     .filter(
       (r) =>
-        r.sales || r.otherIncome || r.lottery || r.fuel || r.accountedFor || r.paidOut ||
+        r.sales || r.salesTax || r.otherIncome || r.lottery || r.fuel || r.accountedFor || r.paidOut ||
         r.safe || r.change || r.drawerOpen || r.drawerClose || r.checksIn || r.checksBanked || r.checkCommission
     );
 
@@ -259,7 +273,12 @@ export async function GET(request: Request) {
       // that isn't there is how a month of fuel ends up with no cost at all.
       const posGallons = pos ? pos.fuel.reduce((a, f) => a + f.gallons, 0) : 0;
       const fuelGallons = entered(sheetFuelGalByDate.get(date), posGallons);
-      const tax = entered(s?.salesTax, pos?.taxTotal ?? 0);
+      // A figure read off a register beats one worked out from rates.
+      const sheetTax = sheetT?.tax;
+      const tax = entered(
+        sheetTax?.typed ? sheetTax.used : undefined,
+        entered(s?.salesTax, entered(sheetTax?.used, pos?.taxTotal ?? 0))
+      );
       const customers = sheetMetaByDate.get(date)?.customerCount || s?.customerCount || pos?.customerCount || 0;
       const dayPurchase = sum(
         purchases.filter((x) => x.date === date).flatMap((x) => x.lines.map((l) => l.cost))

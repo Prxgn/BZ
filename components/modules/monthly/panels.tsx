@@ -2,10 +2,12 @@
 
 import { money } from "../common";
 import { DayBars, GraphPanel } from "../charts";
+import { TAX_CLASSES } from "@/lib/tax/rates";
 
 export interface MoneyDay {
   date: string;
   sales: number;
+  salesTax: number;
   otherIncome: number;
   lottery: number;
   fuel: number;
@@ -27,7 +29,7 @@ export interface SheetLineTotal {
   id: string;
   name: string;
   section: string;
-  taxable: boolean;
+  taxClass: string;
   amount: number;
 }
 
@@ -66,7 +68,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
   return (
     <>
       <div className="tiles">
-        <Tile label="Came in" value={money(t((r) => r.sales + r.otherIncome + r.lottery + r.fuel))} hero sub={`${rows.length} days closed`} />
+        <Tile label="Came in" value={money(t((r) => r.sales + r.salesTax + r.otherIncome + r.lottery + r.fuel))} hero sub={`${rows.length} days closed`} />
         <Tile label="Accounted for" value={money(t((r) => r.accountedFor))} />
         <Tile label="Paid out" value={money(t((r) => r.paidOut))} />
         <Tile
@@ -78,14 +80,14 @@ export function MoneyPanel({ d }: { d: Summary }) {
       </div>
 
       {rows.length > 1 && (
-        <GraphPanel title="What came in, by day" storageKey="monthly-money" summary={`${money(t((r) => r.sales + r.otherIncome + r.lottery + r.fuel))} over ${rows.length} days`}>
+        <GraphPanel title="What came in, by day" storageKey="monthly-money" summary={`${money(t((r) => r.sales + r.salesTax + r.otherIncome + r.lottery + r.fuel))} over ${rows.length} days`}>
           <DayBars
             labels={rows.map((r) => dayLabel(r.date))}
             series={[
               { label: "Sales", values: rows.map((r) => r.sales), colour: "var(--chart-1)" },
               { label: "Lottery", values: rows.map((r) => r.lottery), colour: "var(--chart-2)" },
               { label: "Fuel", values: rows.map((r) => r.fuel), colour: "var(--chart-3)" },
-              { label: "Other", values: rows.map((r) => r.otherIncome), colour: "var(--chart-4)" },
+              { label: "Tax and other", values: rows.map((r) => r.otherIncome + r.salesTax), colour: "var(--chart-4)" },
             ]}
             format={money}
           />
@@ -103,13 +105,14 @@ export function MoneyPanel({ d }: { d: Summary }) {
               <thead>
                 <tr className="group-row">
                   <th />
-                  <th colSpan={4}>Came in</th>
+                  <th colSpan={5}>Came in</th>
                   <th colSpan={3}>Where it went</th>
                   <th colSpan={3}>Held</th>
                 </tr>
                 <tr>
                   <th>Date</th>
                   <th>Sales</th>
+                  <th>Sales tax</th>
                   <th>Lottery</th>
                   <th>Fuel</th>
                   <th>Other</th>
@@ -126,6 +129,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                   <tr key={r.date}>
                     <td>{dayLabel(r.date)}</td>
                     <td>{cell(r.sales)}</td>
+                    <td>{cell(r.salesTax)}</td>
                     <td>{cell(r.lottery)}</td>
                     <td>{cell(r.fuel)}</td>
                     <td>{cell(r.otherIncome)}</td>
@@ -142,6 +146,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                 <tr>
                   <td>Total</td>
                   <td>{money(t((r) => r.sales))}</td>
+                  <td>{money(t((r) => r.salesTax))}</td>
                   <td>{money(t((r) => r.lottery))}</td>
                   <td>{money(t((r) => r.fuel))}</td>
                   <td>{money(t((r) => r.otherIncome))}</td>
@@ -158,6 +163,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
                 <tr className="avg">
                   <td>Average</td>
                   <td>{money(t((r) => r.sales) / rows.length)}</td>
+                  <td>{money(t((r) => r.salesTax) / rows.length)}</td>
                   <td>{money(t((r) => r.lottery) / rows.length)}</td>
                   <td>{money(t((r) => r.fuel) / rows.length)}</td>
                   <td>{money(t((r) => r.otherIncome) / rows.length)}</td>
@@ -171,7 +177,7 @@ export function MoneyPanel({ d }: { d: Summary }) {
           <p className="helper-inline">
             Safe, change and the check drawer are what the store was holding on that day, not what the day took — they
             are counted beside the reconciliation rather than inside it. Over and short is the close-out&apos;s own
-            figure, lottery included.
+            figure, lottery and sales tax included.
           </p>
         </div>
       </div>
@@ -209,7 +215,7 @@ export function DeptPanel({ d }: { d: Summary }) {
                 <thead>
                   <tr>
                     <th>Line</th>
-                    <th>Taxed</th>
+                    <th>Tax class</th>
                     <th>Sales</th>
                     <th>Share</th>
                   </tr>
@@ -218,7 +224,7 @@ export function DeptPanel({ d }: { d: Summary }) {
                   {sales.map((l) => (
                     <tr key={l.id}>
                       <td>{l.name}</td>
-                      <td>{l.taxable ? "Yes" : "No"}</td>
+                      <td>{TAX_CLASSES.find((c) => c.value === l.taxClass)?.label ?? l.taxClass}</td>
                       <td>{money(l.amount)}</td>
                       <td>
                         <Share pct={total > 0 ? (l.amount / total) * 100 : 0} />

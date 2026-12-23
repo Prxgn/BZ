@@ -20,11 +20,12 @@ interface Summary {
     variance: number;
     daysCounted: number;
     manualDays: number;
-    sheetDays: number;
+    sheetUnmeasured: number;
   };
   departments: { name: string; taxClass: string; base: number; tax: number; mapped: boolean }[];
   days: { date: string; basis: string; taxableBase: number; taxDue: number; taxCollected: number; variance: number }[];
   unmapped: string[];
+  unclassed: string[];
 }
 
 interface Settings {
@@ -174,7 +175,7 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
                 sub: materialGap ? "worth checking" : "rounding only",
               },
               { label: "Gross sales", value: money(t.grossSales) },
-              { label: "Non-taxable", value: money(t.exemptSales + t.fuelSales), sub: "exempt + fuel" },
+              { label: "Non-taxable", value: money(t.grossSales - t.taxableBase), sub: "untaxed food, exempt and fuel" },
             ]}
           />
 
@@ -214,16 +215,30 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
             </div>
           )}
 
-          {t.sheetDays > 0 && (
+          {data.unclassed.length > 0 && (
+            <div className="findings">
+              <div className="finding finding-warning">
+                <div className="finding-title">
+                  {data.unclassed.length} close-out department{data.unclassed.length === 1 ? " has" : "s have"} no tax class
+                </div>
+                <div className="finding-detail">
+                  {data.unclassed.join(", ")}. Until one is picked, each is either taxed at the full rate or not at all.
+                </div>
+                <div className="finding-action">Pick a class for each under Daily › Edit departments.</div>
+              </div>
+            </div>
+          )}
+
+          {t.sheetUnmeasured > 0 && (
             <div className="findings">
               <div className="finding finding-info">
                 <div className="finding-title">
-                  {t.sheetDays} day{t.sheetDays === 1 ? "" : "s"} taken from the close-out sheet
+                  {t.sheetUnmeasured} day{t.sheetUnmeasured === 1 ? "" : "s"} with no register tax figure
                 </div>
                 <div className="finding-detail">
-                  The taxable base on those days is real — each sales line carries its own taxable flag. What was
-                  actually <em>collected</em> is not: the sheet records what was sold, not what the register put in its
-                  tax bucket, so those days show no variance because none could be measured.
+                  Those days come from the close-out, so what they <em>owe</em> is real. What the register actually
+                  collected was not typed in, so they show no difference because none could be measured. Type it under
+                  Sales tax on the close-out to compare the two.
                 </div>
               </div>
             </div>
@@ -243,7 +258,7 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
             </div>
           )}
 
-          <div className="pos-grid">
+          <div className="pos-grid wide">
             <div className="card">
               <div className="card-head">
                 <h3>By tax class</h3>
@@ -316,7 +331,7 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
                       </thead>
                       <tbody>
                         {data.departments.map((d) => (
-                          <tr key={d.name}>
+                          <tr key={`${d.name}|${d.taxClass}`}>
                             <td>
                               {d.name}
                               {!d.mapped && <span className="badge-80">guessed</span>}
