@@ -138,6 +138,89 @@ export interface DraftStore {
 export const DRAFT_DAYS = 7;
 const DAY_MS = 86_400_000;
 
+/* ---------------------------------------------------------
+   The outbox: what this tab has sent, for the next page to know about.
+
+   Refreshing straight after typing did save the figure, but the new page was
+   read from the database a moment before the save reached it, so it came up
+   showing the old one and looked exactly like a figure lost. What was sent
+   is therefore noted in the tab, and the next page shows it and sends it
+   again. Sending the same figure twice does no harm.
+
+   A figure is still noted for a few seconds AFTER the server has it. The old
+   page stays alive while the new one loads, so it hears "saved" about a
+   figure the new page was read too early to include.
+--------------------------------------------------------- */
+export interface Outbox<V> {
+  /** Everything an autosaver is holding. What has left it was stored. */
+  mirror(held: Record<string, V>): void;
+  /** One sent directly, until `release` says how it went. */
+  hold(key: string, value: V): void;
+  release(key: string, value: V, stored: boolean): void;
+  /** What the page before this one sent that this one may not show. */
+  take(): [string, V][];
+}
+
+/** Never answered. Much later than this, somebody may have corrected it. */
+export const OUTBOX_MS = 10 * 60_000;
+/** Answered, but maybe after the next page was read. */
+export const OUTBOX_STORED_MS = 15_000;
+
+interface Note<V> {
+  value: V;
+  at: number;
+  stored: boolean;
+  direct: boolean;
+}
+
+export function createOutbox<V>(store: () => DraftStore, key: string, clock: () => number = Date.now): Outbox<V> {
+  const notes = new Map<string, Note<V>>();
+  const current = (n: Note<V>) => clock() - n.at <= (n.stored ? OUTBOX_STORED_MS : OUTBOX_MS);
+  const write = () => {
+    for (const [k, n] of notes) if (!current(n)) notes.delete(k);
+    try {
+      if (notes.size > 0) store().setItem(key, JSON.stringify([...notes]));
+      else store().removeItem(key);
+    } catch {
+      /* No storage in this browser. The saving itself does not need it. */
+    }
+  };
+  return {
+    mirror(held) {
+      for (const [k, n] of notes) {
+        if (!n.direct && !n.stored && !(k in held)) notes.set(k, { ...n, stored: true, at: clock() });
+      }
+      for (const [k, value] of Object.entries(held)) {
+        const n = notes.get(k);
+        if (!n || n.direct || n.stored || !Object.is(n.value, value)) {
+          notes.set(k, { value, at: clock(), stored: false, direct: false });
+        }
+      }
+      write();
+    },
+    hold(k, value) {
+      notes.set(k, { value, at: clock(), stored: false, direct: true });
+      write();
+    },
+    release(k, value, stored) {
+      const n = notes.get(k);
+      // A newer value for the same thing may be on its way by now.
+      if (!n?.direct || !Object.is(n.value, value)) return;
+      if (stored) notes.set(k, { ...n, stored: true, at: clock() });
+      else notes.delete(k);
+      write();
+    },
+    take() {
+      try {
+        const left = JSON.parse(store().getItem(key) ?? "[]") as [string, Note<V>][];
+        return left.filter(([, n]) => current(n)).map(([k, n]) => [k, n.value]);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
 /** Scoped to the store AND the login: a till is shared, a draft is not. */
 export function draftKey(scope: string, form: string, date: string): string {
   return `tl.draft.${scope}.${form}.${date}`;

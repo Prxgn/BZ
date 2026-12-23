@@ -13,7 +13,7 @@ import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
-import { createAutosaver, draftKey, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
+import { createAutosaver, createOutbox, draftKey, OUTBOX_MS, OUTBOX_STORED_MS, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
 import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
 import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
@@ -8049,7 +8049,37 @@ async function autosaveChecks() {
   eq("nor on another day", readDraft(box, draftKey("s1.ann", "shift", "2026-12-23"), 1000), null);
   eq("and not for ever", readDraft(box, mine, (DRAFT_DAYS + 1) * 86_400_000), null);
 
+  /* A refresh straight after typing. The next page may have been read
+     before the figure was stored, whether or not this one heard back. */
+  let now = 0;
+  const outbox = () => createOutbox<number>(() => box, "tl.unsent.report.s1", () => now);
+  const left = () => JSON.stringify(outbox().take());
+  const before = outbox();
+  before.mirror({ "mon|gross": 17 });
+  before.hold("mon|0182941", 12);
+  eq("a refresh finds what was still on its way", left(), '[["mon|gross",17],["mon|0182941",12]]');
+  before.mirror({});
+  before.release("mon|0182941", 12, true);
+  eq("and what was stored too late for the next page to have read", left(), '[["mon|gross",17],["mon|0182941",12]]');
+  now = OUTBOX_STORED_MS + 1;
+  eq("but not for long, as somebody may correct it", left(), "[]");
+  before.hold("mon|0182941", 13);
+  before.release("mon|0182941", 12, true);
+  now += OUTBOX_STORED_MS + 1;
+  eq("an answer about an older value does not settle the newer", left(), '[["mon|0182941",13]]');
+  before.mirror({ "mon|0182941": 13 });
+  before.release("mon|0182941", 13, false);
+  eq("one handed on to be retried stays noted", left(), '[["mon|0182941",13]]');
+  before.hold("mon|7", 1);
+  before.release("mon|7", 1, false);
+  eq("a refused one is not brought back", left(), '[["mon|0182941",13]]');
+  now += OUTBOX_MS + 1;
+  eq("nothing is brought back long afterwards", left(), "[]");
+
   const read = (p: string) => readFileSync(join(findRoot(), p), "utf8");
+  const lotteryStore = read("lib/lottery/store.ts");
+  eq("the lottery picks up what the last page left unanswered",
+     /reportOutbox\.mirror/.test(lotteryStore) && /readingOutbox\.hold/.test(lotteryStore) && /outbox\.take\(\)/.test(lotteryStore), true);
   const report = read("components/lottery/DailyPanels.tsx");
   eq("the lottery report has no Save button to forget", /Save changes|onClick=\{save\}/.test(report), false);
   eq("changing the date does not throw figures away", /setDraft\(\{\}\)/.test(report), false);
