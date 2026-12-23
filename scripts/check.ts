@@ -14,6 +14,8 @@ import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { createAutosaver, createOutbox, draftKey, OUTBOX_MS, OUTBOX_STORED_MS, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
+import { tabTarget } from "../lib/lottery/endBoxes";
+import { couldBeScan } from "../components/lottery/useScannerCapture";
 import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
 import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
@@ -7929,6 +7931,21 @@ section("One way through the day");
   eq("a long refusal stays up long enough to read", shown(100) >= 6000, true);
   eq("a short one still gets out of the way", shown(20) <= 3000, true);
 }
+/* ---- Tab goes down the End numbers ---- */
+{
+  eq("Tab goes to the End box below", tabTarget("12", 0, 3, false), 1);
+  eq("from an empty one as well", tabTarget("", 1, 3, false), 2);
+  eq("Shift+Tab goes back up", tabTarget("12", 2, 3, true), 1);
+  eq("Tab can still leave the list at the bottom", tabTarget("12", 2, 3, false), null);
+  eq("and at the top", tabTarget("12", 0, 3, true), null);
+  eq("a scanner's own Tab does not move off the row it was aimed at", tabTarget("18010018294101234", 0, 3, false), null);
+  eq("a Tab after a typed count is not taken for a scan", couldBeScan("120"), false);
+  eq("a Tab after a barcode is", couldBeScan("18010018294101"), true);
+  const src = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+  eq("storing an End number does not rebuild its box under the cursor",
+     /<EndBox/.test(src) && !/key=\{`[^`]*\$\{endVal\}/.test(src), true);
+}
+
 /* ---- A ticket on file at the wrong price ---- */
 {
   type B = Parameters<typeof planCorrection>[0][number];

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useLottery } from "./context";
 import { NewBookFromScan, type PendingScan } from "./NewBookFromScan";
 import { ManagerPinPrompt } from "./Modals";
+import { EndBox } from "./EndBox";
 import { useScannerCapture } from "./useScannerCapture";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
@@ -886,16 +887,16 @@ function TicketTableRows({
                   TO
                 </span>
               ) : (
-              <input
+              <EndBox
                 type="number"
                 min="0"
                 step="1"
                 className="end-input no-spin"
                 data-autosave=""
-                defaultValue={endVal === null ? "" : endVal}
+                saved={endVal}
                 placeholder={String(start)}
-                key={`${b.bookNumber}-${selectedDate}-${endVal}`}
-                ref={inputRefs ? (el) => { inputRefs.current[b.bookNumber] = el; } : undefined}
+                key={`${b.bookNumber}-${selectedDate}`}
+                boxRef={inputRefs ? (el) => { inputRefs.current[b.bookNumber] = el; } : undefined}
                 onFocus={onFocusRow ? () => onFocusRow(b.bookNumber) : undefined}
                 onBlur={(e) => {
                   onBlurRow?.(b.bookNumber);
@@ -1119,10 +1120,16 @@ export function CounterPanel({
 
       const readingOk = await actions.setReading(book.bookNumber, selectedDate, parsed.ticketNumber);
       if (!readingOk) return;
+      const aimed = focusedBookRef.current !== null;
       const input = inputRefs.current[book.bookNumber];
-      if (input) input.value = String(parsed.ticketNumber);
+      if (input) {
+        input.value = String(parsed.ticketNumber);
+        // Out of the box, so the next scan finds its own row. Left in it,
+        // every book after this one would be refused for not being this one.
+        input.blur();
+      }
       showToast(
-        focusedBookRef.current
+        aimed
           ? `${book.bookNumber}: End set to ${parsed.ticketNumber} from scan`
           : `${book.bookNumber} (${book.gameName || "book"}): End set to ${parsed.ticketNumber}`
       );
