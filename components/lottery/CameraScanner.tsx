@@ -32,6 +32,11 @@ import {
  */
 type FrameDecoder = (video: HTMLVideoElement) => Promise<string[]>;
 
+export interface ScanResult {
+  ok: boolean;
+  text: string;
+}
+
 /** Whether a run of digits is a length this store's tickets actually use. */
 type Accepts = (digits: string) => boolean;
 
@@ -219,6 +224,8 @@ export function CameraScanner({
   paused = false,
   hidden = false,
   title = "Scan a book",
+  result = null,
+  progress,
 }: {
   open: boolean;
   onScan: (raw: string) => void;
@@ -227,6 +234,12 @@ export function CameraScanner({
   paused?: boolean;
   hidden?: boolean;
   title?: string;
+  /* What became of the last scan. The camera covers the page, toasts and
+     all, so somebody working down a rack with it open would otherwise never
+     learn that the last ticket was refused. */
+  result?: ScanResult | null;
+  /** How the count is going, so they know when to stop. */
+  progress?: string;
   /* What this store's tickets look like, so the camera is exactly as
      strict about a length as the rest of the app is. Without it a
      truncated read of a tilted ticket is merely unlikely to be taken;
@@ -559,6 +572,12 @@ export function CameraScanner({
                 at, and the reason this felt like it needed lining up. */}
             <div className="cam-aim" aria-hidden />
           </div>
+          {(result || progress) && (
+            <div className="cam-result" role="status">
+              {result && <strong className={result.ok ? "ok" : "bad"}>{result.text}</strong>}
+              {progress && <span>{progress}</span>}
+            </div>
+          )}
           <div className="cam-foot">
             <span className="cam-hint">{error ?? hint}</span>
             {/* A camera that was refused or could not start has no frames

@@ -1390,6 +1390,8 @@ table.data-table td.quiet{color:transparent;}
 .setup-rail button.on .sr-count{background:rgba(247,244,236,.18);color:var(--gold-soft);}
 .setup-body{min-width:0;}
 
+.count-camera{margin-bottom:10px;}
+
 /* ---------------------------------------------------------
    The camera, standing in for the scanner on the counter.
 
@@ -1448,6 +1450,14 @@ table.data-table td.quiet{color:transparent;}
   flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:14px 16px;background:rgba(0,0,0,.6);
 }
+.cam-result{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 16px;background:#000;font-size:13px;
+}
+.cam-result strong{font-size:15px;}
+.cam-result strong.ok{color:#7FE0A7;}
+.cam-result strong.bad{color:#FFB4A8;}
+.cam-result span{margin-left:auto;white-space:nowrap;}
 .cam-hint{font-size:13px;font-weight:700;color:var(--gold-soft);}
 .cam-msg{padding:24px 20px;max-width:460px;margin:0 auto;}
 .cam-msg p{font-size:14px;line-height:1.6;margin:0 0 12px;}

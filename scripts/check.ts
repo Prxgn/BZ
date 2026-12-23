@@ -6308,7 +6308,23 @@ section("Scanning with a camera");
   eq("and starts the day the same way a scan does",
      /onScan=\{\(raw\) => \{[^]*?actions\.startDay\(selectedDate\)/.test(app), true);
   eq("the button is only offered where a camera is reachable",
-     /onCamera=\{canCamera \? \(\) => setCameraOpen\(true\) : undefined\}/.test(app), true);
+     (app.match(/onCamera=\{/g) ?? []).every((_, i) => /^onCamera=\{canCamera \? /.test(app.slice([...app.matchAll(/onCamera=\{/g)][i].index))), true);
+
+  /* The end-of-day count. The camera was offered only on the screen before
+     the day is opened and shut itself after one ticket, so in the one place
+     somebody has forty tickets to read there was no camera at all. */
+  const panels = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+  const counting = panels.slice(panels.indexOf("export function CounterPanel"));
+  const mounted = app.slice(app.indexOf("<CounterPanel"), app.indexOf("/>", app.indexOf("<CounterPanel")));
+  eq("the camera can be opened from the count itself",
+     /onClick=\{onCamera\}/.test(counting) && /onCamera=\{/.test(mounted), true);
+  const afterScan = app.slice(app.indexOf("onScan={(raw)"), app.indexOf("/>", app.indexOf("onScan={(raw)")));
+  eq("and stays open for the next ticket", /setCameraOpen\(false\)/.test(afterScan), false);
+  eq("it says what became of each one, as it covers the toasts",
+     /result=\{scanResult\}/.test(app) && /onResult=\{setScanResult\}/.test(mounted) &&
+       (counting.slice(counting.indexOf("const handleScan"), counting.indexOf("useScannerCapture(handleScan")).match(/showToast\(/g) ?? []).length === 1, true);
+  eq("and waits while a book it has not seen is added",
+     /onReviewing=\{setReviewingScan\}/.test(mounted) && /paused=\{reviewingScan\}/.test(app), true);
 
   // Reading the browser through an effect would mean a first paint that does
   // not know whether it can offer a camera, and would add to a lint baseline
