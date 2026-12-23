@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { LotteryBook, LotteryData } from "@/lib/lottery/types";
-import { useLotteryStore } from "@/lib/lottery/store";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { LotteryBook } from "@/lib/lottery/types";
+import type { useLotteryStore } from "@/lib/lottery/store";
 import { isDayStarted, todayStr } from "@/lib/lottery/logic";
 import { useScannerCapture } from "./useScannerCapture";
 import { clampToToday } from "@/lib/lottery/dates";
@@ -12,7 +12,7 @@ import { CounterPanel, ReceivePanel, ReportPanel } from "./DailyPanels";
 import { ManageBooksPanel, ReportsPanel, SettlementPanel } from "./OfficePanels";
 import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
-import { ConfirmModal, Overlay, Toast } from "./primitives";
+import { ConfirmModal, Overlay } from "./primitives";
 import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTodayTotal, onlineNetForDate, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
 import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
 import { parseLayout, type PanelId } from "@/lib/modules/layout";
@@ -31,7 +31,18 @@ const CameraScanner = dynamic(() => import("./CameraScanner").then((m) => m.Came
   ssr: false,
 });
 
-export function LotteryApp({ initialData, role }: { initialData: LotteryData; role: "OWNER" | "CLERK" }) {
+export function LotteryApp({
+  store,
+  showToast,
+  role,
+}: {
+  /* Owned by the shell, not here. This component is unmounted by opening any
+     other module, and holding the data here meant coming back to the lottery
+     as it was when the page loaded, with everything saved since missing. */
+  store: ReturnType<typeof useLotteryStore>;
+  showToast: (msg: string) => void;
+  role: "OWNER" | "CLERK";
+}) {
   const [selectedDate, setSelectedDateRaw] = useState(todayStr());
   const [appMode, setAppMode] = useState<"daily" | "office">("daily");
   const [activeTab, setActiveTab] = useState("report");
@@ -59,17 +70,6 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
   const [stepId, setStepId] = useState<StepId>("report");
   const [visited, setVisited] = useState<Set<StepId>>(() => new Set<StepId>(["report"]));
   const [closing, setClosing] = useState(false);
-
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    // Long enough to read. A refusal is a sentence or two and "added" is
-    // three words; at one speed for both, the reason a scan was refused was
-    // gone before anybody at a counter had looked up.
-    toastTimer.current = setTimeout(() => setToast(null), Math.min(9000, Math.max(2600, msg.length * 75)));
-  }, []);
 
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const confirm = useCallback((title: string, message: string, onConfirm: () => void) => {
@@ -106,7 +106,7 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
     () => false
   );
 
-  const { data, ...actions } = useLotteryStore(initialData, showToast);
+  const { data, ...actions } = store;
 
   // The steps this store actually has, and where in them we are.
   const steps = useMemo(() => stepsFor(data), [data]);
@@ -456,7 +456,6 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
           setConfirmState(null);
         }}
       />
-      <Toast message={toast} />
     </LotteryCtx.Provider>
   );
 }

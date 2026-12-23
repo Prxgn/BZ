@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { DraftNote, useDraft } from "../useDraft";
 
 /* ---------------------------------------------------------
    Jobber EFT — proving the draft equals the loads it covers.
@@ -19,6 +20,27 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
   const [credits, setCredits] = useState("");
   const [lines, setLines] = useState([{ description: "", amount: "" }]);
   const [busy, setBusy] = useState(false);
+
+  const untouched = !refNumber && !amount && !credits && lines.every((l) => !l.description && !l.amount);
+  useDraft({
+    form: "eft",
+    value: { draftDate, jobberId, refNumber, amount, credits, lines },
+    blank: untouched,
+    onRestore: (d) => {
+      setDraftDate(d.draftDate);
+      setJobberId(d.jobberId);
+      setRefNumber(d.refNumber);
+      setAmount(d.amount);
+      setCredits(d.credits);
+      setLines(d.lines);
+    },
+  });
+  function startOver() {
+    setRefNumber("");
+    setAmount("");
+    setCredits("");
+    setLines([{ description: "", amount: "" }]);
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,10 +84,7 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
       onToast("Couldn't save that draft");
       return;
     }
-    setRefNumber("");
-    setAmount("");
-    setCredits("");
-    setLines([{ description: "", amount: "" }]);
+    startOver();
     onToast("EFT draft saved");
     load();
   }
@@ -253,6 +272,7 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
             <span className="val">{money(Math.abs(difference))}</span>
           </div>
 
+          <DraftNote show={!untouched} what="EFT" onDiscard={startOver} />
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
             <button
               className="btn btn-ghost btn-sm"

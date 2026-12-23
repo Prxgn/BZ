@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { TANK_GRADES } from "@/lib/modules/fuel";
+import { DraftNote, useDraft } from "../useDraft";
 import { ScanPrice } from "./ScanPrice";
 import { PriceSearch } from "./PriceSearch";
 
@@ -71,6 +72,10 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
 
   const [form, setForm] = useState<Record<string, string>>({ shiftNumber: "1" });
   const [busy, setBusy] = useState(false);
+
+  // The shift number is filled in for them, so on its own it is not a start.
+  const untouched = Object.entries(form).every(([k, v]) => k === "shiftNumber" || !v);
+  useDraft({ form: "shift", date, value: form, blank: untouched, onRestore: setForm });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -236,6 +241,7 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
             <span className="val">{money(Math.abs(overShort))}</span>
           </div>
 
+          <DraftNote show={!untouched} what="shift" onDiscard={() => setForm({ shiftNumber: form.shiftNumber ?? "1" })} />
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
               {busy ? "Saving…" : "Close shift"}
@@ -260,6 +266,12 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [form, setForm] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+
+  /* This form keeps its figures after saving, so what was filed is
+     remembered: only something different from it is unsaved. */
+  const [filed, setFiled] = useState("");
+  const untouched = Object.values(form).every((v) => !v) || JSON.stringify(form) === filed;
+  useDraft({ form: "tank-reading", date, value: form, blank: untouched, onRestore: setForm });
 
   const load = useCallback(async () => {
     try {
@@ -295,6 +307,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
       onToast("Couldn't save that reading");
       return;
     }
+    setFiled(JSON.stringify(form));
     onToast("Reading saved");
     load();
   }
@@ -449,6 +462,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                 <span className="val">{Math.abs(variance).toFixed(1)}</span>
               </div>
 
+              <DraftNote show={!untouched} what="reading" onDiscard={() => setForm({})} />
               <div className="action-bar" style={{ padding: "10px 0 0" }}>
                 <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
                   {busy ? "Saving…" : "Save reading"}

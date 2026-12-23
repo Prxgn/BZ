@@ -270,13 +270,15 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
   const { data, selectedDate, actions, showToast } = useLottery();
   const rep = getReport(data, selectedDate);
 
-  // The report is typed off a paper printout, a figure at a time, and saving
-  // on every keystroke meant a half-typed "17" was briefly saved as 1. Edits
-  // are held here and written on Save changes. Counter readings deliberately
-  // do NOT work this way — a scan has to land without anyone pressing a
-  // button.
-  const [draft, setDraft] = useState<Record<string, number | null>>({});
-  useEffect(() => setDraft({}), [selectedDate]);
+  // Typed figures save themselves once the typing pauses; see editReport.
+  // What is typed and not yet stored is shown over what is, and it is kept
+  // per day, so changing the date mid-figure takes nothing with it.
+  const { status, held, problem } = actions.reportState;
+  const draft: Record<string, number | null | undefined> = Object.fromEntries(
+    Object.entries(held)
+      .filter(([k]) => k.startsWith(`${selectedDate}|`))
+      .map(([k, v]) => [k.slice(selectedDate.length + 1), v])
+  );
 
   const field = (key: keyof typeof rep): number =>
     draft[key] !== undefined ? Number(draft[key] ?? 0) : Number((rep[key] as number) ?? 0);
@@ -293,25 +295,8 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
         return;
       }
     }
-    setDraft((d) => ({ ...d, [key]: v }));
+    actions.editReport(selectedDate, key, v);
   };
-  const dirty = Object.keys(draft).length > 0;
-
-  const [saving, setSaving] = useState(false);
-  async function save() {
-    setSaving(true);
-    try {
-      for (const [key, v] of Object.entries(draft)) {
-        const ok = await actions.setReportField(selectedDate, key, v);
-        if (!ok) return;
-      }
-      setDraft({});
-      showToast("Report saved");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const grossSales = field("grossSales");
   const cancels = field("cancels");
   const debits = field("debits");
@@ -335,10 +320,10 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
   const overrideActive = overrideRaw !== null && overrideRaw !== undefined;
 
   const reported = (key: keyof typeof rep): number | null =>
-    draft[key] !== undefined ? draft[key] : ((rep[key] as number | null) ?? null);
+    draft[key] !== undefined ? (draft[key] as number | null) : ((rep[key] as number | null) ?? null);
 
   return (
-    <section {...slotProps(slot, active, "panel-report")}>
+    <section {...slotProps(slot, active, "panel-report")} onBlur={() => void actions.flushReport()}>
       <h2 className="col-title">Report</h2>
 
       {/* The answer first, as the sum it actually is. A lone figure labelled
@@ -499,12 +484,23 @@ export function ReportPanel({ active, slot }: { active: boolean; slot?: Slot }) 
 
       <RemovedToday />
 
-      {/* Explicit save, because these are typed figures rather than scans. */}
-      <div className={`save-bar${dirty ? " dirty" : ""}`}>
-        <span className="save-note">{dirty ? "Unsaved changes" : "All changes saved"}</span>
-        <button className="btn btn-primary" disabled={!dirty || saving} onClick={save}>
-          {saving ? "Saving\u2026" : "Save changes"}
-        </button>
+      {/* Nothing to press. It says where things stand, and only offers a
+          button when the saving has run into something. */}
+      <div className={`save-bar${status === "offline" || status === "refused" ? " dirty" : ""}`} role="status">
+        <span className="save-note">
+          {status === "saved"
+            ? "Saves by itself \u2014 all changes saved"
+            : status === "saving"
+              ? "Saving\u2026"
+              : status === "offline"
+                ? "No connection. Your figures are kept here and will save when it comes back. Leave this page open."
+                : `Not saved: ${problem}`}
+        </span>
+        {status === "offline" && (
+          <button className="btn btn-ghost btn-sm" onClick={() => void actions.flushReport()}>
+            Try now
+          </button>
+        )}
       </div>
 
       <p className="footer-note">All figures for the selected date. Switch dates above — Begin auto-fills from the prior day&apos;s End.</p>
@@ -790,6 +786,7 @@ function TicketTableRows({
               {onSlot ? (
                 <input
                   className="slot-input"
+                  data-autosave=""
                   inputMode="numeric"
                   aria-label={`Box number for ${b.bookNumber}`}
                   defaultValue={b.slot ?? ""}
@@ -894,6 +891,7 @@ function TicketTableRows({
                 min="0"
                 step="1"
                 className="end-input no-spin"
+                data-autosave=""
                 defaultValue={endVal === null ? "" : endVal}
                 placeholder={String(start)}
                 key={`${b.bookNumber}-${selectedDate}-${endVal}`}

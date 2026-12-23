@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { money } from "@/lib/lottery/logic";
+import { createAutosaver } from "@/lib/autosave";
+import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
 import {
   BILLS,
   COINS,
@@ -240,6 +242,44 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     return () => ac.abort();
   }, [date]);
 
+  /* A figure that finds no connection is held and sent again, rather than
+     sitting on the screen looking saved. One that is refused says why and
+     the sheet goes back to what is really stored. */
+  const [saver] = useState(() => {
+    // Said once, not every few seconds for as long as the line is down.
+    let told = false;
+    return createAutosaver<Record<string, unknown>>({
+      send: async ([[, body]]) => {
+        const res = await fetch("/api/daysheet", {
+          method: "POST",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }).catch(() => null);
+        if (!res || res.status >= 500) {
+          if (!told) onToast("No connection. Your figures are kept and will save when it comes back. Leave this page open.");
+          told = true;
+          return "retry";
+        }
+        told = false;
+        if (res.ok) return "ok";
+        const why = (await res.json().catch(() => ({})))?.error ?? "That figure didn't save";
+        onToast(why);
+        void load(String(body.date));
+        return { refused: why };
+      },
+    });
+  });
+  useFlushOnLeave([saver]);
+
+  /** True once the server has it. */
+  async function store(what: string, body: Record<string, unknown>): Promise<boolean> {
+    const key = `${date}|${what}`;
+    saver.set(key, { date, ...body });
+    await saver.flush();
+    return !(key in saver.state().held);
+  }
+
   // Saved on blur rather than on every keystroke: these are figures read off
   // a printed report a digit at a time, and saving mid-number would store a
   // half-typed "17" as 1.
@@ -253,15 +293,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     });
     if (amounts[lineId] === amount) return;
     setAmounts((a) => ({ ...a, [lineId]: amount }));
-    const res = await fetch("/api/daysheet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date, lineId, amount }),
-    });
-    if (!res.ok) {
-      onToast((await res.json().catch(() => ({})))?.error ?? "That figure didn't save");
-      void load(date);
-    }
+    await store(`line:${lineId}`, { lineId, amount });
   }
 
   async function saveFuel(grade: string) {
@@ -274,29 +306,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
       delete next[`${grade}-a`];
       return next;
     });
-    const res = await fetch("/api/daysheet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date, fuelGrade: grade, gallons: g, amount: a }),
-    });
-    if (!res.ok) {
-      onToast((await res.json().catch(() => ({})))?.error ?? "That figure didn't save");
-      void load(date);
-    }
+    await store(`fuel:${grade}`, { fuelGrade: grade, gallons: g, amount: a });
   }
 
   async function saveField(field: keyof Sheet, value: number | string | null) {
     setSheet((s) => ({ ...s, [field]: value }));
-    const res = await fetch("/api/daysheet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date, [field]: value }),
-    });
-    if (!res.ok) {
-      onToast((await res.json().catch(() => ({})))?.error ?? "That didn't save");
-      void load(date);
-      return;
-    }
+    if (!(await store(String(field), { [field]: value }))) return;
     // The check drawer's remaining is what tomorrow opens on, so a change to
     // today has to be re-read rather than guessed at on screen.
     if (field === "checksIn" || field === "checksBanked" || field === "checkOpeningOverride") void load(date);
@@ -391,7 +406,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   if (loading) return <div className="empty-state">Loading…</div>;
 
   return (
-    <div className="cs">
+    <div className="cs" data-autosave="">
       {/* The answer, before anything that produces it. */}
       <div className={`cs-verdict ${state}`}>
         <div className="cs-gap">
