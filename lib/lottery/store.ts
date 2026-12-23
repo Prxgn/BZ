@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { LotteryBook, LotteryData, RemovedBook } from "./types";
+import type { GameCatalogEntry, LotteryBook, LotteryData, RemovedBook } from "./types";
 import { currentPosition, remainingValue, todayStr } from "./logic";
 import * as api from "./client";
 import { createAutosaver, type SaveState } from "@/lib/autosave";
@@ -232,6 +232,34 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
             : d.games,
         }));
         return true;
+      }),
+    [guarded]
+  );
+
+  const correctTicket = useCallback(
+    (input: api.TicketCorrection) =>
+      guarded(async () => {
+        const { books, game } = await api.correctTicket(input);
+        const fixed = new Map(books.map((b) => [b.bookNumber, b]));
+        setData((d) => ({
+          ...d,
+          books: d.books.map((b) => ({ ...b, ...fixed.get(b.bookNumber) })),
+          games: game ? { ...d.games, [game.gameNumber]: game } : d.games,
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  // Lands in the shared data, not just the catalog's own list. It used to
+  // stay in that list, so a price corrected there went on being the old one
+  // for the next book scanned until somebody reloaded the page.
+  const saveGames = useCallback(
+    (rows: GameCatalogEntry[]) =>
+      guarded(async () => {
+        const res = await api.saveGames(rows);
+        setData((d) => ({ ...d, games: Object.fromEntries(res.games.map((g) => [g.gameNumber, g])) }));
+        return res;
       }),
     [guarded]
   );
@@ -523,6 +551,8 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     closeDay,
     setReading,
     receiveBook,
+    correctTicket,
+    saveGames,
     learnScanLayout,
     setVendingMachines,
     activateBook,

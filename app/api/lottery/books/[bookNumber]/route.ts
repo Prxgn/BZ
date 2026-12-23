@@ -4,8 +4,10 @@ import { requireSession } from "@/lib/auth/require";
 import { serializeBook, serializeRemovedBook, toUpperReturnType, toUpperStatus } from "@/lib/lottery/serialize";
 import type { BookStatus, ReturnType } from "@/lib/lottery/types";
 
-const STRING_FIELDS = ["dateActivated", "dateSoldOut", "dateReturned", "dateSettled", "lastReconciledDate", "gameNumber", "packNumber", "gameName"] as const;
-const NUMBER_FIELDS = ["activationStart", "returnValue", "price", "ticketCount", "totalValue"] as const;
+const STRING_FIELDS = ["dateActivated", "dateSoldOut", "dateReturned", "dateSettled", "lastReconciledDate", "gameNumber", "packNumber"] as const;
+// Not the price, the book size or the value. Those re-figure money already
+// counted, so they go through games/correct, which is the owner's.
+const NUMBER_FIELDS = ["activationStart", "returnValue"] as const;
 const BOOL_FIELDS = ["settled", "flagged"] as const;
 
 // A single generic PATCH backing every book action in the original app

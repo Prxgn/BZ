@@ -14,6 +14,7 @@ import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { createAutosaver, draftKey, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
+import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
 import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
@@ -7928,6 +7929,51 @@ section("One way through the day");
   eq("a long refusal stays up long enough to read", shown(100) >= 6000, true);
   eq("a short one still gets out of the way", shown(20) <= 3000, true);
 }
+/* ---- A ticket on file at the wrong price ---- */
+{
+  type B = Parameters<typeof planCorrection>[0][number];
+  const book = (over: Partial<B>): B =>
+    ({ bookNumber: "0182941", gameNumber: "1763", gameName: "", price: 30, ticketCount: 20, totalValue: 600,
+       status: "counter", activationStart: 0, returnValue: null, readings: {}, ...over }) as B;
+  const to = { gameName: "A Year for Life", price: 20, ticketCount: 30 };
+  const fix = (books: B[], at: Parameters<typeof planCorrection>[1], t = to) => {
+    const p = planCorrection(books, at, 20, t);
+    return p.ok ? p.books : p.error;
+  };
+  const shelf = [
+    book({ readings: { "2026-12-22": 5 } }),
+    book({ bookNumber: "2", status: "safe" }),
+    book({ bookNumber: "3", status: "sold" }),
+    book({ bookNumber: "4", gameNumber: "1801" }),
+    book({ bookNumber: "5", ticketCount: 25 }),
+  ];
+  const got = fix(shelf, { gameNumber: "1763", bookNumber: "0182941" });
+  eq("correcting a book corrects its game's books in the store, and no others",
+     Array.isArray(got) && got.map((b) => b.bookNumber).join(), "0182941,2,5");
+  eq("its value follows its price", Array.isArray(got) && got[0].totalValue, 600);
+  eq("a book given a size of its own keeps it", Array.isArray(got) && got[2].ticketCount, 25);
+  eq("a finished book is changed only when it is the one asked for",
+     JSON.stringify((fix(shelf, { gameNumber: "1763", bookNumber: "3" }) as { bookNumber: string }[]).map((b) => b.bookNumber)),
+     '["0182941","2","3","5"]');
+  eq("a book cannot be made smaller than it has been counted to",
+     typeof fix(shelf, { gameNumber: "1763", bookNumber: "0182941" }, { ...to, ticketCount: 4 }), "string");
+  const back = (returnValue: number) =>
+    (fix([book({ status: "returned", readings: { "2026-12-22": 5 }, returnValue })], { gameNumber: "1763", bookNumber: "0182941" }) as { returnValue: number }[])[0].returnValue;
+  eq("credit worked out from the wrong price is worked out again", back(15 * 30), 25 * 20);
+  eq("credit the lottery actually paid is left alone", back(123), 123);
+  eq("a book with no game number changes alone",
+     (fix([book({ gameNumber: "" }), book({ bookNumber: "2", gameNumber: "" })], { gameNumber: "", bookNumber: "2" }) as unknown[]).length, 1);
+  for (const price of [0, -5, 5.5, NaN]) {
+    eq(`a ticket cannot be $${price}`, correctionProblem({ ...to, price }) === null, false);
+  }
+
+  const read = (p: string) => readFileSync(join(findRoot(), p), "utf8");
+  eq("only the owner can change a price that is already on file",
+     /requireOwner\(request\)/.test(read("app/api/lottery/games/correct/route.ts")) &&
+       !/_FIELDS = \[[^\]]*"(price|ticketCount|totalValue)"/.test(read("app/api/lottery/books/[bookNumber]/route.ts")), true);
+  eq("the game catalog keeps no copy of the prices", /useState\(\(\) => Object\.values\(data\.games\)\)/.test(read("components/lottery/OfficePanels.tsx")), false);
+}
+
 /* ---- Saving without a Save button ---- */
 async function autosaveChecks() {
   const sent: [string, number][][] = [];

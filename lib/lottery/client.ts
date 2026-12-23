@@ -1,6 +1,7 @@
 "use client";
 
-import type { BookStatus, LotteryData, LotteryStateCode, ReturnType } from "./types";
+import type { BookFix } from "./correctGame";
+import type { BookStatus, GameCatalogEntry, LotteryData, LotteryStateCode, ReturnType } from "./types";
 
 /** The server answered, and the answer was no. Anything else never arrived. */
 export class ApiError extends Error {
@@ -88,6 +89,29 @@ export function patchBook(
   }>
 ) {
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+export interface TicketCorrection {
+  bookNumber?: string;
+  gameNumber?: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+}
+
+/** Corrects a game, by itself or through one of its books. Owner only. */
+export function correctTicket(input: TicketCorrection) {
+  return api<{ books: BookFix[]; game: GameCatalogEntry | null }>("/api/lottery/games/correct", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function saveGames(games: GameCatalogEntry[]) {
+  return api<{ saved: number; rejected: number; games: GameCatalogEntry[] }>("/api/lottery/games", {
+    method: "POST",
+    body: JSON.stringify({ games }),
+  });
 }
 
 /** Marks a book removed. Reversible, and no PIN: see the route's comment. */
