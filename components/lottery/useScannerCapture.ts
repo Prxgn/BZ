@@ -51,6 +51,11 @@ export interface ScanAttempt {
   reason: string | null;
 }
 
+/** Long enough that a Tab after it is a scanner's and not a person's. */
+export function couldBeScan(buffer: string): boolean {
+  return stripPrefix(buffer).length >= MIN_SCAN_LENGTH;
+}
+
 export function judge(raw: string, avgGap: number, terminator: ScanAttempt["terminator"]): ScanAttempt {
   const buffer = stripPrefix(raw);
   const base = { buffer, avgGap, terminator };
@@ -134,10 +139,11 @@ export function useScannerCapture(
       const now = performance.now();
 
       // Enter and Tab are the two suffixes scanners ship with. Tab would
-      // otherwise move focus and silently discard the scan.
+      // otherwise move focus and silently discard the scan. Only a scan's,
+      // though: a person typing 12 and Tab quickly had the Tab swallowed too.
       if (e.key === "Enter" || e.key === "Tab") {
         if (bufferRef.current.length > 0) {
-          if (e.key === "Tab") e.preventDefault();
+          if (e.key === "Tab" && couldBeScan(bufferRef.current)) e.preventDefault();
           finish(e.key === "Enter" ? "Enter" : "Tab");
         }
         return;

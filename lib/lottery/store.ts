@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { GameCatalogEntry, LotteryBook, LotteryData, RemovedBook } from "./types";
 import { currentPosition, remainingValue, todayStr } from "./logic";
 import * as api from "./client";
-import { createAutosaver, type SaveState } from "@/lib/autosave";
+import { createAutosaver, createOutbox, type SaveState } from "@/lib/autosave";
 import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
 import { parseLayouts } from "./scan/profiles";
 
@@ -56,10 +56,20 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
      without a word. Waiting for a pause gives the first without the second:
      a figure caught half-typed is stored again, whole, a moment later. */
   const [reportState, setReportState] = useState<SaveState<number | null>>({ status: "saved", held: {}, problem: null });
+  const [reportOutbox] = useState(() =>
+    createOutbox<number | null>(() => window.sessionStorage, `tl.unsent.report.${initial.storeId}`)
+  );
+  const [readingOutbox] = useState(() =>
+    createOutbox<number | null>(() => window.sessionStorage, `tl.unsent.reading.${initial.storeId}`)
+  );
+
   const [reportSaver] = useState(() =>
     createAutosaver<number | null>({
       groupOf: (key) => key.split("|")[0],
-      onChange: setReportState,
+      onChange: (state) => {
+        setReportState(state);
+        reportOutbox.mirror(state.held);
+      },
       send: async (entries) => {
         const date = entries[0][0].split("|")[0];
         const patch = Object.fromEntries(entries.map(([key, v]) => [key.split("|")[1], v]));
@@ -86,6 +96,7 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
   const [readingSaver] = useState(() =>
     createAutosaver<number | null>({
       delay: 5000,
+      onChange: (state) => readingOutbox.mirror(state.held),
       send: async ([[key, endCount]]) => {
         const cut = key.indexOf("|");
         const date = key.slice(0, cut);
@@ -105,6 +116,16 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
   );
 
   useFlushOnLeave([reportSaver, readingSaver]);
+
+  // Whatever the page before this one sent that this one was read too early
+  // to include.
+  useEffect(() => {
+    for (const [outbox, saver] of [[reportOutbox, reportSaver], [readingOutbox, readingSaver]] as const) {
+      const left = outbox.take();
+      for (const [key, value] of left) saver.set(key, value);
+      if (left.length > 0) void saver.flush();
+    }
+  }, [reportOutbox, reportSaver, readingOutbox, readingSaver]);
 
   const editReport = useCallback(
     (date: string, key: string, value: number | null) => reportSaver.set(`${date}|${key}`, value),
@@ -162,18 +183,23 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
         const key = `${date}|${bookNumber}`;
         // Whatever was waiting for this book is older than this.
         readingSaver.drop(key);
+        readingOutbox.hold(key, endCount);
+        let stored = false;
         try {
           await api.saveReading(bookNumber, date, endCount);
+          stored = true;
         } catch (e) {
           if (!api.worthRetrying(e)) throw e;
           readingSaver.set(key, endCount);
           onError(`No connection. ${bookNumber} is being kept and will save itself. Leave this page open.`);
           return undefined;
+        } finally {
+          readingOutbox.release(key, endCount, stored);
         }
         storeReading(bookNumber, date, endCount);
         return true;
       }),
-    [guarded, onError, readingSaver, storeReading]
+    [guarded, onError, readingOutbox, readingSaver, storeReading]
   );
 
   const receiveBook = useCallback(
