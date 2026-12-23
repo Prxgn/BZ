@@ -3977,3 +3977,8 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 }
 .cs-verdict.short .cs-gap .k{color:var(--money-out);border-color:var(--money-out);}
 .cs-verdict.over .cs-gap .k{color:var(--money-calc);border-color:var(--money-calc);}
+
+/* A login added to a store that already exists, from the store's own row
+   in owner's mode. Inset so it plainly belongs to the store above it. */
+.store-addlogin{margin-top:7px;}
+.newstore.sub-login{margin:9px 0 2px;padding:11px 12px 9px;}

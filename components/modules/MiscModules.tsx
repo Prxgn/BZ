@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { LOTTERY_STATES } from "@/lib/lottery/types";
+import { MIN_PASSWORD } from "@/lib/auth/passwordRules";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 
 /* ---------------------------------------------------------
@@ -300,6 +301,11 @@ export function MultiStoreModule({
   const [draft, setDraft] = useState({ ...BLANK });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /* Which store's row is showing the add-a-login form, and what is in
+     it. One at a time: two open forms is two places to lose a password. */
+  const [addingTo, setAddingTo] = useState<string | null>(null);
+  const [login, setLogin] = useState({ username: "", password: "", role: "OWNER" });
+  const [loginProblem, setLoginProblem] = useState<string | null>(null);
 
   /* The read is a plain function outside the component so the effect can
      hand its result to setState in a callback rather than calling one
@@ -344,6 +350,32 @@ export function MultiStoreModule({
         : `${d.store?.name} created. Sign in as ${draft.username.trim().toLowerCase()} to set it up.`
     );
     load();
+  }
+
+  async function addLogin(storeId: string, storeName: string) {
+    setBusy(true);
+    setLoginProblem(null);
+    try {
+      const res = await fetch(`/api/platform/stores/${storeId}/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(login),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string; user?: { email: string; role: string } };
+      if (!res.ok) {
+        // On the form, beside the thing that has to change.
+        setLoginProblem(d.error || "Couldn't add that login");
+        return;
+      }
+      onToast(`${d.user?.email} can now sign in to ${storeName}`);
+      setAddingTo(null);
+      setLogin({ username: "", password: "", role: "OWNER" });
+      void load();
+    } catch {
+      setLoginProblem("Couldn't add that login");
+    } finally {
+      setBusy(false);
+    }
   }
 
   /* A store owner who does not run the app sees their own store, and no
@@ -447,7 +479,7 @@ export function MultiStoreModule({
                 </div>
                 <div className="form-field">
                   <label>
-                    Password<span className="hint">At least 8 characters</span>
+                    Password<span className="hint">At least {MIN_PASSWORD} characters</span>
                   </label>
                   <input
                     type="password"
@@ -514,6 +546,73 @@ export function MultiStoreModule({
                     {s.people.map((p) => `${p.email} (${p.role.toLowerCase()})`).join(", ") || "no logins"}
                     {s.hasManagerPin ? "" : " — no manager PIN, so nothing can be removed"}
                   </div>
+
+                  {/* Every login after the first one used to have to be
+                      added from inside that store, by somebody already
+                      signed into it — no use when the person who needs
+                      the account is the reason you are here. */}
+                  {addingTo === s.id ? (
+                    <div className="newstore sub-login">
+                      <div className="field-grid">
+                        <div className="form-field">
+                          <label>Username</label>
+                          <input
+                            value={login.username}
+                            autoFocus
+                            autoComplete="off"
+                            onChange={(e) => setLogin((l) => ({ ...l, username: e.target.value }))}
+                          />
+                        </div>
+                        <div className="form-field">
+                          <label>
+                            Password<span className="hint">At least {MIN_PASSWORD} characters</span>
+                          </label>
+                          <input
+                            type="password"
+                            value={login.password}
+                            autoComplete="new-password"
+                            onChange={(e) => setLogin((l) => ({ ...l, password: e.target.value }))}
+                          />
+                        </div>
+                        <div className="form-field">
+                          <label>
+                            Can see<span className="hint">Owner sees everything; staff see the lottery</span>
+                          </label>
+                          <select value={login.role} onChange={(e) => setLogin((l) => ({ ...l, role: e.target.value }))}>
+                            <option value="OWNER">Everything — owner</option>
+                            <option value="CLERK">Lottery and messages — staff</option>
+                          </select>
+                        </div>
+                      </div>
+                      {loginProblem && <p className="newstore-bad">{loginProblem}</p>}
+                      <div className="newstore-do">
+                        <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => void addLogin(s.id, s.name)}>
+                          {busy ? "Adding…" : "Add this login"}
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setAddingTo(null);
+                            setLoginProblem(null);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      className="btn btn-sm btn-ghost store-addlogin"
+                      onClick={() => {
+                        setAddingTo(s.id);
+                        setLogin({ username: "", password: "", role: "OWNER" });
+                        setLoginProblem(null);
+                      }}
+                    >
+                      + Add a login to this store
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

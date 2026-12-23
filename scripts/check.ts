@@ -4004,6 +4004,23 @@ section("Staff management");
     eq("the script creates stores through the same function the screen does",
        /createStoreWithOwner\(prisma/.test(script), true);
 
+    /* Owner's mode could stand a store up with its first owner and then
+       had nothing more to say. Every login after that one had to be
+       added from inside that store by somebody already signed into it,
+       which is no use when the person who needs the account is the
+       reason you are there — and no use at all from a phone. */
+    const addUser = readFileSync(join(findRoot(), "app/api/platform/stores/[id]/users/route.ts"), "utf8");
+    eq("a login can be added to a store that already exists",
+       /requirePlatformAdmin\(request\)/.test(addUser), true);
+    eq("the store has to be a real one", /prisma\.store\.findUnique\(\{ where: \{ id \}/.test(addUser), true);
+    eq("and the username checked before anything is written",
+       /prisma\.user\.findUnique\(\{ where: \{ email \}/.test(addUser), true);
+    eq("with the same rules the staff screen uses",
+       /emailProblem\(email\) \?\? passwordProblem\(password\)/.test(addUser), true);
+    // Only the two roles exist; anything else is an owner by accident.
+    eq("an unknown role is not quietly granted", /body\.role === "CLERK" \? "CLERK" : "OWNER"/.test(addUser), true);
+    eq("the screen offers it on each store's own row", /\+ Add a login to this store/.test(screen), true);
+
     eq("a store owner who does not run the app sees no way to create one",
        /if \(!platformAdmin\) \{[\s\S]*?Ask whoever set this app up/.test(screen), true);
   }
