@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { recordId } from "@/lib/recordId";
+import { refusal } from "@/lib/modules/refusal";
 import { deliveryTotals, FUEL_GRADES, type DeliveryLine } from "@/lib/modules/fuel";
 
 // A fuel delivery, grade by grade.
@@ -81,83 +83,78 @@ export async function GET(request: Request) {
   return NextResponse.json({ rows });
 }
 
-export async function POST(request: Request) {
+async function save(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
 
   const b = await body(request);
   const date = typeof b.date === "string" ? b.date : "";
-  if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
-  if (isTooFarAhead(date)) {
+  if (date && isTooFarAhead(date)) {
     return NextResponse.json({ error: `${date} hasn't happened yet — pick a date up to today.` }, { status: 400 });
   }
 
+  /* A form that saves itself names the delivery before sending it, so the
+     same one arriving twice is a correction and not a second tanker. */
+  const changing = request.method === "PATCH";
+  const id = changing ? (typeof b.id === "string" ? b.id : null) : recordId(b.id);
+  if (changing && !id) return NextResponse.json({ error: "id is required" }, { status: 400 });
+
+  // Scoped to this store, so an id from somewhere else finds nothing.
+  const existing = id
+    ? await prisma.fuelPurchase.findFirst({ where: { id, storeId: session.storeId }, select: { id: true } })
+    : null;
+  if (!existing && changing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!existing && !date) return NextResponse.json({ error: "date is required" }, { status: 400 });
+
   const { lines, error } = cleanLines(b.lines);
   if (error) return NextResponse.json({ error }, { status: 400 });
 
   const vendorId = await resolveVendor(b.vendorId, session.storeId);
   if (vendorId === false) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const row = await prisma.fuelPurchase.create({
-    data: {
-      storeId: session.storeId,
-      date,
-      invoiceNo: String(b.invoiceNo ?? "").slice(0, 60),
-      deliveredAt: String(b.deliveredAt ?? "").slice(0, 20),
-      vendorId,
-      notes: String(b.notes ?? "").slice(0, 2000),
-      paymentMethod: String(b.paymentMethod ?? "").slice(0, 20),
-      paymentDate: typeof b.paymentDate === "string" && b.paymentDate ? b.paymentDate : null,
-      paymentAmount: Math.min(num(b.paymentAmount), MAX_AMOUNT),
-      ...header(lines),
-      lines: { create: lines },
-    },
-    include,
-  });
-  return NextResponse.json({ row });
+  const data = {
+    invoiceNo: String(b.invoiceNo ?? "").slice(0, 60),
+    deliveredAt: String(b.deliveredAt ?? "").slice(0, 20),
+    vendorId,
+    // Left alone when the form does not carry it. It has no box for notes,
+    // and every edit used to wipe whatever was there.
+    ...(typeof b.notes === "string" ? { notes: b.notes.slice(0, 2000) } : {}),
+    paymentMethod: String(b.paymentMethod ?? "").slice(0, 20),
+    paymentDate: typeof b.paymentDate === "string" && b.paymentDate ? b.paymentDate : null,
+    paymentAmount: Math.min(num(b.paymentAmount), MAX_AMOUNT),
+    ...header(lines),
+    lines: { create: lines },
+  };
+
+  try {
+    if (existing && id) {
+      // The lines are replaced wholesale. A delivery is edited by re-reading
+      // the bill of lading, not by patching one grade of it, and matching
+      // rows up would be guesswork the moment a grade is added or dropped.
+      const [, row] = await prisma.$transaction([
+        prisma.fuelPurchaseLine.deleteMany({ where: { purchaseId: id } }),
+        prisma.fuelPurchase.update({ where: { id }, data: { ...(date ? { date } : {}), ...data }, include }),
+      ]);
+      return NextResponse.json({ row });
+    }
+    const row = await prisma.fuelPurchase.create({
+      data: { ...(id ? { id } : {}), storeId: session.storeId, date, ...data },
+      include,
+    });
+    return NextResponse.json({ row });
+  } catch (e) {
+    const no = refusal(e);
+    if (!no) throw e;
+    return NextResponse.json({ error: no.error }, { status: no.status });
+  }
+}
+
+export async function POST(request: Request) {
+  return save(request);
 }
 
 export async function PATCH(request: Request) {
-  const { session, response } = await requireSession(request);
-  if (!session) return response;
-
-  const b = await body(request);
-  const id = typeof b.id === "string" ? b.id : "";
-  if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-
-  // Scoped to this store, so an id from somewhere else finds nothing.
-  const existing = await prisma.fuelPurchase.findFirst({ where: { id, storeId: session.storeId }, select: { id: true } });
-  if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  const { lines, error } = cleanLines(b.lines);
-  if (error) return NextResponse.json({ error }, { status: 400 });
-
-  const vendorId = await resolveVendor(b.vendorId, session.storeId);
-  if (vendorId === false) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  // The lines are replaced wholesale. A delivery is edited by re-reading the
-  // bill of lading, not by patching one grade of it, and matching rows up
-  // would be guesswork the moment a grade is added or dropped.
-  const [, row] = await prisma.$transaction([
-    prisma.fuelPurchaseLine.deleteMany({ where: { purchaseId: id } }),
-    prisma.fuelPurchase.update({
-      where: { id },
-      data: {
-        ...(typeof b.date === "string" && b.date ? { date: b.date } : {}),
-        invoiceNo: String(b.invoiceNo ?? "").slice(0, 60),
-        deliveredAt: String(b.deliveredAt ?? "").slice(0, 20),
-        vendorId,
-        notes: String(b.notes ?? "").slice(0, 2000),
-        paymentMethod: String(b.paymentMethod ?? "").slice(0, 20),
-        paymentDate: typeof b.paymentDate === "string" && b.paymentDate ? b.paymentDate : null,
-        paymentAmount: Math.min(num(b.paymentAmount), MAX_AMOUNT),
-        ...header(lines),
-        lines: { create: lines },
-      },
-      include,
-    }),
-  ]);
-  return NextResponse.json({ row });
+  return save(request);
 }
 
 export async function DELETE(request: Request) {

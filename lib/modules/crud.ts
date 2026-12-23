@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { recordId } from "@/lib/recordId";
+import { ownedElsewhere, refusal } from "./refusal";
 
 // Most of the non-lottery modules are the same shape: a store-scoped list of
 // rows you can create, edit, and delete. Rather than ten hand-written route
@@ -24,6 +26,11 @@ export interface CrudConfig {
   numericFields?: string[];
   booleanFields?: string[];
   intFields?: string[];
+  /* Fields naming a row in another table, and which table. Each is proved to
+     be this store's before it is written, and an empty pick is no pick: ""
+     is not the id of anything and the database refuses it. */
+  refs?: Record<string, keyof typeof prisma>;
+  nullableFields?: string[];
   orderBy?: Record<string, "asc" | "desc">;
   include?: Record<string, unknown>;
   // Extra where-clause built from query params (e.g. ?date=2026-09-07).
@@ -51,7 +58,7 @@ function coerce(body: Record<string, unknown>, cfg: CrudConfig): Record<string, 
     if (cfg.numericFields?.includes(f)) out[f] = Number(v) || 0;
     else if (cfg.intFields?.includes(f)) out[f] = Math.round(Number(v) || 0);
     else if (cfg.booleanFields?.includes(f)) out[f] = Boolean(v);
-    else if (v === null) out[f] = null;
+    else if (v === null || (v === "" && (cfg.nullableFields?.includes(f) || cfg.refs?.[f]))) out[f] = null;
     else out[f] = typeof v === "string" ? v.trim() : v;
   }
   return out;
@@ -59,6 +66,28 @@ function coerce(body: Record<string, unknown>, cfg: CrudConfig): Record<string, 
 
 export function crudHandlers(cfg: CrudConfig) {
   const delegate = () => prisma[cfg.model] as unknown as Delegate;
+
+  async function refsAreOurs(fields: Record<string, unknown>, storeId: string): Promise<boolean> {
+    for (const [field, model] of Object.entries(cfg.refs ?? {})) {
+      const id = fields[field];
+      if (id === undefined || id === null) continue;
+      const row = (await (prisma[model] as unknown as Delegate).findUnique({ where: { id } })) as { storeId?: string } | null;
+      if (row?.storeId !== storeId) return false;
+    }
+    return true;
+  }
+
+  /** Run a write; anything the database refuses comes back in words. */
+  async function write(run: () => Promise<unknown>) {
+    try {
+      const row = await run();
+      return NextResponse.json({ row });
+    } catch (e) {
+      const no = refusal(e);
+      if (!no) throw e;
+      return NextResponse.json({ error: no.error }, { status: no.status });
+    }
+  }
 
   return {
     async GET(request: Request) {
@@ -85,11 +114,25 @@ export function crudHandlers(cfg: CrudConfig) {
       const dateErr = futureDateError(fields);
       if (dateErr) return NextResponse.json({ error: dateErr }, { status: 400 });
 
-      const row = await delegate().create({
-        data: { ...fields, storeId: session.storeId },
-        ...(cfg.include ? { include: cfg.include } : {}),
-      });
-      return NextResponse.json({ row });
+      if (!(await refsAreOurs(fields, session.storeId))) {
+        return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
+      }
+
+      // The same record sent again, because the first answer never arrived.
+      const id = recordId(body.id);
+      const existing = id ? ((await delegate().findUnique({ where: { id } })) as { storeId?: string } | null) : null;
+      if (existing && existing.storeId !== session.storeId) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const include = cfg.include ? { include: cfg.include } : {};
+      if (existing) return write(() => delegate().update({ where: { id }, data: fields, ...include }));
+
+      return write(() =>
+        delegate().create({
+          data: { ...fields, ...(id ? { id } : {}), storeId: session.storeId },
+          ...include,
+        })
+      );
     },
 
     async PATCH(request: Request) {
@@ -112,12 +155,17 @@ export function crudHandlers(cfg: CrudConfig) {
       const dateErr = futureDateError(fields);
       if (dateErr) return NextResponse.json({ error: dateErr }, { status: 400 });
 
-      const row = await delegate().update({
-        where: { id },
-        data: fields,
-        ...(cfg.include ? { include: cfg.include } : {}),
-      });
-      return NextResponse.json({ row });
+      if (!(await refsAreOurs(fields, session.storeId))) {
+        return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
+      }
+
+      return write(() =>
+        delegate().update({
+          where: { id },
+          data: fields,
+          ...(cfg.include ? { include: cfg.include } : {}),
+        })
+      );
     },
 
     async DELETE(request: Request) {

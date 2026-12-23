@@ -5,6 +5,7 @@ import type { LotteryBook } from "@/lib/lottery/types";
 import type { useLotteryStore } from "@/lib/lottery/store";
 import { isDayStarted, todayStr } from "@/lib/lottery/logic";
 import { useScannerCapture } from "./useScannerCapture";
+import type { ScanResult } from "./CameraScanner";
 import { clampToToday } from "@/lib/lottery/dates";
 import { LotteryCtx, useLottery, type LotteryCtxValue } from "./context";
 import { DailyTabs, DateStrip, DayLanding, Header, ModeSwitch, OfficeTabs } from "./Shell";
@@ -96,6 +97,12 @@ export function LotteryApp({
   const [manualMode, setManualMode] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
+  const [reviewingScan, setReviewingScan] = useState(false);
+  const openCamera = () => {
+    setScanResult(null);
+    setCameraOpen(true);
+  };
   /* Whether to offer the camera at all. The server cannot know, and a button
      that opens a panel saying "not supported" is worse than no button — so
      this is read from the browser, through the one hook that can do that
@@ -176,6 +183,8 @@ export function LotteryApp({
    * work already in it reads as an app that has not been paying attention.
    */
   const started = (isDayStarted(data, selectedDate) || dayHasWork(data, selectedDate)) && !forceLanding;
+
+  const leftToCount = booksMissingReading(data, selectedDate).length;
 
   /* The store's own arrangement of the daily panels, set once in Setup.
      Null means nobody has arranged anything, and the grid keeps its named
@@ -274,7 +283,7 @@ export function LotteryApp({
           }}
           onReceive={() => setReceiveOpen(true)}
           onReturn={() => setReturnOpen(true)}
-          onCamera={canCamera ? () => setCameraOpen(true) : undefined}
+          onCamera={canCamera ? openCamera : undefined}
         />
       )}
 
@@ -365,6 +374,9 @@ export function LotteryApp({
             queuedScan={queuedScan}
             onQueuedScanHandled={() => setQueuedScan(null)}
             onScan={showSelling}
+            onCamera={canCamera ? openCamera : undefined}
+            onResult={setScanResult}
+            onReviewing={setReviewingScan}
             onActivate={(target, machine) => {
               setActivateMachine(machine);
               setActivateTarget(target);
@@ -401,8 +413,15 @@ export function LotteryApp({
         accepts={(digits) =>
           profileForDigits(data.lotteryState, digits.length, data.scanLayouts, data.scanProfile) !== null
         }
+        /* It stays open. Counting a rack is forty tickets, and a camera that
+           shuts after each one is forty trips back to the button. Closing it
+           is how somebody says they are done. */
+        title="Scan tickets"
+        result={scanResult}
+        progress={!started ? undefined : leftToCount === 0 ? "Every book counted" : `${leftToCount} left to count`}
+        paused={reviewingScan}
+        hidden={reviewingScan}
         onScan={(raw) => {
-          setCameraOpen(false);
           setAppMode("daily");
           setForceLanding(false);
           setQueuedScan(raw);

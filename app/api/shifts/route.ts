@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { recordId } from "@/lib/recordId";
+import { ownedElsewhere, refusal } from "@/lib/modules/refusal";
 
 // Expected cash is derived server-side rather than trusted from the
 // client: it's the number the whole over/short calculation rests on, and
@@ -46,30 +48,61 @@ export async function POST(request: Request) {
   const shiftNumber = Math.max(1, Math.round(Number(body?.shiftNumber) || 1));
   const { expectedCash, overShort } = reconcile(body ?? {});
 
-  const row = await prisma.shift.upsert({
-    where: { storeId_date_shiftNumber: { storeId: session.storeId, date, shiftNumber } },
-    create: {
-      storeId: session.storeId,
-      date,
-      shiftNumber,
-      cashierId: typeof body?.cashierId === "string" && body.cashierId ? body.cashierId : null,
-      notes: String(body?.notes ?? "").trim(),
-      expectedCash,
-      overShort,
-      ...data,
-    },
-    update: {
-      cashierId: typeof body?.cashierId === "string" && body.cashierId ? body.cashierId : null,
-      notes: String(body?.notes ?? "").trim(),
-      expectedCash,
-      overShort,
-      ...data,
-    },
-    include: { cashier: true },
-  });
+  const cashierId = typeof body?.cashierId === "string" && body.cashierId ? body.cashierId : null;
+  if (cashierId && !(await prisma.cashier.findFirst({ where: { id: cashierId, storeId: session.storeId }, select: { id: true } }))) {
+    return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
+  }
 
-  return NextResponse.json({ row });
+  const values = {
+    cashierId,
+    ...(typeof body?.notes === "string" ? { notes: body.notes.trim() } : {}),
+    expectedCash,
+    overShort,
+    ...data,
+  };
+  const spot = { storeId: session.storeId, date, shiftNumber };
+
+  /* Which shift is meant is said by its id, never by its number. The form
+     saves itself, and going by number alone the second till to type "1"
+     would write over the first one's count without either being told. */
+  const id = typeof body?.id === "string" ? body.id : null;
+  try {
+    if (id) {
+      const mine = await prisma.shift.findUnique({ where: { id }, select: { storeId: true } });
+      if (mine && mine.storeId !== session.storeId) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (!mine && (request.method === "PATCH" || !recordId(id))) {
+        return NextResponse.json({ error: "This was deleted on another device." }, { status: 404 });
+      }
+      const holder = await prisma.shift.findUnique({ where: { storeId_date_shiftNumber: spot }, select: { id: true } });
+      if (holder && holder.id !== id) {
+        return NextResponse.json(
+          { error: `Shift ${shiftNumber} is already on this day. Use Edit in the list to change it, or another number here.` },
+          { status: 409 }
+        );
+      }
+      const row = mine
+        ? await prisma.shift.update({ where: { id }, data: { date, shiftNumber, ...values }, include: { cashier: true } })
+        : await prisma.shift.create({ data: { id, ...spot, ...values }, include: { cashier: true } });
+      return NextResponse.json({ row });
+    }
+
+    // A page opened before shifts had ids. It asked first, with a button.
+    const row = await prisma.shift.upsert({
+      where: { storeId_date_shiftNumber: spot },
+      create: { ...spot, ...values },
+      update: values,
+      include: { cashier: true },
+    });
+    return NextResponse.json({ row });
+  } catch (e) {
+    const no = refusal(e);
+    if (!no) throw e;
+    return NextResponse.json({ error: no.error }, { status: no.status });
+  }
 }
+
+/** Changing one already on file: the same write, found by its id. */
+export const PATCH = POST;
 
 export async function DELETE(request: Request) {
   const { session, response } = await requireSession(request);

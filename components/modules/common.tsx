@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { money, todayStr } from "@/lib/lottery/logic";
+import { RecordBar, useRecordForm } from "../useRecordForm";
 
 export { money, todayStr };
 
@@ -85,20 +86,25 @@ export interface Row {
   [k: string]: unknown;
 }
 
+const NONE: Row[] = [];
+
 export function useCollection(endpoint: string, onToast: (m: string) => void) {
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  /* Kept with the address they came from. A list that changes with the date
+     must not show Monday's rows under Tuesday while Tuesday's are coming,
+     and one that is only being refreshed must not blink to "Loading" each
+     time the form under it saves itself. */
+  const [got, setGot] = useState<{ from: string; rows: Row[] } | null>(null);
+  const loading = got?.from !== endpoint;
+  const rows = loading ? NONE : got.rows;
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(endpoint);
       const data = await res.json();
-      setRows(data.rows || []);
+      setGot({ from: endpoint, rows: data.rows || [] });
     } catch {
       onToast("Couldn't load that list");
-    } finally {
-      setLoading(false);
+      setGot((g) => (g?.from === endpoint ? g : { from: endpoint, rows: [] }));
     }
   }, [endpoint, onToast]);
 
@@ -159,9 +165,23 @@ export function useCollection(endpoint: string, onToast: (m: string) => void) {
 }
 
 /* ---------------------------------------------------------
-   CrudPanel — list + inline add form, used by the modules
-   whose job is simply "keep a list of these".
+   CrudPanel — list + form, used by the modules whose job is simply "keep a
+   list of these". The form files itself; Edit brings a row back into it.
 --------------------------------------------------------- */
+
+type Draft = Record<string, unknown>;
+
+/** The labels of what is still empty, as somebody would say them. */
+export function stillNeeds(value: Draft, fields: FieldDef[], required: string[]): string | null {
+  const gaps = fields.filter((f) => {
+    if (!required.includes(f.key)) return false;
+    const v = String(value[f.key] ?? "").trim();
+    // An amount of nothing is an amount nobody has typed yet.
+    return v === "" || (f.type === "money" && !Number(v));
+  });
+  if (gaps.length === 0) return null;
+  return gaps.map((f) => `the ${f.label === f.label.toUpperCase() ? f.label : f.label.toLowerCase()}`).join(" and ");
+}
 
 export function CrudPanel({
   title,
@@ -171,6 +191,8 @@ export function CrudPanel({
   onToast,
   emptyText,
   defaults,
+  required = [fields[0].key],
+  date,
   refreshKey,
 }: {
   title: string;
@@ -179,31 +201,35 @@ export function CrudPanel({
   columns: { key: string; label: string; format?: (r: Row) => string }[];
   onToast: (m: string) => void;
   emptyText: string;
-  defaults?: Record<string, unknown>;
+  defaults?: Draft;
+  /** What it takes to be one of these. It files itself once it has them. */
+  required?: string[];
+  /** The day on screen, for a list that is kept by the day. */
+  date?: string;
   /* Bumped by a caller that wrote to this endpoint by another route.
      The panel keeps its own copy of the rows, so something saved past it
      — the price book's scan box, for instance — left the table showing
      nothing while the tile above it counted one. */
   refreshKey?: number;
 }) {
-  const { rows, loading, create, remove, reload } = useCollection(endpoint, onToast);
+  const { rows, loading, remove, reload } = useCollection(endpoint, onToast);
   useEffect(() => {
     // Not on first render; useCollection has already loaded by then.
     if (refreshKey === undefined || refreshKey === 0) return;
     void reload();
   }, [refreshKey, reload]);
-  const [draft, setDraft] = useState<Record<string, unknown>>(defaults ?? {});
-  const [busy, setBusy] = useState(false);
 
-  async function save() {
-    setBusy(true);
-    const okSaved = await create(draft);
-    setBusy(false);
-    if (okSaved) {
-      setDraft(defaults ?? {});
-      onToast(`${title} saved`);
-    }
-  }
+  const rec = useRecordForm<Draft>({
+    form: title.toLowerCase().replace(/ /g, "-"),
+    endpoint: endpoint.split("?")[0],
+    date,
+    empty: () => ({ ...defaults }),
+    missing: (v) => stillNeeds(v, fields, required),
+    toBody: (v) => v,
+    onFiled: () => void reload(),
+    onToast,
+  });
+  const what = title.replace(/s$/, "").toLowerCase();
 
   return (
     <div className="card">
@@ -230,15 +256,16 @@ export function CrudPanel({
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id}>
+                  <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                     {columns.map((c) => (
                       <td key={c.key}>{c.format ? c.format(r) : String(r[c.key] ?? "—")}</td>
                     ))}
-                    <td>
-                      <button className="rowbtn" title="Delete" onClick={() => remove(r.id)}>
-                        &times;
-                      </button>
-                    </td>
+                    <RowActs
+                      /* Only the boxes on the form. A row carries more than
+                         they show, and an edit must leave the rest alone. */
+                      onEdit={() => rec.open(r.id, Object.fromEntries(fields.map((f) => [f.key, r[f.key] ?? ""])))}
+                      onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                    />
                   </tr>
                 ))}
               </tbody>
@@ -250,14 +277,28 @@ export function CrudPanel({
       <div className="card-body" style={{ borderTop: "1px solid var(--line)" }}>
         <div className="field-grid">
           {fields.map((f) => (
-            <Field key={f.key} def={f} value={draft[f.key]} onChange={(v) => setDraft({ ...draft, [f.key]: v })} />
+            <Field key={f.key} def={f} value={rec.value[f.key]} onChange={(v) => rec.setValue((d) => ({ ...d, [f.key]: v }))} />
           ))}
         </div>
-        <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-          {busy ? "Saving…" : `Add ${title.replace(/s$/, "").toLowerCase()}`}
-        </button>
+        <RecordBar rec={rec} what={what} />
       </div>
     </div>
+  );
+}
+
+/** Edit and delete, at the end of a row whose form is under the list. */
+export function RowActs({ onEdit, onDelete }: { onEdit: () => void; onDelete?: () => void }) {
+  return (
+    <td className="row-edit">
+      <button className="btn btn-ghost btn-sm" onClick={onEdit}>
+        Edit
+      </button>
+      {onDelete && (
+        <button className="rowbtn" title="Delete" onClick={onDelete}>
+          &times;
+        </button>
+      )}
+    </td>
   );
 }
 

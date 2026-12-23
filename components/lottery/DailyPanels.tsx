@@ -7,6 +7,7 @@ import { NewBookFromScan, type PendingScan } from "./NewBookFromScan";
 import { ManagerPinPrompt } from "./Modals";
 import { EndBox } from "./EndBox";
 import { useScannerCapture } from "./useScannerCapture";
+import type { ScanResult } from "./CameraScanner";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
 import {
@@ -975,6 +976,9 @@ export function CounterPanel({
   queuedScan,
   onQueuedScanHandled,
   onScan,
+  onCamera,
+  onResult,
+  onReviewing,
   forceView,
   slot,
 }: {
@@ -990,6 +994,12 @@ export function CounterPanel({
   /** Fired the moment a scan arrives, so the tab holding these rows can be
       brought forward — otherwise the row it fills is on a hidden tab. */
   onScan?: () => void;
+  /** Opens the camera. Absent where the browser cannot give a page one. */
+  onCamera?: () => void;
+  /** What became of a scan, for a camera that is covering the toasts. */
+  onResult?: (r: ScanResult) => void;
+  /** A book the app has not seen is being added, so the camera must wait. */
+  onReviewing?: (reviewing: boolean) => void;
 }) {
   const { data, selectedDate, actions, showToast, openBookActions } = useLottery();
   const [search, setSearch] = useState("");
@@ -1058,6 +1068,10 @@ export function CounterPanel({
       // Every outcome below — a filled row, a rejection toast, the new-book
       // sheet — is meaningless if it lands on a tab they aren't looking at.
       onScan?.();
+      const say = (ok: boolean, text: string) => {
+        showToast(text);
+        onResult?.({ ok, text });
+      };
       const parsed = resolveTicketScan(raw, data.lotteryState, data.books, data.scanProfile, data.scanLayouts);
       if (!parsed) {
         const digits = raw.replace(/[^0-9]/g, "");
@@ -1069,14 +1083,14 @@ export function CounterPanel({
         // or a Florida ticket would be refused one time in ten.
         const twelveIsATicketLength = profileForDigits(data.lotteryState, 12, data.scanLayouts, data.scanProfile) !== null;
         if (looksLikeRetailBarcode(digits, twelveIsATicketLength)) {
-          showToast("That's the store barcode. Scan the one at the top with the numbers printed above it.");
+          say(false, "That's the store barcode. Scan the one at the top with the numbers printed above it.");
           return;
         }
         if (digits.length >= 8) {
           setPendingScan({ gameNumber: "", packNumber: "", ticketNumber: 0, digits, unparsed: true });
           return;
         }
-        showToast(`Read only ${digits.length} digits (${digits}) — that's too short to be a ticket`);
+        say(false, `Read only ${digits.length} digits (${digits}) — that's too short to be a ticket`);
         return;
       }
 
@@ -1097,16 +1111,19 @@ export function CounterPanel({
       if (!book) return;
 
       if (book.packNumber && book.packNumber !== parsed.packNumber) {
-        showToast(`That scan is pack ${parsed.packNumber} — this row is ${book.bookNumber} (pack ${book.packNumber}). Not filled.`);
+        say(false, `That scan is pack ${parsed.packNumber} — this row is ${book.bookNumber} (pack ${book.packNumber}). Not filled.`);
         return;
       }
       if (!book.packNumber) {
         const packOk = await actions.setBookPack(book.bookNumber, parsed.gameNumber, parsed.packNumber);
-        if (!packOk) return;
+        if (!packOk) {
+          onResult?.({ ok: false, text: "That didn't save. Scan it again." });
+          return;
+        }
       }
 
       if (book.ticketCount && parsed.ticketNumber > book.ticketCount) {
-        showToast(`Scanned ticket ${parsed.ticketNumber} is more than ${book.bookNumber}'s ${book.ticketCount} tickets — not filled.`);
+        say(false, `Scanned ticket ${parsed.ticketNumber} is more than ${book.bookNumber}'s ${book.ticketCount} tickets — not filled.`);
         return;
       }
 
@@ -1114,12 +1131,15 @@ export function CounterPanel({
       // un-sold themselves. Almost always a mis-scan or the wrong book.
       const priorEnd = book.readings?.[selectedDate];
       if (typeof priorEnd === "number" && parsed.ticketNumber < priorEnd) {
-        showToast(`${book.bookNumber} already reads ${priorEnd} today — scan of ${parsed.ticketNumber} would go backwards. Not filled.`);
+        say(false, `${book.bookNumber} already reads ${priorEnd} today — scan of ${parsed.ticketNumber} would go backwards. Not filled.`);
         return;
       }
 
       const readingOk = await actions.setReading(book.bookNumber, selectedDate, parsed.ticketNumber);
-      if (!readingOk) return;
+      if (!readingOk) {
+        onResult?.({ ok: false, text: "That didn't save. Scan it again." });
+        return;
+      }
       const aimed = focusedBookRef.current !== null;
       const input = inputRefs.current[book.bookNumber];
       if (input) {
@@ -1128,13 +1148,14 @@ export function CounterPanel({
         // every book after this one would be refused for not being this one.
         input.blur();
       }
-      showToast(
+      say(
+        true,
         aimed
           ? `${book.bookNumber}: End set to ${parsed.ticketNumber} from scan`
           : `${book.bookNumber} (${book.gameName || "book"}): End set to ${parsed.ticketNumber}`
       );
     },
-    [data.lotteryState, data.books, data.scanProfile, data.scanLayouts, actions, selectedDate, showToast, onScan]
+    [data.lotteryState, data.books, data.scanProfile, data.scanLayouts, actions, selectedDate, showToast, onScan, onResult]
   );
 
   // Enabled whenever this panel is mounted, not only when its tab is
@@ -1144,6 +1165,11 @@ export function CounterPanel({
   // the Counter tab happened to be the chosen one. The handler resolves the
   // scan to its own book, so it serves Vending rows just as well.
   useScannerCapture(handleScan, true);
+
+  const reviewing = pendingScan !== null;
+  useEffect(() => {
+    onReviewing?.(reviewing);
+  }, [reviewing, onReviewing]);
 
   // A scan captured before this panel existed (from the landing screen or the
   // Office tab) is replayed here, once, now that there's something to fill.
@@ -1162,6 +1188,14 @@ export function CounterPanel({
         onDone={showToast}
       />
       <h2 className="col-title">Selling</h2>
+
+      {/* Here, where the counting is done. The only camera button used to be
+          on the screen before this one, which is gone once the day is open. */}
+      {onCamera && (
+        <button className="btn btn-gold btn-block count-camera" onClick={onCamera}>
+          &#128247; Scan tickets with the camera
+        </button>
+      )}
 
       <div className="pill-tabs">
         <button className={view === "counter" ? "active" : ""} onClick={() => setView("counter")}>

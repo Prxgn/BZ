@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { useMemo, useState } from "react";
+import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { TANK_GRADES } from "@/lib/modules/fuel";
-import { DraftNote, useDraft } from "../useDraft";
+import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
 import { PriceSearch } from "./PriceSearch";
 
@@ -65,33 +65,32 @@ const SHIFT_FIELDS: [string, string][] = [
   ["cashCounted", "Cash counted"],
 ];
 
+type ShiftForm = Record<string, string>;
+
 function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => void }) {
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { rows, loading, remove, reload } = useCollection(`/api/shifts?date=${date}`, onToast);
   const { rows: cashiers } = useCollection("/api/setup/cashiers", onToast);
 
-  const [form, setForm] = useState<Record<string, string>>({ shiftNumber: "1" });
-  const [busy, setBusy] = useState(false);
-
-  // The shift number is filled in for them, so on its own it is not a start.
-  const untouched = Object.entries(form).every(([k, v]) => k === "shiftNumber" || !v);
-  useDraft({ form: "shift", date, value: form, blank: untouched, onRestore: setForm });
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const d = await fetch(`/api/shifts?date=${date}`).then((r) => r.json());
-      setRows(d.rows || []);
-    } catch {
-      onToast("Couldn't load shifts");
-    } finally {
-      setLoading(false);
-    }
-  }, [date, onToast]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  /* It files itself when the drawer has been counted. Before that there is
+     no over or short to file: every shift half-way through typing would go
+     into the books as short by whatever the register took. */
+  const rec = useRecordForm<ShiftForm>({
+    form: "shift",
+    endpoint: "/api/shifts",
+    date,
+    empty: () => ({}),
+    // The shift number is filled in for them, so on its own it is not a start.
+    isBlank: (v) => Object.entries(v).every(([k, x]) => k === "shiftNumber" || !x),
+    missing: (v) => (!v.cashCounted ? "the cash counted" : !Number(v.shiftNumber) ? "the shift number" : null),
+    toBody: (v) => ({ ...v, date }),
+    onFiled: () => void reload(),
+    onToast,
+  });
+  const form = rec.value;
+  // The next one that is free, so nobody starts by typing over shift 1.
+  const free = rows.filter((r) => r.id !== rec.id).reduce((top, r) => Math.max(top, Number(r.shiftNumber)), 0) + 1;
+  const set = (k: string, v: string) =>
+    rec.setValue((f) => ({ ...f, ...(f.shiftNumber || loading ? {} : { shiftNumber: String(free) }), [k]: v }));
 
   const n = (k: string) => Number(form[k]) || 0;
   const expected = n("openingFloat") + n("posCashSales") - n("safeDrops") - n("payouts") - n("lotteryPaid");
@@ -102,29 +101,6 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
     () => rows.slice().sort((a, b) => Math.abs(Number(b.overShort)) - Math.abs(Number(a.overShort)))[0],
     [rows]
   );
-
-  async function save() {
-    setBusy(true);
-    const res = await fetch("/api/shifts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, date }),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      onToast("Couldn't save that shift");
-      return;
-    }
-    setForm({ shiftNumber: String(Number(form.shiftNumber || 1) + 1) });
-    onToast("Shift saved");
-    load();
-  }
-
-  async function remove(id: string) {
-    const res = await fetch(`/api/shifts?id=${id}`, { method: "DELETE" });
-    if (res.ok) load();
-    else onToast("Couldn't delete that shift");
-  }
 
   return (
     <>
@@ -172,7 +148,7 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
                   {rows.map((r) => {
                     const os = Number(r.overShort);
                     return (
-                      <tr key={r.id}>
+                      <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                         <td>{String(r.shiftNumber)}</td>
                         <td>{((r.cashier as Row | null)?.name as string) ?? "—"}</td>
                         <td>{money(Number(r.expectedCash))}</td>
@@ -181,11 +157,16 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
                           {money(os)}
                           {Math.abs(os) >= 5 && <span className="badge-80">check</span>}
                         </td>
-                        <td>
-                          <button className="rowbtn" onClick={() => remove(r.id)} title="Delete">
-                            &times;
-                          </button>
-                        </td>
+                        <RowActs
+                          onEdit={() =>
+                            rec.open(r.id, {
+                              shiftNumber: String(r.shiftNumber),
+                              cashierId: String(r.cashierId ?? ""),
+                              ...Object.fromEntries(SHIFT_FIELDS.map(([k]) => [k, String(r[k] ?? 0)])),
+                            })
+                          }
+                          onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                        />
                       </tr>
                     );
                   })}
@@ -201,13 +182,13 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
               <label>Shift #</label>
               <input
                 type="number"
-                value={form.shiftNumber ?? "1"}
-                onChange={(e) => setForm({ ...form, shiftNumber: e.target.value })}
+                value={form.shiftNumber ?? (loading ? "" : String(free))}
+                onChange={(e) => rec.setValue((f) => ({ ...f, shiftNumber: e.target.value }))}
               />
             </div>
             <div className="form-field">
               <label>Cashier</label>
-              <select value={form.cashierId ?? ""} onChange={(e) => setForm({ ...form, cashierId: e.target.value })}>
+              <select value={form.cashierId ?? ""} onChange={(e) => set("cashierId", e.target.value)}>
                 <option value="">—</option>
                 {cashiers.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -227,7 +208,7 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
                 step="0.01"
                 value={form[k] ?? ""}
                 placeholder="0"
-                onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+                onChange={(e) => set(k, e.target.value)}
               />
             </div>
           ))}
@@ -241,12 +222,7 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
             <span className="val">{money(Math.abs(overShort))}</span>
           </div>
 
-          <DraftNote show={!untouched} what="shift" onDiscard={() => setForm({ shiftNumber: form.shiftNumber ?? "1" })} />
-          <div className="action-bar" style={{ padding: "10px 0 0" }}>
-            <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : "Close shift"}
-            </button>
-          </div>
+          <RecordBar rec={rec} what="shift" />
           {cashiers.length === 0 && (
             <p className="helper-inline">Add cashiers on the tab above to attribute a gap to a person.</p>
           )}
@@ -263,54 +239,28 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const [date, setDate] = useState(todayStr());
   const [tab, setTab] = useState<"readings" | "tanks">("readings");
   const { rows: tanks } = useCollection("/api/setup/tanks", onToast);
-  const [rows, setRows] = useState<Row[]>([]);
-  const [form, setForm] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const { rows, remove, reload } = useCollection(`/api/fuel/readings?date=${date}`, onToast);
 
-  /* This form keeps its figures after saving, so what was filed is
-     remembered: only something different from it is unsaved. */
-  const [filed, setFiled] = useState("");
-  const untouched = Object.values(form).every((v) => !v) || JSON.stringify(form) === filed;
-  useDraft({ form: "tank-reading", date, value: form, blank: untouched, onRestore: setForm });
-
-  const load = useCallback(async () => {
-    try {
-      const d = await fetch(`/api/fuel/readings?date=${date}`).then((r) => r.json());
-      setRows(d.rows || []);
-    } catch {
-      onToast("Couldn't load tank readings");
-    }
-  }, [date, onToast]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  /* It files itself once the tank has been read. Without that figure there
+     is no variance, only a tank that looks empty. */
+  const rec = useRecordForm<Record<string, string>>({
+    form: "tank-reading",
+    endpoint: "/api/fuel/readings",
+    date,
+    empty: () => ({}),
+    isBlank: (v) => Object.values(v).every((x) => !x),
+    missing: (v) => (!v.tankId ? "a tank picked" : !v.actualGallons ? "the actual gallons" : null),
+    toBody: (v) => ({ ...v, date }),
+    onFiled: () => void reload(),
+    onToast,
+  });
+  const form = rec.value;
+  const set = (k: string, v: string) => rec.setValue((f) => ({ ...f, [k]: v }));
 
   const n = (k: string) => Number(form[k]) || 0;
   const book = n("openGallons") + n("deliveredGallons") - n("soldGallons");
   const variance = n("actualGallons") - book;
   const totalVariance = useMemo(() => rows.reduce((s, r) => s + Number(r.variance), 0), [rows]);
-
-  async function save() {
-    if (!form.tankId) {
-      onToast("Pick a tank first");
-      return;
-    }
-    setBusy(true);
-    const res = await fetch("/api/fuel/readings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, date }),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      onToast("Couldn't save that reading");
-      return;
-    }
-    setFiled(JSON.stringify(form));
-    onToast("Reading saved");
-    load();
-  }
 
   return (
     <>
@@ -338,6 +288,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
           onToast={onToast}
           emptyText="No tanks yet. Add each underground tank so gallons can be reconciled."
           defaults={{ active: true }}
+          required={["tankNumber", "grade"]}
           fields={[
             { key: "tankNumber", label: "Tank #", type: "number" },
             {
@@ -390,6 +341,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                         <th>Book</th>
                         <th>Actual</th>
                         <th>Variance</th>
+                        <th />
                       </tr>
                     </thead>
                     <tbody>
@@ -399,7 +351,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                           Number(r.openGallons) + Number(r.deliveredGallons) - Number(r.soldGallons);
                         const v = Number(r.variance);
                         return (
-                          <tr key={r.id}>
+                          <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                             <td>
                               {t ? `${t.tankNumber} ${t.grade}` : "—"}
                             </td>
@@ -412,6 +364,17 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                               {v.toFixed(1)}
                               {Math.abs(v) >= 50 && <span className="badge-80">check</span>}
                             </td>
+                            <RowActs
+                              onEdit={() =>
+                                rec.open(r.id, {
+                                  tankId: String(r.tankId),
+                                  ...Object.fromEntries(
+                                    ["openGallons", "deliveredGallons", "soldGallons", "actualGallons"].map((k) => [k, String(r[k] ?? 0)])
+                                  ),
+                                })
+                              }
+                              onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                            />
                           </tr>
                         );
                       })}
@@ -424,7 +387,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
             <div className="card-body" style={{ borderTop: "1px solid var(--line)" }}>
               <div className="form-field">
                 <label>Tank</label>
-                <select value={form.tankId ?? ""} onChange={(e) => setForm({ ...form, tankId: e.target.value })}>
+                <select value={form.tankId ?? ""} onChange={(e) => set("tankId", e.target.value)}>
                   <option value="">—</option>
                   {tanks.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -448,7 +411,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                     step="0.001"
                     value={form[k] ?? ""}
                     placeholder="0"
-                    onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+                    onChange={(e) => set(k, e.target.value)}
                   />
                 </div>
               ))}
@@ -462,12 +425,7 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                 <span className="val">{Math.abs(variance).toFixed(1)}</span>
               </div>
 
-              <DraftNote show={!untouched} what="reading" onDiscard={() => setForm({})} />
-              <div className="action-bar" style={{ padding: "10px 0 0" }}>
-                <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-                  {busy ? "Saving…" : "Save reading"}
-                </button>
-              </div>
+              <RecordBar rec={rec} what="reading" />
               {tanks.length === 0 && <p className="helper-inline">Add tanks on the tab above first.</p>}
             </div>
           </div>
@@ -550,6 +508,7 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
         onToast={onToast}
         emptyText="No items yet. Add what you sell so margins and reorder points can be tracked."
         defaults={{ taxable: true, active: true, packSize: 1 }}
+        required={["upc", "description"]}
         fields={[
           { key: "upc", label: "UPC" },
           { key: "description", label: "Description" },

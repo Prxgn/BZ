@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { DayPicker } from "./DayPicker";
-import { CrudPanel, money, todayStr, useCollection, type Row } from "./common";
-import { DraftNote, useDraft } from "../useDraft";
+import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./common";
+import { RecordBar, useRecordForm } from "../useRecordForm";
 import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { FuelDeliveryPanel } from "./FuelDelivery";
@@ -49,10 +49,13 @@ function ExpensePanel({ date, onToast }: { date: string; onToast: (m: string) =>
     <CrudPanel
       title="Expenses"
       endpoint={`/api/daily/expenses?date=${date}`}
+      date={date}
       onToast={onToast}
       emptyText="No expenses recorded for this day."
       defaults={{ date, tender: "cash" }}
+      required={["amount"]}
       fields={[
+        { key: "date", label: "Date", type: "date" },
         { key: "payee", label: "Paid to", placeholder: "Who was paid" },
         {
           key: "accountId",
@@ -87,54 +90,112 @@ function ExpensePanel({ date, onToast }: { date: string; onToast: (m: string) =>
 
 /* ---------------- Purchases (nested department lines) ---------------- */
 
-interface Line {
-  departmentId: string;
+interface Dept {
   cost: string;
   retail: string;
+  pct: string;
 }
 
-function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
-  const { rows, loading, create, remove } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
-  const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
-  const { rows: departments } = useCollection("/api/setup/departments", onToast);
-
-  const [vendorId, setVendorId] = useState("");
-  const [invoiceNo, setInvoiceNo] = useState("");
-  const [dueDate, setDueDate] = useState("");
+interface PurchaseForm {
+  date: string;
+  vendorId: string;
+  invoiceNo: string;
+  dueDate: string;
   /* Keyed by department rather than a list of added lines.
      A delivery hits the departments it hits, and which ones is not a
      decision anybody should have to make twice — once by picking the
      department and again by remembering to add a row for it. The grid is
      the whole chart of departments; typing a cost against one is the whole
      interaction. */
-  const [byDept, setByDept] = useState<Record<string, { cost: string; retail: string; pct: string }>>({});
-  const [pay, setPay] = useState({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
-  const [busy, setBusy] = useState(false);
+  byDept: Record<string, Dept>;
+  /** Lines the grid has no row for. Carried, so an edit cannot drop them. */
+  others: { departmentId: string | null; cost: number; retail: number }[];
+  pay: { paidCash: string; paidCard: string; paidCheck: string; paidEft: string; checkNo: string; eftDate: string };
+}
 
-  const untouched =
-    !vendorId && !invoiceNo && !dueDate &&
-    Object.values(byDept).every((d) => !d.cost && !d.retail && !d.pct) &&
-    Object.values(pay).every((v) => !v);
-  useDraft({
-    form: "purchase",
-    date,
-    value: { vendorId, invoiceNo, dueDate, byDept, pay },
-    blank: untouched,
-    onRestore: (d) => {
-      setVendorId(d.vendorId);
-      setInvoiceNo(d.invoiceNo);
-      setDueDate(d.dueDate);
-      setByDept(d.byDept);
-      setPay(d.pay);
-    },
-  });
-  function startOver() {
-    setVendorId("");
-    setInvoiceNo("");
-    setDueDate("");
-    setByDept({});
-    setPay({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
+/* Only the departments somebody actually typed into. A chart of thirteen
+   departments must not save thirteen zero-value lines against an invoice
+   that touched two. */
+function purchaseLines(f: PurchaseForm) {
+  return [
+    ...Object.entries(f.byDept)
+      .map(([departmentId, v]) => ({ departmentId: departmentId as string | null, cost: Number(v.cost) || 0, retail: Number(v.retail) || 0 }))
+      .filter((l) => l.cost !== 0 || l.retail !== 0),
+    ...f.others,
+  ];
+}
+
+const typed = (n: unknown) => (Number(n) ? String(n) : "");
+
+/** A purchase on file, back in the boxes it was typed into. */
+function purchaseForm(r: Row): PurchaseForm {
+  const byDept: Record<string, Dept> = {};
+  const others: PurchaseForm["others"] = [];
+  for (const l of (r.lines as PurchaseForm["others"]) ?? []) {
+    if (!l.departmentId || byDept[l.departmentId]) {
+      others.push({ departmentId: l.departmentId, cost: l.cost, retail: l.retail });
+      continue;
+    }
+    const m = marginFromRetail(l.cost, l.retail);
+    byDept[l.departmentId] = { cost: typed(l.cost), retail: typed(l.retail), pct: m === null ? "" : (m * 100).toFixed(1) };
   }
+  return {
+    date: String(r.date),
+    vendorId: String(r.vendorId ?? ""),
+    invoiceNo: String(r.invoiceNo ?? ""),
+    dueDate: String(r.dueDate ?? ""),
+    byDept,
+    others,
+    pay: {
+      paidCash: typed(r.paidCash),
+      paidCard: typed(r.paidCard),
+      paidCheck: typed(r.paidCheck),
+      paidEft: typed(r.paidEft),
+      checkNo: String(r.checkNo ?? ""),
+      eftDate: String(r.eftDate ?? ""),
+    },
+  };
+}
+
+function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
+  const { rows, loading, remove, reload } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
+  const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
+  const { rows: departments } = useCollection("/api/setup/departments", onToast);
+
+  /* It files itself once there is a cost on it. An invoice with no cost is
+     somebody still finding their place on the paper. */
+  const rec = useRecordForm<PurchaseForm>({
+    form: "purchase",
+    endpoint: "/api/daily/purchases",
+    date,
+    empty: () => ({
+      date,
+      vendorId: "",
+      invoiceNo: "",
+      dueDate: "",
+      byDept: {},
+      others: [],
+      pay: { paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" },
+    }),
+    isBlank: (f) =>
+      !f.vendorId && !f.invoiceNo && !f.dueDate && f.others.length === 0 &&
+      Object.values(f.byDept).every((d) => !d.cost && !d.retail && !d.pct) &&
+      Object.values(f.pay).every((v) => !v),
+    missing: (f) => (purchaseLines(f).some((l) => l.cost !== 0) ? (f.date ? null : "a date") : "a cost against a department"),
+    toBody: (f) => ({
+      date: f.date,
+      vendorId: f.vendorId,
+      invoiceNo: f.invoiceNo,
+      dueDate: f.dueDate || null,
+      lines: purchaseLines(f),
+      ...f.pay,
+    }),
+    onFiled: () => void reload(),
+    onToast,
+  });
+  const { vendorId, invoiceNo, dueDate, byDept, pay } = rec.value;
+  const set = (patch: Partial<PurchaseForm>) => rec.setValue((f) => ({ ...f, ...patch }));
+  const setPay = (patch: Partial<PurchaseForm["pay"]>) => rec.setValue((f) => ({ ...f, pay: { ...f.pay, ...patch } }));
 
   const marginOf = useCallback(
     (departmentId: string) => Number(departments.find((d) => d.id === departmentId)?.margin) || 0,
@@ -161,57 +222,39 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
      The margin is a box rather than a readout because "what do I have to
      charge to make thirty on this?" is the question actually being asked
      at the counter, and it was the one view you could not drive from. */
-  const setDept = useCallback(
-    (departmentId: string, patch: Partial<{ cost: string; retail: string; pct: string }>, from: "cost" | "retail" | "pct") => {
-      setByDept((prev) => {
-        const merged = { ...{ cost: "", retail: "", pct: "" }, ...prev[departmentId], ...patch };
-        const cost = Number(merged.cost) || 0;
+  const setDept = (departmentId: string, patch: Partial<Dept>, from: keyof Dept) =>
+    rec.setValue((f) => {
+      const merged = { ...{ cost: "", retail: "", pct: "" }, ...f.byDept[departmentId], ...patch };
+      const cost = Number(merged.cost) || 0;
 
-        // A margin of 100 would divide by zero on the way to a shelf price,
-        // and a blank box is somebody mid-edit rather than a margin of none.
-        const asked = merged.pct.trim() === "" ? null : Number(merged.pct);
-        const usable = (n: number | null): n is number => n !== null && Number.isFinite(n) && n > 0 && n < 100;
+      // A margin of 100 would divide by zero on the way to a shelf price,
+      // and a blank box is somebody mid-edit rather than a margin of none.
+      const asked = merged.pct.trim() === "" ? null : Number(merged.pct);
+      const usable = (n: number | null): n is number => n !== null && Number.isFinite(n) && n > 0 && n < 100;
 
-        if (from === "retail") {
-          // The shelf price is the claim; the margin reports what it means.
-          const m = marginFromRetail(cost, Number(merged.retail) || 0);
-          merged.pct = m === null ? "" : (m * 100).toFixed(1);
-        } else if (from === "pct") {
-          // Only ever drives the shelf price. Clearing the box must leave it
-          // cleared — filling it back in from the department's default makes
-          // a field nobody can empty.
-          if (usable(asked) && cost > 0) merged.retail = String(retailFromCost(cost, asked / 100));
-        } else {
-          // A cost was typed. Use the margin on the row if there is one, and
-          // the department's standing margin if there is not.
-          const standing = marginOf(departmentId) * 100;
-          const pct = usable(asked) ? asked : standing;
-          if (cost > 0 && usable(pct)) {
-            merged.retail = String(retailFromCost(cost, pct / 100));
-            if (merged.pct.trim() === "") merged.pct = pct.toFixed(1);
-          }
+      if (from === "retail") {
+        // The shelf price is the claim; the margin reports what it means.
+        const m = marginFromRetail(cost, Number(merged.retail) || 0);
+        merged.pct = m === null ? "" : (m * 100).toFixed(1);
+      } else if (from === "pct") {
+        // Only ever drives the shelf price. Clearing the box must leave it
+        // cleared — filling it back in from the department's default makes
+        // a field nobody can empty.
+        if (usable(asked) && cost > 0) merged.retail = String(retailFromCost(cost, asked / 100));
+      } else {
+        // A cost was typed. Use the margin on the row if there is one, and
+        // the department's standing margin if there is not.
+        const standing = marginOf(departmentId) * 100;
+        const pct = usable(asked) ? asked : standing;
+        if (cost > 0 && usable(pct)) {
+          merged.retail = String(retailFromCost(cost, pct / 100));
+          if (merged.pct.trim() === "") merged.pct = pct.toFixed(1);
         }
-        return { ...prev, [departmentId]: merged };
-      });
-    },
-    [marginOf]
-  );
+      }
+      return { ...f, byDept: { ...f.byDept, [departmentId]: merged } };
+    });
 
-  /* Only the departments somebody actually typed into. A chart of thirteen
-     departments must not save thirteen zero-value lines against an invoice
-     that touched two. */
-  const lines: Line[] = useMemo(
-    () =>
-      Object.entries(byDept)
-        .filter(([, v]) => (Number(v.cost) || 0) !== 0 || (Number(v.retail) || 0) !== 0)
-        .map(([departmentId, v]) => ({ departmentId, cost: v.cost, retail: v.retail })),
-    [byDept]
-  );
-
-  const totals = useMemo(
-    () => purchaseTotals(lines.map((l) => ({ cost: Number(l.cost) || 0, retail: Number(l.retail) || 0 }))),
-    [lines]
-  );
+  const totals = purchaseTotals(purchaseLines(rec.value));
   const payNums = useMemo(
     () => ({
       paidCash: Number(pay.paidCash) || 0,
@@ -223,7 +266,6 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
   );
   const stillOwed = owing(totals.cost, payNums);
 
-  const draftTotal = totals.cost;
   const dayTotal = useMemo(
     () =>
       rows.reduce(
@@ -232,20 +274,6 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       ),
     [rows]
   );
-
-  async function save() {
-    if (draftTotal === 0) {
-      onToast("Enter at least one line with a cost");
-      return;
-    }
-    setBusy(true);
-    const okSaved = await create({ date, vendorId, invoiceNo, dueDate: dueDate || null, lines, ...pay, ...payNums });
-    setBusy(false);
-    if (okSaved) {
-      startOver();
-      onToast("Purchase saved");
-    }
-  }
 
   return (
     <>
@@ -282,16 +310,15 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                   {rows.map((r) => {
                     const rls = (r.lines as { cost: number }[]) ?? [];
                     return (
-                      <tr key={r.id}>
+                      <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                         <td>{((r.vendor as Row | null)?.name as string) ?? "—"}</td>
                         <td>{String(r.invoiceNo || "—")}</td>
                         <td>{rls.length}</td>
                         <td>{money(rls.reduce((a, l) => a + l.cost, 0))}</td>
-                        <td>
-                          <button className="rowbtn" onClick={() => remove(r.id)} title="Delete">
-                            &times;
-                          </button>
-                        </td>
+                        <RowActs
+                          onEdit={() => rec.open(r.id, purchaseForm(r))}
+                          onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                        />
                       </tr>
                     );
                   })}
@@ -305,7 +332,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
           <div className="field-grid">
             <div className="form-field">
               <label>Vendor</label>
-              <select value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
+              <select value={vendorId} onChange={(e) => set({ vendorId: e.target.value })}>
                 <option value="">—</option>
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -316,13 +343,19 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             </div>
             <div className="form-field">
               <label>Invoice #</label>
-              <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+              <input value={invoiceNo} onChange={(e) => set({ invoiceNo: e.target.value })} />
+            </div>
+            {/* It saves under this day by itself, so the day has to be
+                something that can be put right without typing it again. */}
+            <div className="form-field">
+              <label>Date</label>
+              <input type="date" value={rec.value.date} onChange={(e) => set({ date: e.target.value })} />
             </div>
             <div className="form-field">
               <label>
                 Due date<span className="hint">Blank for paid on delivery</span>
               </label>
-              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <input type="date" value={dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
             </div>
           </div>
 
@@ -343,11 +376,11 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             </div>
             {departments.map((d) => {
               const id = String(d.id);
-              const v = byDept[id] ?? { cost: "", retail: "" };
-              const typed = v.cost !== "" || v.retail !== "";
+              const v = byDept[id] ?? { cost: "", retail: "", pct: "" };
+              const on = v.cost !== "" || v.retail !== "";
               const standing = marginOf(id);
               return (
-                <div className={`dept-row${typed ? " on" : ""}`} key={id}>
+                <div className={`dept-row${on ? " on" : ""}`} key={id}>
                   <span className="dept-name">{String(d.name)}</span>
                   <input
                     type="number"
@@ -429,20 +462,20 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                     if (already !== 0) return;
                     const rest = Math.round((totals.cost - paidTotal(payNums)) * 100) / 100;
                     if (rest <= 0) return;
-                    setPay((x) => ({ ...x, [key]: String(rest) }));
+                    setPay({ [key]: String(rest) });
                     const el = e.currentTarget;
                     // After React has put the value in, or there is nothing
                     // to select yet.
                     requestAnimationFrame(() => el.select());
                   }}
-                  onChange={(e) => setPay((x) => ({ ...x, [key]: e.target.value }))}
+                  onChange={(e) => setPay({ [key]: e.target.value })}
                 />
                 {key === "paidCheck" && (
                   <input
                     className="pay-ref"
                     value={pay.checkNo}
                     placeholder="Check #"
-                    onChange={(e) => setPay((x) => ({ ...x, checkNo: e.target.value }))}
+                    onChange={(e) => setPay({ checkNo: e.target.value })}
                   />
                 )}
                 {key === "paidEft" && (
@@ -450,7 +483,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                     className="pay-ref"
                     type="date"
                     value={pay.eftDate}
-                    onChange={(e) => setPay((x) => ({ ...x, eftDate: e.target.value }))}
+                    onChange={(e) => setPay({ eftDate: e.target.value })}
                   />
                 )}
               </div>
@@ -460,12 +493,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             </p>
           </div>
 
-          <DraftNote show={!untouched} what="purchase" onDiscard={startOver} />
-          <div className="action-bar" style={{ padding: "10px 0 0" }}>
-            <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-              {busy ? "Saving\u2026" : `Save ${money(draftTotal)}${totals.margin !== null ? ` \u00b7 ${(totals.margin * 100).toFixed(1)}%` : ""}`}
-            </button>
-          </div>
+          <RecordBar rec={rec} what="purchase" />
           {departments.length === 0 && (
             <p className="helper-inline">Add departments in Setup first so purchases can be categorized.</p>
           )}

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { recordId } from "@/lib/recordId";
+import { ownedElsewhere, refusal } from "@/lib/modules/refusal";
 
 // Purchases carry per-department cost/retail lines, so they don't fit the
 // generic CRUD factory — the lines have to be replaced atomically with the
@@ -58,65 +60,87 @@ export async function GET(request: Request) {
   return NextResponse.json({ rows });
 }
 
-export async function POST(request: Request) {
+const include = { vendor: true, lines: { include: { department: true } } } as const;
+
+/** Everything a purchase says about itself, bar its date and its lines.
+    What the form does not carry is left as it stands: a note written
+    somewhere else must not vanish because a cost was corrected here. */
+function header(b: Record<string, unknown> | null) {
+  return {
+    vendorId: typeof b?.vendorId === "string" && b.vendorId ? b.vendorId : null,
+    invoiceNo: String(b?.invoiceNo ?? "").trim(),
+    ...(typeof b?.paidBy === "string" ? { paidBy: b.paidBy } : {}),
+    ...(typeof b?.notes === "string" ? { notes: b.notes.trim() } : {}),
+    ...payments(b),
+  };
+}
+
+/** The vendor and every department named have to be this store's own. */
+async function picksAreOurs(vendorId: string | null, lines: { departmentId: string | null }[], storeId: string) {
+  if (vendorId && !(await prisma.vendor.findFirst({ where: { id: vendorId, storeId }, select: { id: true } }))) return false;
+  const ids = [...new Set(lines.flatMap((l) => (l.departmentId ? [l.departmentId] : [])))];
+  if (ids.length === 0) return true;
+  return (await prisma.department.count({ where: { id: { in: ids }, storeId } })) === ids.length;
+}
+
+async function save(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
 
-  const body = await request.json().catch(() => null);
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const date = typeof body?.date === "string" ? body.date : "";
-  if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
-  if (isTooFarAhead(date)) {
+  if (date && isTooFarAhead(date)) {
     return NextResponse.json({ error: `${date} hasn't happened yet — pick a date up to today.` }, { status: 400 });
   }
 
-  const row = await prisma.purchase.create({
-    data: {
-      storeId: session.storeId,
-      date,
-      vendorId: typeof body?.vendorId === "string" && body.vendorId ? body.vendorId : null,
-      invoiceNo: String(body?.invoiceNo ?? "").trim(),
-      paidBy: String(body?.paidBy ?? "account"),
-      notes: String(body?.notes ?? "").trim(),
-      ...payments(body),
-      lines: { create: cleanLines(body?.lines) },
-    },
-    include: { vendor: true, lines: { include: { department: true } } },
-  });
-  return NextResponse.json({ row });
+  /* A form that saves itself names the purchase before sending it, so the
+     same one arriving twice is a correction and not a second invoice. */
+  const changing = request.method === "PATCH";
+  const id = changing ? (typeof body?.id === "string" ? body.id : null) : recordId(body?.id);
+  if (changing && !id) return NextResponse.json({ error: "id is required" }, { status: 400 });
+
+  const existing = id ? await prisma.purchase.findUnique({ where: { id }, select: { storeId: true } }) : null;
+  if (existing ? existing.storeId !== session.storeId : changing) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  if (!existing && !date) return NextResponse.json({ error: "date is required" }, { status: 400 });
+
+  const lines = cleanLines(body?.lines);
+  const head = header(body);
+  if (!(await picksAreOurs(head.vendorId, lines, session.storeId))) {
+    return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
+  }
+
+  try {
+    if (existing && id) {
+      const [, row] = await prisma.$transaction([
+        prisma.purchaseLine.deleteMany({ where: { purchaseId: id } }),
+        prisma.purchase.update({
+          where: { id },
+          data: { ...(date ? { date } : {}), ...head, lines: { create: lines } },
+          include,
+        }),
+      ]);
+      return NextResponse.json({ row });
+    }
+    const row = await prisma.purchase.create({
+      data: { ...(id ? { id } : {}), storeId: session.storeId, date, ...head, lines: { create: lines } },
+      include,
+    });
+    return NextResponse.json({ row });
+  } catch (e) {
+    const no = refusal(e);
+    if (!no) throw e;
+    return NextResponse.json({ error: no.error }, { status: no.status });
+  }
+}
+
+export async function POST(request: Request) {
+  return save(request);
 }
 
 export async function PATCH(request: Request) {
-  const { session, response } = await requireSession(request);
-  if (!session) return response;
-
-  const body = await request.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-
-  const existing = await prisma.purchase.findUnique({ where: { id }, select: { storeId: true } });
-  if (!existing || existing.storeId !== session.storeId) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  const lines = cleanLines(body?.lines);
-  const [, row] = await prisma.$transaction([
-    prisma.purchaseLine.deleteMany({ where: { purchaseId: id } }),
-    prisma.purchase.update({
-      where: { id },
-      data: {
-        ...(typeof body?.date === "string" ? { date: body.date } : {}),
-        vendorId: typeof body?.vendorId === "string" && body.vendorId ? body.vendorId : null,
-        invoiceNo: String(body?.invoiceNo ?? "").trim(),
-        paidBy: String(body?.paidBy ?? "account"),
-        notes: String(body?.notes ?? "").trim(),
-        ...payments(body),
-        lines: { create: lines },
-      },
-      include: { vendor: true, lines: { include: { department: true } } },
-    }),
-  ]);
-
-  return NextResponse.json({ row });
+  return save(request);
 }
 
 export async function DELETE(request: Request) {

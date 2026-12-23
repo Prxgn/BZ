@@ -121,12 +121,12 @@ export function createAutosaver<V>({
 }
 
 /* ---------------------------------------------------------
-   Drafts: a new record that has been started and not saved.
+   Drafts: a new record that has been started and is not one yet.
 
-   A shift or an invoice cannot save itself a field at a time — half of one
-   filed in the books is worse than none. So the form is kept on the device
-   instead, and is still there after a reload, a locked phone or a wander
-   into another module. Pressing Save is still what files it.
+   A shift or an invoice files itself once there is enough in it to be one
+   (lib/recordQueue.ts). Before that, half of one in the books is worse than
+   none, so it is kept on the device instead and is still there after a
+   reload, a locked phone or a wander into another module.
 --------------------------------------------------------- */
 export interface DraftStore {
   getItem(key: string): string | null;
@@ -159,6 +159,8 @@ export interface Outbox<V> {
   release(key: string, value: V, stored: boolean): void;
   /** What the page before this one sent that this one may not show. */
   take(): [string, V][];
+  /** It is gone, so the next page must not bring it back. */
+  forget(key: string): void;
 }
 
 /** Never answered. Much later than this, somebody may have corrected it. */
@@ -173,9 +175,15 @@ interface Note<V> {
   direct: boolean;
 }
 
-export function createOutbox<V>(store: () => DraftStore, key: string, clock: () => number = Date.now): Outbox<V> {
+export function createOutbox<V>(
+  store: () => DraftStore,
+  key: string,
+  clock: () => number = Date.now,
+  /** How long an unanswered one is still worth sending. */
+  keepFor: (value: V) => number = () => OUTBOX_MS
+): Outbox<V> {
   const notes = new Map<string, Note<V>>();
-  const current = (n: Note<V>) => clock() - n.at <= (n.stored ? OUTBOX_STORED_MS : OUTBOX_MS);
+  const current = (n: Note<V>) => clock() - n.at <= (n.stored ? OUTBOX_STORED_MS : keepFor(n.value));
   const write = () => {
     for (const [k, n] of notes) if (!current(n)) notes.delete(k);
     try {
@@ -209,6 +217,9 @@ export function createOutbox<V>(store: () => DraftStore, key: string, clock: () 
       if (stored) notes.set(k, { ...n, stored: true, at: clock() });
       else notes.delete(k);
       write();
+    },
+    forget(k) {
+      if (notes.delete(k)) write();
     },
     take() {
       try {
