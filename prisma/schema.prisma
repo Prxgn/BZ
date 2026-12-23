@@ -1375,6 +1375,35 @@ model DaySheet {
   salesTaxOverride Float?
   voids          Float  @default(0)
   customerCount  Int    @default(0)
+
+  /*
+   * The register's own audit counters, off the same terminal report the
+   * departments are keyed from.
+   *
+   * Recorded, never reconciled. None of these is money the day took or
+   * money that went anywhere — a void is a sale that did not happen and a
+   * no-sale is a drawer that opened. Putting any of them in either column
+   * would put every day out by its own audit trail. They are here because
+   * an owner reads them: thirty-three errors worth $663 in a day is the
+   * figure that says somebody is ringing sales and voiding them, and until
+   * now there was nowhere on the close-out to write it down.
+   */
+  noSaleCount    Int    @default(0)
+  errorCount     Int    @default(0)
+  errorAmount    Float  @default(0)
+  voidCount      Int    @default(0)
+  /** Cash moved from the drawer to the safe during the day, as the
+      register counted it. Not the safe's balance, which is counted by
+      denomination further down and is a level rather than a flow. */
+  safeDropCount  Int    @default(0)
+  safeDropAmount Float  @default(0)
+  /** What the register says it holds in cash, to read against what was
+      counted. A figure to compare, not one that balances anything. */
+  registerCash   Float  @default(0)
+  /** The printout's own number, so a day can be tied back to the paper it
+      was keyed from. Text: registers pad them, and Z-0054 is a report
+      number on plenty of tills. */
+  reportNumber   String @default("")
   openingMoney   Float  @default(0)
   closingMoney   Float  @default(0)
   notes          String @default("")

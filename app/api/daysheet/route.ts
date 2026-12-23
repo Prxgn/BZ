@@ -132,7 +132,16 @@ export async function GET(request: Request) {
 // barcode landing in a money field once put $458 trillion into a store's
 // opening figure.
 const MAX_AMOUNT = 10_000_000;
-const SHEET_FIELDS = ["totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney", "checksIn", "checksBanked", "checkCommission"] as const;
+const SHEET_FIELDS = [
+  "totalizerBegin", "totalizerEnd", "voids", "customerCount", "openingMoney", "closingMoney",
+  "checksIn", "checksBanked", "checkCommission",
+  // The register's own audit counters. Stored and shown, in neither column.
+  "noSaleCount", "errorCount", "errorAmount", "voidCount", "safeDropCount", "safeDropAmount", "registerCash",
+] as const;
+
+/* The ones that count things rather than measuring money. A register
+   reports eleven voids, not eleven point four. */
+const WHOLE_FIELDS = new Set(["customerCount", "noSaleCount", "errorCount", "voidCount", "safeDropCount"]);
 
 // Denomination counts. Whole notes and coins, so they round rather than
 // storing a third of a five-dollar bill, and bounded well below the money
@@ -202,7 +211,7 @@ export async function POST(request: Request) {
   const data: Record<string, number | string | null> = {};
   for (const f of SHEET_FIELDS) {
     if (f in body) {
-      const n = f === "customerCount" ? Math.round(Number(body[f]) || 0) : Number(body[f]) || 0;
+      const n = WHOLE_FIELDS.has(f) ? Math.round(Number(body[f]) || 0) : Number(body[f]) || 0;
       if (!Number.isFinite(n) || n < 0 || n > MAX_AMOUNT) {
         return NextResponse.json({ error: `${f} has to be a number between 0 and ${MAX_AMOUNT}.` }, { status: 400 });
       }
@@ -250,6 +259,10 @@ export async function POST(request: Request) {
   }
 
   if (typeof body?.notes === "string") data.notes = body.notes.slice(0, 4000);
+  /* The printout's own number. Kept as text because registers pad them and
+     Z-0054 is a report number on plenty of tills; trimmed and capped
+     because this is a box a barcode scanner can land in. */
+  if (typeof body?.reportNumber === "string") data.reportNumber = body.reportNumber.trim().slice(0, 24);
   if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nothing to save" }, { status: 400 });
 
   const sheet = await prisma.daySheet.upsert({

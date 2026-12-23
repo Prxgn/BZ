@@ -2172,6 +2172,50 @@ section("The close-out sheet");
     eq(`a migration adds ${col}, and can be run twice`,
        deptSql.includes(`ADD COLUMN IF NOT EXISTS "${col}"`), true);
   }
+
+  /* -----------------------------------------------------
+     The register's own audit counters.
+
+     Off the same terminal report the departments are keyed from: no-sales,
+     errors, voids, safe drops, the cash the register thinks it holds.
+
+     Recorded, never reconciled. A void is a sale that did not happen and a
+     no-sale is a drawer that opened; putting either in a column would put
+     every day out by its own audit trail. This is the check that says so —
+     the temptation to "make the voids balance" is exactly the mistake.
+  ----------------------------------------------------- */
+  const counterSql = readFileSync("prisma/migrations/20261223140000_register_counters/migration.sql", "utf8");
+  const COUNTERS = ["noSaleCount", "errorCount", "errorAmount", "voidCount", "safeDropCount", "safeDropAmount", "registerCash", "reportNumber"];
+  for (const col of COUNTERS) {
+    eq(`a migration adds ${col}, and can be run twice`,
+       counterSql.includes(`ADD COLUMN IF NOT EXISTS "${col}"`), true);
+  }
+  eq("every counter defaults to nothing, so no day already closed moves",
+     (counterSql.match(/DEFAULT (0|'')/g) ?? []).length, COUNTERS.length);
+
+  const sheetSrc = readFileSync("app/api/daysheet/route.ts", "utf8");
+  for (const col of COUNTERS.filter((c) => c !== "reportNumber")) {
+    eq(`${col} is a figure the sheet will accept`, sheetSrc.includes(`"${col}"`), true);
+  }
+  eq("a count is stored whole, because a register reports eleven voids and not eleven point four",
+     /WHOLE_FIELDS[^]*?"voidCount"/.test(sheetSrc), true);
+  eq("and the report number is text, trimmed and capped",
+     /reportNumber === "string"[^]*?\.trim\(\)\.slice\(0, 24\)/.test(sheetSrc), true);
+
+  const sheetUi = readFileSync("components/modules/DaySheet.tsx", "utf8");
+  /* The whole point of the counters is that they are NOT in the day's
+     arithmetic. daySheetTotals is handed the lines and the three extras and
+     nothing else, so the way this breaks is somebody adding a counter to
+     what came in or went out by hand. */
+  const totalsCall = sheetUi.slice(sheetUi.indexOf("daySheetTotals(shown"), sheetUi.indexOf("const sumOf"));
+  eq("the totals call was found to check", totalsCall.length > 80, true);
+  for (const col of COUNTERS) {
+    eq(`${col} is kept out of the day's arithmetic`, totalsCall.includes(col), false);
+  }
+  eq("the audit strip is quiet until a counter has a figure on it",
+     /audit\.length > 0 && \(/.test(sheetUi), true);
+  eq("and the register's cash is only read against a drawer that was counted",
+     /sheet\.registerCash > 0 && cashLine && countedCash > 0/.test(sheetUi), true);
 }
 
 /* ---------------------------------------------------------

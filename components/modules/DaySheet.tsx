@@ -69,6 +69,18 @@ interface Sheet {
   checkOpeningOverride: number | null;
   lotteryOverride: number | null;
   salesTaxOverride: number | null;
+  /* The register's own audit counters, off the terminal report. In neither
+     column: a void is a sale that did not happen and a no-sale is a drawer
+     that opened, so counting either would put every day out by its own
+     audit trail. */
+  noSaleCount: number;
+  errorCount: number;
+  errorAmount: number;
+  voidCount: number;
+  safeDropCount: number;
+  safeDropAmount: number;
+  registerCash: number;
+  reportNumber: string;
   [denomination: string]: number | string | null;
 }
 
@@ -86,6 +98,14 @@ const BLANK: Sheet = {
   checkOpeningOverride: null,
   lotteryOverride: null,
   salesTaxOverride: null,
+  noSaleCount: 0,
+  errorCount: 0,
+  errorAmount: 0,
+  voidCount: 0,
+  safeDropCount: 0,
+  safeDropAmount: 0,
+  registerCash: 0,
+  reportNumber: "",
   ...Object.fromEntries([...BILLS, ...COINS].map(([k]) => [k, 0])),
 };
 
@@ -437,6 +457,31 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
 
   const filled = t.filled;
   const ringUp = sheet.totalizerEnd - sheet.totalizerBegin;
+
+  /* What the register says it holds, against what this sheet says came in
+     as cash. Only where both are there to compare: a store that has not
+     typed one of them is not out by the other, and a row reading "$500
+     short" because nobody keyed the register figure would be read as a
+     real discrepancy. The cash line is found by name because it is the
+     store's own line and every store calls it cash. */
+  const cashLine = shown.find((l) => l.section === "MONEY_IN" && /\bcash\b/i.test(l.name));
+  const countedCash = cashLine ? live[cashLine.id] || 0 : 0;
+  const cashGap =
+    sheet.registerCash > 0 && cashLine && countedCash > 0
+      ? Math.round((countedCash - sheet.registerCash) * 100) / 100
+      : null;
+
+  /* The audit strip only draws itself once there is something on it. A
+     store that never keys its register counters should not have five empty
+     boxes across the top of its close-out; the complaint about this screen
+     has always been that it is crowded. */
+  const audit: { k: string; n?: number; v?: number }[] = [
+    { k: "No sale", n: sheet.noSaleCount },
+    { k: "Errors", n: sheet.errorCount, v: sheet.errorAmount },
+    { k: "Voids", n: sheet.voidCount, v: sheet.voids },
+    { k: "Safe drops", n: sheet.safeDropCount, v: sheet.safeDropAmount },
+    { k: "Register cash", v: sheet.registerCash },
+  ].filter((x) => (x.n ?? 0) !== 0 || (x.v ?? 0) !== 0);
   const bills = billTotal(sheet as Record<string, number>);
   const coins = coinTotal(sheet as Record<string, number>);
 
@@ -476,6 +521,32 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
           </button>
         </div>
       </div>
+
+      {/* The register's audit counters, read off the terminal report.
+
+          Above the two columns because they belong to neither: a void is a
+          sale that did not happen and a no-sale is a drawer that opened.
+          They are up here because an owner reads them first — thirty-three
+          errors worth $663 in one day is the figure that says somebody is
+          ringing sales and voiding them. Typed in the Register card below,
+          and this is quiet until one of them has a figure on it. */}
+      {audit.length > 0 && (
+        <div className="cs-audit" title="Off the register's report. Recorded, not part of the day's balance.">
+          {audit.map((a) => (
+            <span className="cs-auditcell" key={a.k}>
+              <em>{a.k}</em>
+              {a.n !== undefined && a.n !== 0 && <b>{a.n}</b>}
+              {a.v !== undefined && a.v !== 0 && <i>{money(a.v)}</i>}
+            </span>
+          ))}
+          {sheet.reportNumber && (
+            <span className="cs-auditcell cs-auditno">
+              <em>Report</em>
+              <b>{sheet.reportNumber}</b>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Left is what the day produced, right is what can be shown for it.
           Reading across the two is the reconciliation. */}
@@ -828,8 +899,88 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               </label>
               <input type="text" value={money(ringUp)} disabled />
             </div>
-            <NumRow key={`${date}-voids`} label="Voids" value={sheet.voids} onSave={(v) => saveField("voids", v)} onLive={(v) => setSheet((x) => ({ ...x, voids: v }))} />
             <NumRow key={`${date}-customerCount`} label="Customers" value={sheet.customerCount} onSave={(v) => saveField("customerCount", v)} onLive={(v) => setSheet((x) => ({ ...x, customerCount: v }))} whole />
+
+            {/* The register's audit counters, off the same printout the
+                departments are keyed from.
+
+                How many and how much, because one without the other says
+                nothing: eleven voids is a busy night and eleven voids worth
+                $113 is a busy night, while thirty-three errors worth $663 in
+                a day is somebody ringing sales and voiding them. There was
+                nowhere on the close-out to write that down.
+
+                Recorded, never reconciled. A void is a sale that did not
+                happen; adding it to either column would put every day out by
+                its own audit trail. */}
+            <PairRow
+              label="Voids"
+              date={date}
+              count={sheet.voidCount}
+              amount={sheet.voids}
+              onCount={(v) => saveField("voidCount", v)}
+              onAmount={(v) => saveField("voids", v)}
+              onLive={(c, a) => setSheet((x) => ({ ...x, voidCount: c, voids: a }))}
+            />
+            <PairRow
+              label="Errors"
+              date={date}
+              count={sheet.errorCount}
+              amount={sheet.errorAmount}
+              onCount={(v) => saveField("errorCount", v)}
+              onAmount={(v) => saveField("errorAmount", v)}
+              onLive={(c, a) => setSheet((x) => ({ ...x, errorCount: c, errorAmount: a }))}
+            />
+            <PairRow
+              label="Safe drops"
+              date={date}
+              count={sheet.safeDropCount}
+              amount={sheet.safeDropAmount}
+              onCount={(v) => saveField("safeDropCount", v)}
+              onAmount={(v) => saveField("safeDropAmount", v)}
+              onLive={(c, a) => setSheet((x) => ({ ...x, safeDropCount: c, safeDropAmount: a }))}
+            />
+            <NumRow
+              key={`${date}-noSaleCount`}
+              label="No sales"
+              value={sheet.noSaleCount}
+              onSave={(v) => saveField("noSaleCount", v)}
+              onLive={(v) => setSheet((x) => ({ ...x, noSaleCount: v }))}
+              whole
+            />
+            {/* The register's declared cash, to read against what was
+                counted. Shown beside the difference rather than wired into
+                the balance: the drawer is counted on this sheet already, and
+                a second cash figure in either column would double it. */}
+            <NumRow
+              key={`${date}-registerCash`}
+              label="Register cash"
+              value={sheet.registerCash}
+              onSave={(v) => saveField("registerCash", v)}
+              onLive={(v) => setSheet((x) => ({ ...x, registerCash: v }))}
+            />
+            {cashGap !== null && (
+              <div className="field-row readonly">
+                <label>
+                  Against the drawer
+                  <span className="hint">{cashGap === 0 ? "the counted cash agrees" : cashGap > 0 ? "more counted than the register says" : "less counted than the register says"}</span>
+                </label>
+                <span className={`row-value${cashGap === 0 ? "" : " negative"}`}>{money(Math.abs(cashGap))}</span>
+              </div>
+            )}
+            <div className="field-row">
+              <label>
+                Report no.<span className="hint">off the printout</span>
+              </label>
+              <input
+                type="text"
+                maxLength={24}
+                key={`${date}-reportNumber`}
+                defaultValue={sheet.reportNumber}
+                placeholder="54"
+                onBlur={(e) => saveField("reportNumber", e.target.value.trim())}
+              />
+            </div>
           </div>
         </div>
 
@@ -1115,6 +1266,73 @@ function LineName({ line }: { line: { name: string; code: string } }) {
       {line.code && <em className="cs-deptno">{line.code}</em>}
       {line.name}
     </>
+  );
+}
+
+/**
+ * A count and an amount on one row.
+ *
+ * The register reports both and neither means much alone: eleven voids is a
+ * busy night, and eleven voids worth $113 is a busy night. Two rows would
+ * have put the pair a line apart and invited one of them to be left out.
+ */
+function PairRow({
+  label,
+  date,
+  count,
+  amount,
+  onCount,
+  onAmount,
+  onLive,
+}: {
+  label: string;
+  date: string;
+  count: number;
+  amount: number;
+  onCount: (v: number) => void;
+  onAmount: (v: number) => void;
+  onLive: (count: number, amount: number) => void;
+}) {
+  // The boxes own what is in them while they are typed into; the call site
+  // re-mounts the row when the day changes, which is the only time either
+  // should be reset from outside.
+  const [c, setC] = useState(count ? String(count) : "");
+  const [a, setA] = useState(amount ? String(amount) : "");
+
+  return (
+    <div className="field-row cs-pair" key={`${date}-${label}`}>
+      <label>{label}</label>
+      <input
+        type="number"
+        step="1"
+        min="0"
+        inputMode="numeric"
+        className="no-spin"
+        value={c}
+        placeholder="0"
+        aria-label={`How many ${label.toLowerCase()}`}
+        onChange={(e) => {
+          setC(e.target.value);
+          onLive(Math.round(Number(e.target.value) || 0), Number(a) || 0);
+        }}
+        onBlur={(e) => onCount(Math.round(Number(e.target.value) || 0))}
+      />
+      <input
+        type="number"
+        step="0.01"
+        min="0"
+        inputMode="decimal"
+        className="no-spin"
+        value={a}
+        placeholder="0.00"
+        aria-label={`${label} in money`}
+        onChange={(e) => {
+          setA(e.target.value);
+          onLive(Math.round(Number(c) || 0), Number(e.target.value) || 0);
+        }}
+        onBlur={(e) => onAmount(Number(e.target.value) || 0)}
+      />
+    </div>
   );
 }
 
