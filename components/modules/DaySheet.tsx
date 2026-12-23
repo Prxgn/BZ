@@ -152,6 +152,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   // rather than held separately, so there is no state to set while the
   // effect below is still running.
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
+  /* Why a day would not open, and which day. This used to be dropped, which
+     left "Loading…" on the screen for ever: a store could not tell a slow
+     connection from a fault, and nor could whoever they rang. */
+  const [failed, setFailed] = useState<{ date: string; why: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
 
   /* Which optional parts of the sheet this store wants. Read from the store
@@ -231,9 +236,15 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   useEffect(() => {
     const ac = new AbortController();
     fetch(`/api/daysheet?date=${encodeURIComponent(date)}`, { signal: ac.signal })
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        if (res.ok) return res.json();
+        const said = (await res.json().catch(() => null))?.error;
+        if (!ac.signal.aborted) setFailed({ date, why: said ?? "Something went wrong opening this day." });
+        return null;
+      })
       .then((body) => {
-        if (!body) return;
+        if (!body || ac.signal.aborted) return;
+        setFailed(null);
         setLines(body.lines ?? []);
         setDepartments(body.departments ?? []);
         setExtras(body.extras ?? []);
@@ -268,10 +279,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
         }
       })
       .catch(() => {
-        /* aborted, or offline — the panel keeps what it had */
+        // Aborted means another day was picked, and that one will answer.
+        if (!ac.signal.aborted) setFailed({ date, why: "No connection, so this day can't be opened yet." });
       });
     return () => ac.abort();
-  }, [date]);
+  }, [date, attempt]);
 
   /* A figure that finds no connection is held and sent again, rather than
      sitting on the screen looking saved. One that is refused says why and
@@ -485,6 +497,23 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const bills = billTotal(sheet as Record<string, number>);
   const coins = coinTotal(sheet as Record<string, number>);
 
+  if (loading && failed?.date === date) {
+    return (
+      <div className="empty-state load-failed" role="alert">
+        <p>{failed.why}</p>
+        <button
+          className="btn btn-sm btn-gold"
+          style={{ marginTop: 10 }}
+          onClick={() => {
+            setFailed(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   if (loading) return <div className="empty-state">Loading…</div>;
 
   return (
