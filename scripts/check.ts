@@ -47,7 +47,9 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine } from "../lib/modules/daySheet";
+import {
+  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
+} from "../lib/modules/daySheet";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
@@ -1992,6 +1994,64 @@ section("The close-out sheet");
   eq("so it is never taxed as one", withLotto.taxableSales, 400);
   eq("a day with nothing but lottery on it is not empty", daySheetTotals([sales], {}, { lottery: 20 }).empty, false);
   eq("and with neither, it is", daySheetTotals([sales], {}, { lottery: 0 }).empty, true);
+
+  /* -----------------------------------------------------
+     Departments, and the tax on them.
+
+     A sales line on Daily was taxed at the full rate whatever it sold, the
+     class picked in Setup did nothing here, and the tax itself was on
+     neither side: every day read over by exactly the sales tax.
+  ----------------------------------------------------- */
+  const dept = (name: string, taxClass: string) => ({ ...line("SALES"), name, department: { name, taxClass } });
+  const beer = resolveSheetLine({ ...dept("Beer", "STANDARD"), name: "Old name" });
+  const milk = resolveSheetLine(dept("Milk", "FOOD"));
+  const cards = resolveSheetLine(dept("Gift cards", "EXEMPT"));
+  eq("a line goes by its department's name", beer.name, "Beer");
+  eq("and by its class, whatever its own old flag says", [beer, milk, cards].map((l) => l.taxClass), ["STANDARD", "FOOD", "EXEMPT"]);
+  eq("one nobody has picked a class for keeps the setting it had",
+     [true, false].map((taxable) => resolveSheetLine({ ...line("SALES", { taxable }), name: "x", department: null }).taxClass),
+     ["STANDARD", "EXEMPT"]);
+
+  const taxedDay = { [beer.id]: 1000, [milk.id]: 200, [cards.id]: 50, [cash.id]: 1310 };
+  const stock = [beer, milk, cards, cash];
+  const pa = { standard: 6, food: 0 };
+  const from22 = ["safe", "tax:2026-12-22"];
+  const dayTotals = (date: string, rates = pa, inclusive = false, typed: number | null = null, extras = from22) =>
+    daySheetTotals(stock, taxedDay, { salesTax: taxSetupFor(extras, date, rates, inclusive, typed) });
+
+  eq("each class is taxed at its own rate", dayTotals("2026-12-22").tax?.worked, 60);
+  eq("groceries too, where the state taxes them", dayTotals("2026-12-22", { standard: 7, food: 4 }).tax?.worked, 78);
+  eq("the tax is part of what came in, so the day balances", dayTotals("2026-12-22").balanced, true);
+  eq("the register's own figure wins once typed", dayTotals("2026-12-22", pa, false, 59.97).cameIn, 1309.97);
+  eq("a day before the store turned it on is left as it was closed", dayTotals("2026-12-21").cameIn, 1250);
+  eq("and so is a store that never did", dayTotals("2026-12-22", pa, false, null, ["safe"]).tax, null);
+  eq("tax already inside the sales is not added again", dayTotals("2026-12-22", pa, true).cameIn, 1250);
+  eq("a refund takes its tax back with it",
+     daySheetTotals([beer, { ...refunds, taxClass: "STANDARD" }], { [beer.id]: 100, [refunds.id]: 50 },
+       { salesTax: taxSetupFor(from22, "2026-12-22", pa, false, null) }).tax?.worked, 3);
+
+  eq("the store setting reads back what it was given", parseSheetExtras(JSON.stringify(from22)), from22);
+  eq("and drops anything it could never turn off", parseSheetExtras('["safe","tax:soon","nonsense",3]'), ["safe"]);
+  eq("nonsense is nothing rather than a crash", parseSheetExtras("{oops"), []);
+  eq("turning it on again moves the day rather than adding one", withTaxFrom(from22, "2026-12-01"), ["safe", "tax:2026-12-01"]);
+  eq("and off leaves the rest alone", withTaxFrom(from22, null), ["safe"]);
+  eq("the same department spelled two ways is one", departmentKey("Non-Tax Sales"), departmentKey("non tax sales"));
+
+  /* Every screen that totals a close-out has to read its lines with their
+     departments. One that reads the bare rows goes back to taxing milk. */
+  const sources = ["app/api/daysheet/route.ts", "app/api/tax/summary/route.ts", "app/api/reports/summary/route.ts"];
+  for (const f of sources) {
+    const src = readFileSync(f, "utf8");
+    eq(`${f}: reads lines with their tax class`,
+       src.includes("sheetLinesFor(") && !/daySheetLine\.findMany/.test(src), true);
+  }
+  const deptRoute = readFileSync("app/api/daysheet/departments/route.ts", "utf8");
+  eq("two taps on Add cannot make two departments",
+     deptRoute.indexOf("FOR UPDATE") > 0 && !/prisma\.(department|daySheetLine)\./.test(deptRoute), true);
+  eq("a department with past sales cannot be deleted from under them",
+     /export async function DELETE[^]*?daySheetLine\.findFirst[^]*?status: 409/.test(readFileSync("app/api/setup/departments/route.ts", "utf8")), true);
+  const flow = /\n\.cs-flow\{[^}]*\}/.exec(readFileSync("app/globals.css", "utf8"))?.[0] ?? "";
+  eq("the close-out is never wider than the phone it is on", /minmax\(\d+px/.test(flow), false);
 
   const sheetRoute = readFileSync("app/api/daysheet/route.ts", "utf8");
   const defaults = sheetRoute.slice(sheetRoute.indexOf("const DEFAULT_LINES"), sheetRoute.indexOf("function linesFor"));
@@ -6076,10 +6136,10 @@ section("Fitting the close-out on a screen");
      wrapped onto three lines. The check held the bug in place, which is
      worse than not having had one. What matters is the opposite: a half
      must stay wide enough for the two cards it is about to become. */
-  const halfMin = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\((\d+)px/.exec(css)?.[1] ?? 0);
+  const halfMin = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\((?:min\()?(\d+)px/.exec(css)?.[1] ?? 0);
   eq(`a half of the sheet fits the two cards it splits into (${halfMin}px)`, halfMin >= 400, true);
   eq("and it is allowed to grow into the room it has",
-     /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\(\d+px,1fr\)\)/.test(css), true);
+     /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\([^;]*,1fr\)\)/.test(css), true);
   /* A half used to split into two sub-columns of its own, which put four
      columns of figures across the screen with nothing marking where what
      came IN stopped and what went OUT began — four peers read as one
@@ -6146,14 +6206,14 @@ section("Fitting the close-out on a screen");
      something some stores do nightly and most never do. Twenty-two empty
      boxes under the day's figures made the sheet look like far more work
      than it is. */
-  eq("the safe is shown only if asked for", /extras\.has\("safe"\)/.test(sheet), true);
-  eq("and so is the coin tray", /extras\.has\("change"\)/.test(sheet), true);
-  eq("off unless the store turns them on", /setExtraIds\(\[\]\)/.test(sheet), true);
+  eq("the safe is shown only if asked for", /\{extras\.includes\("safe"\) && \(/.test(sheet), true);
+  eq("and so is the coin tray", /\{extras\.includes\("change"\) && \(/.test(sheet), true);
+  eq("off unless the store turns them on", JSON.stringify(parseSheetExtras(null)), "[]");
   eq("turned on where the sheet's own lines are changed", /cs-optional/.test(sheet), true);
   // An unknown id would be a card nothing can ever draw a button for, so
   // it could never be turned off again.
   eq("only cards this app knows about can be stored",
-     /KNOWN\.includes\(x\)/.test(readFileSync(join(findRoot(), "app/api/store/route.ts"), "utf8")), true);
+     /filter\(isSheetExtra\)/.test(readFileSync(join(findRoot(), "app/api/store/route.ts"), "utf8")), true);
 
   /* Six cards at a 236px floor fit five across, so the sixth wrapped and the
      band cost two rows — 495px of screen for about 250px of content. A

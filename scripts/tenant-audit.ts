@@ -48,6 +48,10 @@ const PROBES: Probe[] = [
     sql: `SELECT COUNT(*)::int AS n FROM "Item" i JOIN "Department" d ON d.id = i."departmentId" WHERE d."storeId" <> i."storeId"`,
   },
   {
+    what: "a close-out line standing on another store's department",
+    sql: `SELECT COUNT(*)::int AS n FROM "DaySheetLine" l JOIN "Department" d ON d.id = l."departmentId" WHERE d."storeId" <> l."storeId"`,
+  },
+  {
     what: "a price change against another store's item",
     sql: `SELECT COUNT(*)::int AS n FROM "PriceChange" pc JOIN "Item" i ON i.id = pc."itemId" WHERE i."storeId" <> pc."storeId"`,
   },

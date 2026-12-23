@@ -1,3 +1,4 @@
+import { isSheetExtra } from "@/lib/modules/daySheet";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
@@ -74,9 +75,8 @@ export async function PATCH(request: Request) {
      unknown id would be a card that can never be turned off again,
      because nothing would draw the button for it. */
   if (body?.sheetExtras !== undefined) {
-    const KNOWN = ["safe", "change"];
     const asked = Array.isArray(body.sheetExtras) ? body.sheetExtras : [];
-    const clean = [...new Set(asked.filter((x: unknown): x is string => typeof x === "string" && KNOWN.includes(x)))];
+    const clean = [...new Set(asked.filter(isSheetExtra))];
     data.sheetExtras = clean.length ? JSON.stringify(clean) : null;
   }
 

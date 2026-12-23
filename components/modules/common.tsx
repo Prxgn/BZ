@@ -152,7 +152,8 @@ export function useCollection(endpoint: string, onToast: (m: string) => void) {
     async (id: string) => {
       const res = await fetch(`${endpoint}${endpoint.includes("?") ? "&" : "?"}id=${id}`, { method: "DELETE" });
       if (!res.ok) {
-        onToast("Couldn't delete that");
+        const e = await res.json().catch(() => ({}));
+        onToast(e.error || "Couldn't delete that");
         return false;
       }
       await load();

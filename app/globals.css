@@ -1599,6 +1599,9 @@ table.data-table td.quiet{color:transparent;}
 /* ---------- POS module ---------- */
 .pos-wrap{display:flex;flex-direction:column;}
 .pos-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start;}
+/* Tables whose last column is the answer. Narrower than this and the tax
+   owed is the column that scrolls out of sight. */
+.pos-grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));}
 .pos-daystrip{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;margin-bottom:4px;scrollbar-width:none;}
 .pos-daystrip::-webkit-scrollbar{display:none;}
 .pos-daystrip button{
@@ -2901,8 +2904,10 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    half splits into two sub-columns of cards of its own above 1040px. So
    the minimum has to fit two cards and the gap between them: capping it
    at 300px once capped the CARDS at about 146px, and every label in the
-   sheet wrapped onto three lines. */
-.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:6px;align-items:start;}
+   sheet wrapped onto three lines.
+   Never wider than the screen, though: a bare 430px floor ran the figures
+   off the right-hand edge of every phone. */
+.cs-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr));gap:6px;align-items:start;}
 /* A half of the sheet needed marking out, because it was
    indistinguishable from the column beside it. A box did that, and the
    colour now does it better — a blue heading and a red one are told
@@ -3026,6 +3031,28 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs .cs-fuelamt{padding-right:7px;}
 .cs-lineactions{display:flex;gap:5px;flex:none;}
 
+/* Editing the departments: a name, a tax class, and a way out. The figures'
+   column is given up while this is open, because none are being typed. */
+.cs-dept{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,172px) auto;gap:6px;align-items:center;padding:3px 0;}
+.cs-dept input,.cs-dept select{
+  min-width:0;width:100%;box-sizing:border-box;padding:5px 7px;font-size:12.5px;font-family:var(--sans);
+  border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);
+}
+.cs-dept input:focus,.cs-dept select:focus{outline:none;border-color:var(--gold);}
+.cs-dept select.unpicked{border-color:var(--gold);color:var(--ink-soft);}
+.cs-dept-new{margin-top:6px;padding-top:9px;border-top:1px solid var(--line);}
+.cs-dept-new .btn{min-width:66px;}
+.cs-dept-key{margin:10px 0 0;padding:0;list-style:none;font-size:11.5px;line-height:1.5;color:var(--ink-soft);}
+.cs-dept-key strong{color:var(--ink);}
+.cs-dept-offer{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px;font-size:12px;color:var(--ink-soft);}
+@media (max-width:640px){
+  /* 16px or an iPhone zooms the page in on every box. */
+  .cs-dept input,.cs-dept select{font-size:16px;}
+  .cs-dept{grid-template-columns:minmax(0,1fr) auto;}
+  .cs-dept select{grid-row:2;grid-column:1 / -1;}
+  .cs-dept:not(.cs-dept-new){padding-bottom:8px;}
+}
+
 /* Gallons, price, amount — the shape of a pump report line. The amount
    column is arithmetic, so it reads as a figure rather than a box. */
 .cs-fuelhead{display:grid;grid-template-columns:34px minmax(62px,1fr) minmax(74px,1.1fr) 46px;gap:5px;padding:3px 0 1px;
@@ -3107,7 +3134,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 :root[data-panels="rows"] .tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));}
 
 /* Grid — as many across as will fit, smaller, for a big screen. */
-:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(430px,1fr));}
+:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr));}
 /* Not narrower than a denomination row needs. At 178px the value column was
    clipped mid-figure, and a count sheet that hides what the count comes to
    is not a count sheet — "fit more on screen" stops where the figures stop

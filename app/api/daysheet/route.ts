@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
-import { BILLS, COINS, checkDrawer } from "@/lib/modules/daySheet";
+import { BILLS, COINS, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
+import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
+import { resolveRates } from "@/lib/tax/rates";
 import { FUEL_GRADES } from "@/lib/modules/fuel";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
 
@@ -38,10 +40,6 @@ const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"
   { section: "OTHER_INCOME", name: "Other Income" },
 ];
 
-function linesFor(storeId: string) {
-  return prisma.daySheetLine.findMany({ where: { storeId }, orderBy: [{ section: "asc" }, { sortOrder: "asc" }] });
-}
-
 // Creating the starting set is a WRITE, so it happens on POST and never on
 // GET. The session cookie is SameSite=Lax, which withholds itself from a
 // cross-site POST but still travels on a top-level GET navigation — so a GET
@@ -70,8 +68,8 @@ export async function GET(request: Request) {
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [lines, entries, sheet, checkDays, books, lottoReports, fuel] = await Promise.all([
-    linesFor(session.storeId),
+  const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store] = await Promise.all([
+    sheetLinesFor(session.storeId),
     prisma.daySheetEntry.findMany({ where: { storeId: session.storeId, date } }),
     prisma.daySheet.findUnique({ where: { storeId_date: { storeId: session.storeId, date } } }),
     // Every day up to this one, because the check drawer opens on whatever
@@ -90,7 +88,13 @@ export async function GET(request: Request) {
     prisma.dailyReport.findMany({ where: { storeId: session.storeId, date } }),
     // What the pumps took today, by grade.
     prisma.daySheetFuel.findMany({ where: { storeId: session.storeId, date }, orderBy: { grade: "asc" } }),
+    departmentsFor(session.storeId),
+    prisma.store.findUniqueOrThrow({
+      where: { id: session.storeId },
+      select: { sheetExtras: true, taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
+    }),
   ]);
+  const rates = resolveRates(store);
 
   const amounts: Record<string, number> = {};
   for (const e of entries) amounts[e.lineId] = e.amount;
@@ -104,6 +108,15 @@ export async function GET(request: Request) {
     amounts,
     sheet,
     needsSetup: lines.length === 0,
+    departments,
+    // With the day rather than fetched beside it: a sheet that knew its
+    // figures before it knew it counts tax would flash "Over" first.
+    extras: parseSheetExtras(store.sheetExtras),
+    tax: {
+      rates: { standard: rates.standard, food: rates.food },
+      inclusive: store.taxIncludedInSales,
+      configured: Boolean(store.taxState) || rates.standard > 0,
+    },
     checks: checkDrawer(checkDays, date),
     fuel,
     lottery: {
@@ -142,7 +155,7 @@ export async function POST(request: Request) {
   // retry cannot produce two of everything.
   if (body?.initialise === true) {
     await seedLines(session.storeId);
-    const lines = await linesFor(session.storeId);
+    const lines = await sheetLinesFor(session.storeId);
     return NextResponse.json({ lines });
   }
 
@@ -206,18 +219,19 @@ export async function POST(request: Request) {
     }
   }
 
-  // Null clears the typed lottery figure and puts the day back on whatever
-  // the Lottery screen says.
-  if ("lotteryOverride" in body) {
-    const raw = body.lotteryOverride;
+  // Null clears a typed figure: the day goes back to whatever the Lottery
+  // screen says, or to the sales tax worked out from its departments.
+  for (const f of ["lotteryOverride", "salesTaxOverride"] as const) {
+    if (!(f in body)) continue;
+    const raw = body[f];
     if (raw === null || raw === "") {
-      data.lotteryOverride = null as unknown as number;
+      data[f] = null;
     } else {
       const n = Number(raw);
       if (!Number.isFinite(n) || n < -MAX_AMOUNT || n > MAX_AMOUNT) {
         return NextResponse.json({ error: "That figure is too large to be real." }, { status: 400 });
       }
-      data.lotteryOverride = n;
+      data[f] = n;
     }
   }
 
