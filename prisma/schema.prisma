@@ -516,6 +516,36 @@ model Department {
   storeId   String
   store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   name      String
+  /**
+   * The register's own number for this department, off the terminal report.
+   *
+   * The close-out is keyed from a printout that lists departments by number,
+   * not by name, and the names on it are abbreviated to the width of the
+   * till roll. Matching "TOB" to Tobacco by eye, twice a day, is where the
+   * figure ends up on the wrong line. Not unique: a register happily gives
+   * four departments the same number, and refusing that would stop a store
+   * entering its own chart.
+   */
+  code      String  @default("")
+  /**
+   * Whether the figure typed against this department is part of the day's
+   * reconciliation.
+   *
+   * False for the ones this app already counts from somewhere else: fuel
+   * comes off the pump report and lottery off the Lottery screen, and the
+   * register prints both as departments as well. Counting both reads the
+   * day over by the whole forecourt. Still typed, still reported — just not
+   * added to Total in a second time.
+   */
+  countsToDay Boolean @default(true)
+  /**
+   * A department that subtracts from sales rather than adding to them: the
+   * paidout lines a register prints among its departments.
+   *
+   * Kept as a flag so the arithmetic is readable, rather than relying on
+   * somebody remembering to type a minus sign every night.
+   */
+  negative  Boolean @default(false)
   taxable   Boolean @default(true)
   // A boolean can't tell prepared food from grocery food, and that difference
   // is most of what a c-store sells. STANDARD | FOOD | FUEL | EXEMPT.

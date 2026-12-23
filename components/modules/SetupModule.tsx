@@ -63,8 +63,14 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
           endpoint="/api/setup/departments"
           onToast={onToast}
           emptyText="No departments yet. These are the categories purchases and register sales get grouped into."
-          defaults={{ taxable: true, active: true, sortOrder: 0, taxClass: "STANDARD" }}
+          defaults={{ taxable: true, active: true, sortOrder: 0, taxClass: "STANDARD", countsToDay: true, negative: false }}
           fields={[
+            {
+              key: "code",
+              label: "Register no.",
+              placeholder: "104",
+              hint: "What the terminal report calls it. The close-out and Purchases list departments in this order, so a printout can be keyed straight down the page.",
+            },
             { key: "name", label: "Name", placeholder: "Tobacco" },
             {
               key: "margin",
@@ -79,14 +85,38 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
               options: TAX_CLASSES.map((c) => ({ value: c.value, label: c.label })),
               hint: "Grocery food is exempt or reduced in most states; fuel is never sales-taxed.",
             },
+            {
+              key: "countsToDay",
+              label: "Counted on the close-out",
+              type: "checkbox",
+              hint: "Turn off for fuel and lottery. The register prints them as departments, but this app already counts them from the pump report and the Lottery screen — counted twice, every day reads over by the forecourt.",
+            },
+            {
+              key: "negative",
+              label: "Subtracts from sales",
+              type: "checkbox",
+              hint: "A paidout department: it comes off the day's sales rather than adding to them.",
+            },
             { key: "sortOrder", label: "Sort order", type: "number" },
           ]}
           columns={[
+            { key: "code", label: "No.", format: (r) => String(r.code || "\u2014") },
             { key: "name", label: "Name" },
             {
               key: "taxClass",
               label: "Tax class",
               format: (r) => TAX_CLASSES.find((c) => c.value === r.taxClass)?.label ?? "Standard",
+            },
+            {
+              key: "countsToDay",
+              label: "On the day",
+              /* Both flags, not whichever one is checked first: a lottery
+                 paidout is counted elsewhere AND subtracts, and saying only
+                 the first hides the one somebody came to check. */
+              format: (r) =>
+                [r.countsToDay === false ? "Counted elsewhere" : "Counted here", r.negative ? "subtracts" : ""]
+                  .filter(Boolean)
+                  .join(" \u00B7 "),
             },
             { key: "sortOrder", label: "Order" },
           ]}

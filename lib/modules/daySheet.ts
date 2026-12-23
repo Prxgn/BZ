@@ -30,6 +30,17 @@ export interface SheetLine {
    * out by twice the payout.
    */
   negative: boolean;
+  /**
+   * Whether this line's figure is part of the day's reconciliation.
+   *
+   * False on a department this app already counts from its own screen —
+   * fuel off the pump report, lottery off the Lottery screen. The register
+   * prints those as departments too, so a store keying its terminal report
+   * line for line enters them here as well; counting them again reads the
+   * day over by the whole forecourt. Undefined means it counts, so every
+   * line written before this existed still does.
+   */
+  counts?: boolean;
   active: boolean;
 }
 
@@ -41,6 +52,13 @@ export interface SheetTotals {
   salesByClass: Record<TaxClass, number>;
   /** Null where the store does not count sales tax on this day. */
   tax: SheetTax | null;
+  /**
+   * What was typed against departments that are counted somewhere else.
+   *
+   * Recorded and shown, deliberately absent from `sales`, `cameIn` and the
+   * tax. It is here so the screen can total the group it draws them in.
+   */
+  notCounted: number;
   otherIncome: number;
   /** What the lottery took, from the Lottery module. Part of what came in. */
   lottery: number;
@@ -213,7 +231,14 @@ export function departmentKey(name: string): string {
 interface StoredLine {
   name: string;
   taxable: boolean;
-  department?: { name: string; taxClass: string } | null;
+  negative?: boolean;
+  department?: {
+    name: string;
+    taxClass: string;
+    code?: string | null;
+    countsToDay?: boolean | null;
+    negative?: boolean | null;
+  } | null;
 }
 
 /**
@@ -221,7 +246,9 @@ interface StoredLine {
  * one. Read through rather than copied, so a change in Setup needs no second
  * write that could be missed.
  */
-export function resolveSheetLine<T extends StoredLine>(l: T): Omit<T, "department"> & { taxClass: TaxClass } {
+export function resolveSheetLine<T extends StoredLine>(
+  l: T
+): Omit<T, "department"> & { taxClass: TaxClass; code: string; counts: boolean; negative: boolean } {
   const { department, ...line } = l;
   const flagged: TaxClass = l.taxable ? "STANDARD" : "EXEMPT";
   const taxClass = department ? asTaxClass(department.taxClass) ?? flagged : flagged;
@@ -230,6 +257,13 @@ export function resolveSheetLine<T extends StoredLine>(l: T): Omit<T, "departmen
     name: department?.name ?? l.name,
     taxClass,
     taxable: taxClass === "STANDARD" || taxClass === "FOOD",
+    code: (department?.code ?? "").trim(),
+    // Only a department can be counted elsewhere. A line the store typed in
+    // by hand is on this sheet because this sheet is where it is counted.
+    counts: department ? department.countsToDay !== false : true,
+    // The department owns it where there is one, so Setup and the close-out
+    // cannot disagree about which way a paidout line goes.
+    negative: department ? Boolean(department.negative) : Boolean(l.negative),
   };
 }
 
@@ -248,13 +282,25 @@ export function daySheetTotals(
   const salesByClass: Record<TaxClass, number> = { STANDARD: 0, FOOD: 0, FUEL: 0, EXEMPT: 0 };
   let filled = 0;
 
+  let notCounted = 0;
+
   for (const l of shown) {
     const v = signed(l);
+    if ((amounts[l.id] || 0) !== 0) filled++;
+
+    // Counted somewhere else: kept out of the section total, and so out of
+    // Total in, and out of the tax — the pumps and the lottery terminal are
+    // not sales-taxed, and backing a rate out of them would invent tax the
+    // store never charged.
+    if (l.counts === false) {
+      notCounted += v;
+      continue;
+    }
+
     bySection[l.section] += v;
     if (l.section === "SALES") {
       salesByClass[l.taxClass ?? (l.taxable ? "STANDARD" : "EXEMPT")] += v;
     }
-    if ((amounts[l.id] || 0) !== 0) filled++;
   }
 
   const sales = bySection.SALES;
@@ -274,6 +320,7 @@ export function daySheetTotals(
     nonTaxableSales: salesByClass.FUEL + salesByClass.EXEMPT,
     salesByClass,
     tax,
+    notCounted,
     otherIncome,
     lottery,
     fuel,

@@ -46,6 +46,10 @@ interface Line {
   taxable: boolean;
   taxClass: TaxClass;
   departmentId: string | null;
+  /** The register's own number for this department, off the printout. */
+  code: string;
+  /** False where this app already counts the money somewhere else. */
+  counts: boolean;
   negative: boolean;
   sortOrder: number;
   active: boolean;
@@ -382,6 +386,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   }
 
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
+  const elsewhere = useMemo(() => shown.filter((l) => l.section === "SALES" && !l.counts), [shown]);
 
   // Saved figures, overlaid with whatever is being typed right now.
   // Gallons and price as they stand in the boxes right now.
@@ -483,7 +488,10 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
             <Group
               key={sec.id}
               sec={sec}
-              lines={shown.filter((l) => l.section === sec.id)}
+              /* Editing is one list, because the store has one list. It is
+                 only the day's arithmetic that splits them, and nobody
+                 editing a chart of departments wants it split in two. */
+              lines={shown.filter((l) => l.section === sec.id && (editing || l.counts))}
               total={sumOf(sec.id)}
               amounts={amounts}
               typed={typed}
@@ -498,6 +506,48 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               onDepartments={changeDepartments}
             />
           ))}
+
+          {/* The departments the register prints that this app counts from
+              somewhere else: fuel off the pump report, lottery off the
+              Lottery screen. A store keying its terminal report down the
+              page types them here too, and they are shown and reported —
+              they are simply not added to Total in a second time, which is
+              what Elistars means by a department that does not balance the
+              day. */}
+          {!editing && elsewhere.length > 0 && (
+            <div
+              className="cs-group cs-elsewhere"
+              title="Typed off the register, counted on their own screens — not added to Total in"
+            >
+              <div className="cs-grouphead">
+                <span className="t">Counted elsewhere</span>
+                <span className="cs-flagword">not added</span>
+                <span className="a">{money(t.notCounted)}</span>
+              </div>
+              {elsewhere.map((l) => (
+                <div className="field-row" key={l.id}>
+                  <label>
+                    <LineName line={l} />
+                    {l.negative && <span className="hint">subtracts</span>}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    className="no-spin"
+                    value={typed[l.id] ?? (amounts[l.id] ? String(amounts[l.id]) : "")}
+                    placeholder="0.00"
+                    onChange={(e) => setTyped((x) => ({ ...x, [l.id]: e.target.value }))}
+                    onBlur={(e) => saveAmount(l.id, e.target.value)}
+                  />
+                </div>
+              ))}
+              <p className="footer-note">
+                Kept for the record and the reports. The money is counted under Lottery and Fuel below.
+              </p>
+            </div>
+          )}
 
           {(t.tax || editing) && (
             <SalesTax
@@ -1008,7 +1058,7 @@ function Group({
           {lines.map((l) => (
             <div className="field-row" key={l.id}>
               <label>
-                {l.name}
+                <LineName line={l} />
                 {sec.id === "SALES" && l.taxClass !== "STANDARD" && (
                   <span className="hint">{l.departmentId ? TAX_CLASSES.find((c) => c.value === l.taxClass)?.label : "Not taxed"}</span>
                 )}
@@ -1048,6 +1098,23 @@ function Group({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * A line's name with the register's number in front of it.
+ *
+ * The number is what the printout is sorted by and what somebody's finger
+ * is on while they type, so it goes first and is set in figures rather than
+ * being folded into the name — a name that reads "104 Tobacco" cannot be
+ * renamed without retyping the number, and sorts as text.
+ */
+function LineName({ line }: { line: { name: string; code: string } }) {
+  return (
+    <>
+      {line.code && <em className="cs-deptno">{line.code}</em>}
+      {line.name}
+    </>
   );
 }
 

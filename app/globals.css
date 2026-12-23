@@ -3033,7 +3033,13 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* Editing the departments: a name, a tax class, and a way out. The figures'
    column is given up while this is open, because none are being typed. */
-.cs-dept{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,172px) auto;gap:6px;align-items:center;padding:3px 0;}
+.cs-dept{
+  display:grid;
+  grid-template-columns:52px minmax(0,1fr) minmax(0,150px) auto auto auto;
+  gap:6px;align-items:center;padding:3px 0;
+}
+/* The register's number, in figures, at the width of four of them. */
+.cs-dept-code{font-family:var(--mono);text-align:center;}
 .cs-dept input,.cs-dept select{
   min-width:0;width:100%;box-sizing:border-box;padding:5px 7px;font-size:12.5px;font-family:var(--sans);
   border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);
@@ -3045,11 +3051,35 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .cs-dept-key{margin:10px 0 0;padding:0;list-style:none;font-size:11.5px;line-height:1.5;color:var(--ink-soft);}
 .cs-dept-key strong{color:var(--ink);}
 .cs-dept-offer{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px;font-size:12px;color:var(--ink-soft);}
+/* Two flags rather than two more dropdowns: both are the exception, so an
+   unticked box is the honest picture of the ordinary department. */
+.cs-dept-flag{
+  display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;
+  font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--ink-soft);padding:3px 6px;border:1px solid var(--line);border-radius:7px;
+}
+.cs-dept-flag input{width:auto;min-width:0;padding:0;margin:0;accent-color:var(--gold);}
+.cs-dept-flag.on{color:var(--gold-ink);background:var(--gold-bg);border-color:var(--gold);}
+
+/* The register's number where a figure is read, not typed: in front of the
+   name, in the mono face the printout is in, quiet enough to scan past. */
+.cs-deptno{
+  display:inline-block;min-width:26px;margin-right:6px;
+  font-family:var(--mono);font-style:normal;font-size:10.5px;font-weight:700;
+  color:var(--ink-soft);text-align:right;
+}
+
+/* Departments the register prints that this app counts somewhere else. The
+   figures are typed and kept; they are simply not in Total in. */
+.cs-elsewhere .cs-grouphead .a,.cs-elsewhere .field-row label{color:var(--ink-soft);}
+.cs-elsewhere{border-style:dashed;}
+
 @media (max-width:640px){
   /* 16px or an iPhone zooms the page in on every box. */
   .cs-dept input,.cs-dept select{font-size:16px;}
-  .cs-dept{grid-template-columns:minmax(0,1fr) auto;}
+  .cs-dept{grid-template-columns:52px minmax(0,1fr) auto;}
   .cs-dept select{grid-row:2;grid-column:1 / -1;}
+  .cs-dept-flag{grid-row:3;}
   .cs-dept:not(.cs-dept-new){padding-bottom:8px;}
 }
 
@@ -3619,7 +3649,7 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    visible either way: it is the chrome that hides, never the numbers. */
 .dept-grid{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;}
 .dept-head,.dept-row{
-  display:grid;grid-template-columns:1fr 78px 78px 46px;
+  display:grid;grid-template-columns:1fr 78px 78px 46px 72px;
   align-items:center;gap:6px;padding:0 9px;
 }
 .dept-head{
@@ -3649,10 +3679,17 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .dept-row input:focus{outline:none;border-color:var(--gold);background:var(--card);}
 .dept-pct{font-family:var(--mono);font-size:11.5px;color:var(--ink-soft);}
 .dept-row.on .dept-pct{color:var(--gold-ink);font-weight:700;}
+/* What the day has bought into this department, this invoice included. A
+   readout, not a box — it is the only figure in the row nobody types. */
+.dept-today{
+  font-family:var(--mono);font-size:11.5px;text-align:right;color:var(--ink-soft);
+  overflow:hidden;text-overflow:ellipsis;
+}
+.dept-row.on .dept-today{color:var(--ink);}
 
 @media (max-width: 560px){
   /* No cursor to hover with, so the boxes are simply always there. */
-  .dept-head,.dept-row{grid-template-columns:1fr 76px 76px 44px;gap:5px;padding:2px 7px;}
+  .dept-head,.dept-row{grid-template-columns:1fr 76px 76px 44px 62px;gap:5px;padding:2px 7px;}
   .dept-row input{border-color:var(--line);background:var(--sunken);}
 }
 /* The day's total, on the heading of the thing it totals. It used to be a

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { departmentKey } from "@/lib/modules/daySheet";
+import { cleanDepartmentCode } from "@/lib/modules/departments";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
 import { refusal } from "@/lib/modules/refusal";
 import { TAX_CLASSES, asTaxClass, type TaxClass } from "@/lib/tax/rates";
@@ -23,6 +24,26 @@ const cleanName = (raw: unknown) => (typeof raw === "string" ? raw.trim().replac
    sensibly; it knows only taxed or not, and only the full rate. */
 const flags = (taxClass: TaxClass) => ({ taxClass, taxable: taxClass === "STANDARD" || taxClass === "FOOD" });
 const lineFlag = (taxClass: string) => ({ taxable: taxClass === "STANDARD" });
+
+/* The three things a register prints beside a department name: its number,
+   whether its money is this sheet's to count, and whether it subtracts.
+   Only what the body actually carried — an edit that changes a name must
+   not quietly reset the other two to their defaults. */
+function extras(body: Record<string, unknown> | null) {
+  const out: { code?: string; countsToDay?: boolean; negative?: boolean } = {};
+  if (body && "code" in body) out.code = cleanDepartmentCode(body.code);
+  if (body && "countsToDay" in body) out.countsToDay = Boolean(body.countsToDay);
+  if (body && "negative" in body) out.negative = Boolean(body.negative);
+  return out;
+}
+
+/* The line keeps a copy of which way it goes, for the same reason it keeps
+   a copy of taxable: a reader that does not know about departments still
+   has to add the sheet up correctly. */
+function negativeOf(more: { negative?: boolean }, dept: { negative?: boolean } | null | undefined) {
+  const v = more.negative ?? dept?.negative;
+  return v === undefined ? {} : { negative: Boolean(v) };
+}
 
 async function answer(storeId: string) {
   const [lines, departments] = await Promise.all([sheetLinesFor(storeId), departmentsFor(storeId)]);
@@ -86,20 +107,35 @@ export async function POST(request: Request) {
       return no(`Setup already has ${dept.name}, as ${label(dept.taxClass)}. Add it from the list instead.`);
     }
 
+    const more = extras(body);
     const departmentId =
       dept?.id ??
-      (await tx.department.create({ data: { storeId, name, ...flags(taxClass), sortOrder: departments.length } })).id;
+      (await tx.department.create({ data: { storeId, name, ...flags(taxClass), ...more, sortOrder: departments.length } }))
+        .id;
+    // Added from the list, with a number or a flag typed alongside it. The
+    // department in Setup is the one place either lives, so it goes there.
+    if (dept && Object.keys(more).length > 0) {
+      await tx.department.update({ where: { id: dept.id }, data: more });
+    }
     // A department taken off the sheet left its figures behind. Putting it
     // back brings them back, rather than starting a second line beside them.
     if (line) {
       await tx.daySheetLine.update({
         where: { id: line.id },
-        data: { departmentId, active: true, name, ...lineFlag(taxClass) },
+        data: { departmentId, active: true, name, ...lineFlag(taxClass), ...negativeOf(more, dept) },
       });
     } else {
       const last = Math.max(-1, ...lines.map((l) => l.sortOrder));
       await tx.daySheetLine.create({
-        data: { storeId, section: "SALES", name, departmentId, sortOrder: last + 1, ...lineFlag(taxClass) },
+        data: {
+          storeId,
+          section: "SALES",
+          name,
+          departmentId,
+          sortOrder: last + 1,
+          ...lineFlag(taxClass),
+          ...negativeOf(more, dept),
+        },
       });
     }
     return null;
@@ -120,6 +156,7 @@ export async function PATCH(request: Request) {
   }
   const asked = body?.taxClass === undefined ? null : asTaxClass(body.taxClass);
   if (body?.taxClass !== undefined && !asked) return no("Pick a tax class.", 400);
+  const more = extras(body);
 
   return guarded(storeId, async (tx) => {
     const lines = await tx.daySheetLine.findMany({ where: { storeId, section: "SALES" }, include: { department: true } });
@@ -140,17 +177,27 @@ export async function PATCH(request: Request) {
     let departmentId = line.departmentId;
     if (departmentId) {
       if (namesake) return no(`Setup already has a department called ${namesake.name}.`);
-      await tx.department.update({ where: { id: departmentId }, data: { name, ...(asked ? flags(asked) : {}) } });
-    } else if (asked && namesake) {
-      await tx.department.update({ where: { id: namesake.id }, data: flags(asked) });
+      await tx.department.update({ where: { id: departmentId }, data: { name, ...(asked ? flags(asked) : {}), ...more } });
+    } else if (namesake && (asked || Object.keys(more).length > 0)) {
+      await tx.department.update({ where: { id: namesake.id }, data: { ...(asked ? flags(asked) : {}), ...more } });
       departmentId = namesake.id;
     } else if (asked) {
-      const made = await tx.department.create({ data: { storeId, name, ...flags(asked), sortOrder: departments.length } });
+      // A number or a flag is not enough on its own to turn a hand-typed
+      // line into a department: without a class there is nothing to tax it
+      // by, and a department with the wrong class is worse than none.
+      const made = await tx.department.create({
+        data: { storeId, name, ...flags(asked), ...more, sortOrder: departments.length },
+      });
       departmentId = made.id;
     }
     await tx.daySheetLine.update({
       where: { id: line.id },
-      data: { name, departmentId, ...(asked ? lineFlag(asked) : {}) },
+      data: {
+        name,
+        departmentId,
+        ...(asked ? lineFlag(asked) : {}),
+        ...(more.negative === undefined ? {} : { negative: more.negative }),
+      },
     });
     return null;
   });

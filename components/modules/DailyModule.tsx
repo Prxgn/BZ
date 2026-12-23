@@ -6,6 +6,7 @@ import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
+import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 
 export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
@@ -160,7 +161,21 @@ function purchaseForm(r: Row): PurchaseForm {
 function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
   const { rows, loading, remove, reload } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
   const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
-  const { rows: departments } = useCollection("/api/setup/departments", onToast);
+  const { rows: allDepartments } = useCollection("/api/setup/departments", onToast);
+  /* The same order as the close-out and Setup, which is the register's own.
+     An invoice is coded against the chart the terminal report prints, and
+     two screens listing that chart differently means hunting for every
+     line twice a day. */
+  const departments = useMemo(
+    () =>
+      [...allDepartments].sort((a, b) =>
+        compareDepartments(
+          { name: String(a.name), code: String(a.code ?? ""), sortOrder: Number(a.sortOrder) || 0 },
+          { name: String(b.name), code: String(b.code ?? ""), sortOrder: Number(b.sortOrder) || 0 }
+        )
+      ),
+    [allDepartments]
+  );
 
   /* It files itself once there is a cost on it. An invoice with no cost is
      somebody still finding their place on the paper. */
@@ -275,6 +290,31 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
     [rows]
   );
 
+  /* What this day's invoices have come to in each department, the one on
+     screen included.
+
+     The grid was a form and nothing else: you could key six invoices and
+     still have no idea what the day had bought in tobacco without adding
+     them up on paper. It is the same chart of departments the close-out
+     sells against, so having the two figures on the same names is most of
+     what anybody wants from either screen. */
+  const boughtToday = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const r of rows) {
+      // The invoice open in the form is counted from the boxes, not from
+      // what is filed, so the column moves as it is typed rather than
+      // jumping when it saves.
+      if (r.id === rec.id) continue;
+      for (const l of ((r.lines as { departmentId: string | null; cost: number }[]) ?? [])) {
+        if (l.departmentId) out[l.departmentId] = (out[l.departmentId] ?? 0) + l.cost;
+      }
+    }
+    for (const l of purchaseLines(rec.value)) {
+      if (l.departmentId) out[l.departmentId] = (out[l.departmentId] ?? 0) + l.cost;
+    }
+    return out;
+  }, [rows, rec.id, rec.value]);
+
   return (
     <>
       {/* The day's total used to be a hero tile the height of six rows,
@@ -373,6 +413,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
               <span>Cost</span>
               <span>Retail</span>
               <span>%</span>
+              <span className="dept-today">Day</span>
             </div>
             {departments.map((d) => {
               const id = String(d.id);
@@ -381,7 +422,12 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
               const standing = marginOf(id);
               return (
                 <div className={`dept-row${on ? " on" : ""}`} key={id}>
-                  <span className="dept-name">{String(d.name)}</span>
+                  <span className="dept-name">
+                    {departmentCode(d.code as string) && (
+                      <em className="cs-deptno">{departmentCode(d.code as string)}</em>
+                    )}
+                    {String(d.name)}
+                  </span>
                   <input
                     type="number"
                     step="0.01"
@@ -413,6 +459,13 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                     value={v.pct}
                     onChange={(e) => setDept(id, { pct: e.target.value }, "pct")}
                   />
+                  {/* Everything bought into this department today, this
+                      invoice included. Blank rather than $0.00 where
+                      nothing was: a column of zeroes is a wall, and the
+                      figures that are there are the point of it. */}
+                  <span className="dept-today">
+                    {boughtToday[id] ? money(boughtToday[id]) : ""}
+                  </span>
                 </div>
               );
             })}

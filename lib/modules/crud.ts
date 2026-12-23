@@ -31,6 +31,11 @@ export interface CrudConfig {
      is not the id of anything and the database refuses it. */
   refs?: Record<string, keyof typeof prisma>;
   nullableFields?: string[];
+  /* A last pass over the fields a client sent, after they have been coerced
+     and before anything is written. For the tidying that is particular to
+     one table — a register department number with a stray space in it —
+     rather than another flag on this config for every one of them. */
+  clean?: (fields: Record<string, unknown>) => Record<string, unknown>;
   orderBy?: Record<string, "asc" | "desc">;
   include?: Record<string, unknown>;
   // Extra where-clause built from query params (e.g. ?date=2026-09-07).
@@ -61,7 +66,7 @@ function coerce(body: Record<string, unknown>, cfg: CrudConfig): Record<string, 
     else if (v === null || (v === "" && (cfg.nullableFields?.includes(f) || cfg.refs?.[f]))) out[f] = null;
     else out[f] = typeof v === "string" ? v.trim() : v;
   }
-  return out;
+  return cfg.clean ? cfg.clean(out) : out;
 }
 
 export function crudHandlers(cfg: CrudConfig) {

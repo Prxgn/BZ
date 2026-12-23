@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { TAX_CLASSES, type TaxClass } from "@/lib/tax/rates";
 import { departmentKey } from "@/lib/modules/daySheet";
+import { CODE_MAX, cleanDepartmentCode, departmentCode } from "@/lib/modules/departments";
 
 // Changing which departments the close-out has.
 //
@@ -15,6 +16,10 @@ export interface SheetDepartment {
   id: string;
   name: string;
   taxClass: string;
+  /** The register's own number for it, off the terminal report. */
+  code?: string;
+  countsToDay?: boolean;
+  negative?: boolean;
 }
 
 export interface DepartmentLine {
@@ -23,6 +28,12 @@ export interface DepartmentLine {
   taxable: boolean;
   taxClass: TaxClass;
   departmentId: string | null;
+  /** The register's number, blank until the store types one. */
+  code: string;
+  /** False where the money is counted on another screen — fuel, lottery. */
+  counts: boolean;
+  /** A paidout line: it subtracts from the day's sales. */
+  negative: boolean;
 }
 
 /** Sends the change and shows what the server says. False if it was refused. */
@@ -42,6 +53,7 @@ export function SheetDepartments({
   onRemove: (id: string) => void;
 }) {
   const [name, setName] = useState("");
+  const [code, setCode] = useState("");
   const [cls, setCls] = useState<TaxClass>("STANDARD");
   const [busy, setBusy] = useState(false);
 
@@ -68,9 +80,26 @@ export function SheetDepartments({
         onSubmit={async (e) => {
           e.preventDefault();
           if (!name.trim() || busy) return;
-          if (await add({ name, taxClass: cls })) setName("");
+          if (await add({ name, code, taxClass: cls })) {
+            setName("");
+            setCode("");
+          }
         }}
       >
+        {/* The number first, because that is the order it is read off the
+            printout — the register says "104 TOBACCO", not the other way
+            round, and a form that asks in the other order makes somebody
+            hold a number in their head while they type a word. */}
+        <input
+          type="text"
+          className="cs-dept-code"
+          value={code}
+          maxLength={CODE_MAX}
+          inputMode="numeric"
+          placeholder="No."
+          aria-label="Register number for the new department"
+          onChange={(e) => setCode(cleanDepartmentCode(e.target.value))}
+        />
         <input
           type="text"
           value={name}
@@ -96,7 +125,7 @@ export function SheetDepartments({
               title={classLabel(d.taxClass)}
               onClick={() => void add({ departmentId: d.id })}
             >
-              + {d.name}
+              + {departmentCode(d.code) && <em className="cs-deptno">{departmentCode(d.code)}</em>} {d.name}
             </button>
           ))}
         </div>
@@ -107,6 +136,17 @@ export function SheetDepartments({
             <strong>{c.label}</strong> {c.hint}
           </li>
         ))}
+        <li>
+          <strong>No.</strong> the register&apos;s own department number, so the terminal report can be keyed down the
+          page
+        </li>
+        <li>
+          <strong>Counted here</strong> off for fuel and lottery, which this app already counts from their own screens.
+          Still typed and still reported — just not added to the day twice
+        </li>
+        <li>
+          <strong>Paidout</strong> a department that subtracts from sales rather than adding to them
+        </li>
       </ul>
     </div>
   );
@@ -114,6 +154,7 @@ export function SheetDepartments({
 
 function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: ChangeDepartments; onRemove: () => void }) {
   const [name, setName] = useState(line.name);
+  const [code, setCode] = useState(line.code);
 
   async function rename() {
     const next = name.trim();
@@ -122,8 +163,26 @@ function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: Cha
     if (!(await onChange("PATCH", { lineId: line.id, name: next }))) setName(line.name);
   }
 
+  async function renumber() {
+    const next = cleanDepartmentCode(code);
+    if (next === line.code) return setCode(line.code);
+    if (!(await onChange("PATCH", { lineId: line.id, code: next }))) setCode(line.code);
+  }
+
   return (
     <div className="cs-dept" data-dept={departmentKey(line.name)}>
+      <input
+        type="text"
+        className="cs-dept-code"
+        value={code}
+        maxLength={CODE_MAX}
+        inputMode="numeric"
+        placeholder="No."
+        aria-label={`Register number of ${line.name}`}
+        onChange={(e) => setCode(cleanDepartmentCode(e.target.value))}
+        onBlur={() => void renumber()}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
       <input
         type="text"
         value={name}
@@ -139,10 +198,50 @@ function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: Cha
         unpicked={line.taxable ? "Pick a class (taxed)" : "Pick a class (not taxed)"}
         onPick={(taxClass) => void onChange("PATCH", { lineId: line.id, taxClass })}
       />
+      {/* Two toggles rather than two more dropdowns. Both are the exception
+          rather than the rule — most departments count and most add — so
+          they read as flags that are off, which is what they are. */}
+      <Flag
+        on={line.counts}
+        label={`${line.name} counts toward the day`}
+        title="Off for fuel and lottery, which are counted on their own screens"
+        onPick={(v) => void onChange("PATCH", { lineId: line.id, countsToDay: v })}
+      >
+        Counted here
+      </Flag>
+      <Flag
+        on={line.negative}
+        label={`${line.name} subtracts from sales`}
+        title="A paidout line: it comes off the day's sales rather than adding to them"
+        onPick={(v) => void onChange("PATCH", { lineId: line.id, negative: v })}
+      >
+        Paidout
+      </Flag>
       <button className="btn btn-sm btn-ghost" aria-label={`Remove ${line.name}`} onClick={onRemove}>
         Remove
       </button>
     </div>
+  );
+}
+
+function Flag({
+  on,
+  label,
+  title,
+  children,
+  onPick,
+}: {
+  on: boolean;
+  label: string;
+  title: string;
+  children: React.ReactNode;
+  onPick: (v: boolean) => void;
+}) {
+  return (
+    <label className={`cs-dept-flag${on ? " on" : ""}`} title={title}>
+      <input type="checkbox" checked={on} aria-label={label} onChange={(e) => onPick(e.target.checked)} />
+      <span>{children}</span>
+    </label>
   );
 }
 

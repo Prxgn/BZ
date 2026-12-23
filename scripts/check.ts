@@ -50,6 +50,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import {
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
 } from "../lib/modules/daySheet";
+import { CODE_MAX, cleanDepartmentCode, compareDepartments, orderDepartments } from "../lib/modules/departments";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
@@ -2058,6 +2059,119 @@ section("The close-out sheet");
   eq("the default lines were found to check", defaults.length > 200, true);
   eq("no seeded line is marked as subtracting", /negative:\s*true/.test(defaults), false);
   eq("and payouts are seeded as a destination", /PAYOUT", name: "Purchase Payout" \}/.test(defaults), true);
+
+  /* -----------------------------------------------------
+     The register's own chart, in the register's own order.
+
+     The close-out is keyed off a terminal report that lists departments by
+     number, down the page. Four screens show that chart — Setup, the
+     close-out, Purchases and Tax — and all four have to show it in the
+     same order, or keying a printout becomes a search for every line.
+
+     Sorted as numbers. The column has to stay text, because a register
+     that prints 001 and 1 means two departments; sorted as text that chart
+     reads 1, 101, 11, 12, 201.
+  ----------------------------------------------------- */
+  const chart = [
+    { code: "101", name: "Taxable Sales", sortOrder: 5 },
+    { code: "11", name: "Lottery", sortOrder: 1 },
+    { code: "201", name: "Vape", sortOrder: 9 },
+    { code: "1", name: "Fuel", sortOrder: 0 },
+    { code: "", name: "Kratom", sortOrder: 2 },
+    { code: "12", name: "Scratch Off", sortOrder: 3 },
+  ];
+  eq("departments come back in the register's number order",
+     orderDepartments(chart).map((d) => d.code), ["1", "11", "12", "101", "201", ""]);
+  eq("which is not the order sorting those numbers as text gives",
+     [...chart].sort((a, b) => a.code.localeCompare(b.code)).map((d) => d.code),
+     ["", "1", "101", "11", "12", "201"]);
+  eq("a store's own unnumbered department comes after the printout's",
+     orderDepartments(chart).at(-1)?.name, "Kratom");
+  eq("and two sharing a number keep the order the store put them in",
+     orderDepartments([
+       { code: "201", name: "Wireless", sortOrder: 4 },
+       { code: "201", name: "Incense", sortOrder: 2 },
+     ]).map((d) => d.name), ["Incense", "Wireless"]);
+  eq("letters where a store does not use numbers still sort together",
+     orderDepartments([{ code: "B2", name: "b", sortOrder: 0 }, { code: "A1", name: "a", sortOrder: 0 }])
+       .map((d) => d.code), ["A1", "B2"]);
+  {
+    // Sorting in place would reorder a React list while it is rendering.
+    const was = chart.map((d) => d.code);
+    orderDepartments(chart);
+    eq("ordering leaves the list it was handed alone", chart.map((d) => d.code), was);
+  }
+  eq("one department is never before itself", compareDepartments(chart[0], chart[0]), 0);
+
+  eq("a number keeps its leading zeros, because a register prints 001 and 1 as two departments",
+     [cleanDepartmentCode("001"), cleanDepartmentCode("1")], ["001", "1"]);
+  eq("and a stray keystroke is dropped rather than stored", cleanDepartmentCode(" 10 4* "), "104");
+  eq("a number nobody could have meant is cut to length", cleanDepartmentCode("1234567890123").length, CODE_MAX);
+  eq("and something that is not text at all is no number", cleanDepartmentCode(undefined), "");
+
+  /* -----------------------------------------------------
+     Departments the register prints that this app counts elsewhere.
+
+     Fuel comes off the pump report and lottery off the Lottery screen, and
+     the register prints both as departments too. A store keying its
+     terminal report down the page types them here as well — so they are
+     kept and shown, and deliberately not added to Total in a second time.
+     Counted twice, every day with a forecourt reads over by the forecourt.
+  ----------------------------------------------------- */
+  const pumpDept = line("SALES", { counts: false });
+  const tobacco = line("SALES");
+  const drawer = line("MONEY_IN");
+  const keyed = daySheetTotals(
+    [tobacco, pumpDept, drawer],
+    { [tobacco.id]: 500, [pumpDept.id]: 4000, [drawer.id]: 4500 },
+    { fuel: 4000 }
+  );
+  eq("a department counted elsewhere is no sale of this sheet's", keyed.sales, 500);
+  eq("so the pump report is in Total in once, not twice", keyed.cameIn, 4500);
+  eq("and the day balances", keyed.balanced, true);
+  eq("the figure typed against it is still there to show", keyed.notCounted, 4000);
+  eq("and it still counts as a line somebody has filled in", keyed.filled, 3);
+  eq("no sales tax is invented on fuel the pumps already sold",
+     daySheetTotals(
+       [tobacco, pumpDept, drawer],
+       { [tobacco.id]: 500, [pumpDept.id]: 4000, [drawer.id]: 4530 },
+       { fuel: 4000, salesTax: taxSetupFor(from22, "2026-12-22", pa, false, null) }
+     ).tax?.worked, 30);
+  eq("a line from before any of this counts, as it always did",
+     daySheetTotals([tobacco, drawer], { [tobacco.id]: 10, [drawer.id]: 10 }).sales, 10);
+
+  const pumps = resolveSheetLine({
+    ...line("SALES"),
+    name: "Fuel",
+    department: { name: "Fuel", taxClass: "FUEL", code: " 1 ", countsToDay: false, negative: false },
+  });
+  eq("a line carries its department's number, trimmed", pumps.code, "1");
+  eq("and whether this sheet is where it is counted", pumps.counts, false);
+  const paidout = resolveSheetLine({
+    ...line("SALES"),
+    name: "Lottery Paidout",
+    department: { name: "Lottery Paidout", taxClass: "EXEMPT", code: "13", countsToDay: false, negative: true },
+  });
+  eq("a paidout department subtracts, whatever the line underneath says", paidout.negative, true);
+  const plain = resolveSheetLine({ ...line("SALES"), name: "Deli", department: { name: "Deli", taxClass: "FOOD" } });
+  eq("a department from before the number existed counts here", plain.counts, true);
+  eq("and has no number", plain.code, "");
+  eq("a line nobody made a department of keeps its own direction",
+     resolveSheetLine({ ...line("SALES", { negative: true }), name: "Refunds", department: null }).negative, true);
+  eq("and is counted here, because here is the only place it is",
+     resolveSheetLine({ ...line("SALES"), name: "Kratom", department: null }).counts, true);
+
+  const setupDepts = readFileSync("app/api/setup/departments/route.ts", "utf8");
+  eq("Setup serves the chart in register order, which Postgres cannot sort text into",
+     /orderDepartments\(/.test(setupDepts), true);
+  const buy = readFileSync("components/modules/DailyModule.tsx", "utf8");
+  eq("Purchases lists the chart in that same order", /compareDepartments\(/.test(buy), true);
+  eq("and says what the day has bought into each department", /boughtToday/.test(buy), true);
+  const deptSql = readFileSync("prisma/migrations/20261223130000_department_code_and_groups/migration.sql", "utf8");
+  for (const col of ["code", "countsToDay", "negative"]) {
+    eq(`a migration adds ${col}, and can be run twice`,
+       deptSql.includes(`ADD COLUMN IF NOT EXISTS "${col}"`), true);
+  }
 }
 
 /* ---------------------------------------------------------

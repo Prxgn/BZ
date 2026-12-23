@@ -2,16 +2,35 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { crudHandlers } from "@/lib/modules/crud";
+import { cleanDepartmentCode, orderDepartments } from "@/lib/modules/departments";
 
 const h = crudHandlers({
   model: "department",
-  fields: ["name", "taxable", "taxClass", "margin", "sortOrder", "active"],
+  fields: ["name", "code", "taxable", "taxClass", "margin", "sortOrder", "active", "countsToDay", "negative"],
   numericFields: ["margin"],
-  booleanFields: ["taxable", "active"],
+  booleanFields: ["taxable", "active", "countsToDay", "negative"],
   intFields: ["sortOrder"],
+  /* The register's number, as the till roll prints it. Kept as text because
+     001 and 1 are two departments on a register that prints both, and an
+     integer column would quietly make them the same one. */
+  clean: (f) => ("code" in f ? { ...f, code: cleanDepartmentCode(f.code) } : f),
   orderBy: { sortOrder: "asc" },
 });
-export const { GET, POST, PATCH } = h;
+export const { POST, PATCH } = h;
+
+/* Ordered by the register's number, not by the database.
+   Postgres sorts a text column as text, so a chart that runs 1, 11, 12,
+   101, 201 comes back 1, 101, 11, 12, 201 — and the column has to stay
+   text, because a register that prints 001 and 1 means two departments.
+   So the ordering is done here, once, and every screen gets the same
+   list: Setup, the close-out and Purchases are all read against the same
+   printout. */
+export async function GET(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+  const rows = await prisma.department.findMany({ where: { storeId: session.storeId } });
+  return NextResponse.json({ rows: orderDepartments(rows) });
+}
 
 /* A department on the close-out holds the tax class of every day typed
    against it. Deleting it would change what those days owed, so it is
