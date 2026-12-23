@@ -103,6 +103,8 @@ export function AppShell({
   userEmail,
   role,
   platformAdmin,
+  visitingFrom = null,
+  homeStoreId = "",
 }: {
   initialData: LotteryData;
   userEmail: string;
@@ -111,6 +113,13 @@ export function AppShell({
      decides what the Stores screen offers — the API checks it again, from
      the live row, on every request. */
   platformAdmin: boolean;
+  /* The name of this account's OWN store, set only while owner's mode has
+     opened a different one. Every screen on the page is then another
+     store's books, and the one unforgivable thing would be for that to be
+     quiet about it: a figure typed into the wrong store is worse than a
+     figure not typed at all. */
+  visitingFrom?: string | null;
+  homeStoreId?: string;
 }) {
   const [selected, setSelected] = useState("lottery");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -347,6 +356,29 @@ export function AppShell({
       )}
 
       <div className="side-main">
+        {/* Loud on purpose, and across the top of everything rather than
+            tucked into a corner. The whole app is pointed somewhere else;
+            a quiet note would be read once and then stopped being read. */}
+        {visitingFrom && (
+          <div className="visiting-bar">
+            <span className="visiting-what">
+              You are in <strong>{initialData.storeName || "another store"}</strong>
+            </span>
+            <span className="visiting-who">Everything on this screen is their books, not {visitingFrom}&apos;s.</span>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                void fetch("/api/platform/switch", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ storeId: homeStoreId }),
+                }).then(() => window.location.reload());
+              }}
+            >
+              Back to {visitingFrom}
+            </button>
+          </div>
+        )}
         <div className="mobile-module-bar">
           <button aria-label="Modules" onClick={() => setMenuOpen(true)}>
             &#9776;

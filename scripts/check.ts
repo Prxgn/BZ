@@ -51,6 +51,7 @@ import {
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, orderDepartments } from "../lib/modules/departments";
+import { actingStore } from "../lib/auth/acting";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
 import { nextFreeSlot } from "../lib/lottery/logic";
@@ -4191,6 +4192,91 @@ section("Staff management");
 
     eq("a store owner who does not run the app sees no way to create one",
        /if \(!platformAdmin\) \{[\s\S]*?Ask whoever set this app up/.test(screen), true);
+
+    /* ---- Opening another store ----
+
+       The most dangerous thing in the app. Every query in it scopes to
+       session.storeId, so whatever decides what that value may be IS the
+       tenancy boundary. One function decides; these checks are about the
+       ways it could be got round. */
+    const switchRoute = readFileSync(join(findRoot(), "app/api/platform/switch/route.ts"), "utf8");
+    const me = readFileSync(join(findRoot(), "app/api/auth/me/route.ts"), "utf8");
+    const page = readFileSync(join(findRoot(), "app/page.tsx"), "utf8");
+
+    eq("re-minting the cookie for another store needs owner's mode",
+       /requirePlatformAdmin\(request\)/.test(switchRoute), true);
+    eq("and the store has to exist before the cookie names it",
+       /prisma\.store\.findUnique\(\{ where: \{ id: storeId \}/.test(switchRoute), true);
+    eq("the role is never taken from the request",
+       /role: session\.role/.test(switchRoute) && !/body\.role|body\?\.role/.test(switchRoute), true);
+
+    /* The rule itself. Without the flag a cookie may only ever name its own
+       store, and the answer to a cookie that names another is to refuse the
+       session — NOT to fall back to the account's own store. Falling back
+       would leave somebody demoted mid-shift still working, in a store that
+       looked right, writing into the wrong books. */
+    eq("a plain login may only act in its own store",
+       actingStore({ storeId: "a", platformAdmin: false }, "b"), null);
+    eq("and acting in its own store is not visiting",
+       actingStore({ storeId: "a", platformAdmin: false }, "a"), { storeId: "a", visiting: false });
+    eq("owner's mode may act in another, and is told it is visiting",
+       actingStore({ storeId: "a", platformAdmin: true }, "b"), { storeId: "b", visiting: true });
+    eq("its own store is still not visiting",
+       actingStore({ storeId: "a", platformAdmin: true }, "a"), { storeId: "a", visiting: false });
+
+    /* Three places used to repeat this rule by hand. Three copies of a
+       tenancy rule is two chances to fix a bug in only two of them. */
+    for (const [name, src] of [["the API guard", guard], ["/api/auth/me", me], ["the page", page]] as const) {
+      eq(`${name} decides the acting store in one place`, /actingStore\(/.test(src), true);
+      eq(`${name} no longer compares the stores by hand`,
+         /user\.storeId !== (session|claim)\.storeId/.test(src), false);
+    }
+    /* The flag must be read from the database on the same request that
+       uses it. Trusting the cookie would make owner's mode a 30-day bearer
+       token for every store on the app that nothing could withdraw. */
+    /* Order matters, so this asserts it rather than a distance in
+       characters, which a comment rewrite would break. The flag must be
+       SELECTED from the database before the function that uses it is
+       called — reading it afterwards, or taking it from the cookie, would
+       make owner's mode a 30-day bearer token for every store on the app
+       that nothing could withdraw. */
+    for (const [name, src] of [["the API guard", guard], ["the page", page]] as const) {
+      const selected = src.indexOf("platformAdmin: true");
+      const used = src.indexOf("actingStore(");
+      eq(`${name} selects owner's mode from the live row`, selected >= 0, true);
+      eq(`${name} does that before it decides the store`, selected >= 0 && used > selected, true);
+    }
+    eq("the session cookie still carries no flag", /platformAdmin/.test(sessionSrc), false);
+
+    /* A screen quietly pointed at another store's books is the whole risk
+       of this feature: a figure typed into the wrong store is worse than a
+       figure not typed at all. */
+    const shell = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
+    eq("visiting another store says so across the top of the app",
+       /visitingFrom && \([\s\S]*?visiting-bar/.test(shell), true);
+    eq("with the way back on it", /Back to \{visitingFrom\}/.test(shell), true);
+    const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+    eq("and the banner is not quiet chrome", /\.visiting-bar\{[^}]*border-bottom:2px solid var\(--gold\)/.test(css), true);
+
+    /* ---- Granting owner's mode ----
+
+       The bootstrap stays a script, because the first one has nobody to
+       grant it. After that it is grantable, and the refusals are about
+       being locked out rather than about security. */
+    eq("owner's mode can be granted from the screen", /platformAdmin: on/.test(addUser), true);
+    eq("only by somebody who already has it",
+       (addUser.match(/requirePlatformAdmin\(request\)/g) ?? []).length >= 2, true);
+    eq("the login has to be in the store it is named under",
+       /findFirst\(\{\s*where: \{ id: userId, storeId: id \}/.test(addUser), true);
+    eq("a clerk cannot be handed every store's books in one tap",
+       /user\.role !== "OWNER"/.test(addUser), true);
+    eq("nobody can take it off themselves and end their own session",
+       /user\.id === session\.userId/.test(addUser), true);
+    eq("and the last one cannot be taken away at all",
+       /platformAdmin: true, id: \{ not: user\.id \}, disabled: false/.test(addUser), true);
+    eq("the bootstrap is still a script, because the first one has nobody to grant it",
+       /has to stay a script/.test(readFileSync(join(findRoot(), "scripts/set-platform-admin.ts"), "utf8")), true);
+    eq("the screen never shows a password back", /passwordHash/.test(screen), false);
   }
 }
 

@@ -51,3 +51,70 @@ export async function POST(request: Request, ctx: RouteContext<"/api/platform/st
 
   return NextResponse.json({ user, store: { id: store.id, name: store.name } });
 }
+
+/**
+ * Give a login owner's mode, or take it away.
+ *
+ * The bootstrap stays a script — the first one has to be granted by
+ * whoever holds the database credentials, because otherwise there is
+ * nobody to grant it. After that, refusing to let an existing owner's-mode
+ * account promote a second one buys nothing: it can already create stores
+ * and put an OWNER login into every one of them, which is the same power
+ * by a longer route. What it costs is real — a second main account, or a
+ * replacement for one whose password is out, needs a terminal and the
+ * live database, and that is not something to need from a phone.
+ *
+ * Two refusals, both about being locked out rather than about security:
+ * the last one cannot be taken away, and nobody can take away their own —
+ * one tap would otherwise end the session making the tap.
+ */
+export async function PATCH(request: Request, ctx: RouteContext<"/api/platform/stores/[id]/users">) {
+  const { session, response } = await requirePlatformAdmin(request);
+  if (!session) return response;
+
+  const { id } = await ctx.params;
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const userId = typeof body?.userId === "string" ? body.userId : "";
+  if (!userId || typeof body?.platformAdmin !== "boolean") {
+    return NextResponse.json({ error: "Expected a login and whether it runs the app" }, { status: 400 });
+  }
+  const on = body.platformAdmin;
+
+  // Scoped to the store in the path, so an id from elsewhere finds nothing
+  // even though this route is allowed to cross stores.
+  const user = await prisma.user.findFirst({
+    where: { id: userId, storeId: id },
+    select: { id: true, email: true, role: true, platformAdmin: true, disabled: true },
+  });
+  if (!user) return NextResponse.json({ error: "No such login in that store" }, { status: 404 });
+
+  if (user.platformAdmin === on) {
+    return NextResponse.json({ user: { id: user.id, email: user.email, platformAdmin: on } });
+  }
+
+  if (on) {
+    /* A clerk is somebody who may see the lottery and nothing else. Owner's
+       mode would hand them every store's books, which is not a promotion
+       anyone means to make from this screen by accident. */
+    if (user.role !== "OWNER") {
+      return NextResponse.json({ error: `${user.email} is a clerk. Make them an owner of their store first.` }, { status: 409 });
+    }
+    if (user.disabled) {
+      return NextResponse.json({ error: `${user.email} is switched off.` }, { status: 409 });
+    }
+  } else {
+    if (user.id === session.userId) {
+      return NextResponse.json({ error: "You can't take owner's mode off yourself — that would end this session." }, { status: 409 });
+    }
+    const others = await prisma.user.count({ where: { platformAdmin: true, id: { not: user.id }, disabled: false } });
+    if (others === 0) {
+      return NextResponse.json(
+        { error: `${user.email} is the last account that runs this app. Give another one owner's mode first.` },
+        { status: 409 }
+      );
+    }
+  }
+
+  await prisma.user.update({ where: { id: user.id }, data: { platformAdmin: on } });
+  return NextResponse.json({ user: { id: user.id, email: user.email, platformAdmin: on } });
+}

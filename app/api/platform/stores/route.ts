@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       users: {
         where: { disabled: false },
         orderBy: { createdAt: "asc" },
-        select: { id: true, email: true, role: true },
+        select: { id: true, email: true, role: true, platformAdmin: true },
       },
       _count: { select: { books: true } },
     },
@@ -43,7 +43,9 @@ export async function GET(request: Request) {
       // Whether a PIN exists, never the PIN or its hash.
       hasManagerPin: Boolean(s.managerPinHash),
       books: s._count.books,
-      people: s.users.map((u) => ({ id: u.id, email: u.email, role: u.role })),
+      // Usernames and roles, never a hash. Owner's mode is here because the
+      // screen that can grant it has to be able to say who already has it.
+      people: s.users.map((u) => ({ id: u.id, email: u.email, role: u.role, platformAdmin: u.platformAdmin })),
       // Which of these the caller is actually signed into right now.
       current: s.id === session.storeId,
     })),

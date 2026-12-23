@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession, type SessionPayload } from "./session";
 import { canAccess } from "./policy";
+import { actingStore } from "./acting";
 
 type Guarded =
   | { session: SessionPayload; response: null }
@@ -36,16 +37,21 @@ export async function requireSession(request?: Request): Promise<Guarded> {
 
   const user = await prisma.user.findUnique({
     where: { id: claim.userId },
-    select: { id: true, role: true, storeId: true, disabled: true },
+    select: { id: true, role: true, storeId: true, disabled: true, platformAdmin: true },
   });
-  // Deleted, switched off, or moved: the cookie is stale and access ends now.
-  if (!user || user.disabled || user.storeId !== claim.storeId) {
-    return { session: null, response: REVOKED };
-  }
+  // Deleted or switched off: the cookie is stale and access ends now.
+  if (!user || user.disabled) return { session: null, response: REVOKED };
+
+  /* Which store this request acts on. Normally the account's own; another
+     one only while owner's mode is on, which is read here out of the live
+     row. Revoking it strands the session back in its own store on the very
+     next request rather than in thirty days. */
+  const acting = actingStore(user, claim.storeId);
+  if (!acting) return { session: null, response: REVOKED };
 
   // Live role, not the one minted into the cookie — demoting an owner has to
   // take effect on their next request, not on their next sign-in.
-  const session: SessionPayload = { ...claim, role: user.role };
+  const session: SessionPayload = { ...claim, storeId: acting.storeId, role: user.role };
 
   if (request) {
     const { pathname } = new URL(request.url);

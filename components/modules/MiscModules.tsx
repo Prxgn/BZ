@@ -257,7 +257,7 @@ interface PlatformStore {
   state: string;
   hasManagerPin: boolean;
   books: number;
-  people: { id: string; email: string; role: string }[];
+  people: { id: string; email: string; role: string; platformAdmin: boolean }[];
   current: boolean;
 }
 
@@ -350,6 +350,53 @@ export function MultiStoreModule({
         : `${d.store?.name} created. Sign in as ${draft.username.trim().toLowerCase()} to set it up.`
     );
     load();
+  }
+
+  /* Opening a store re-mints the cookie and reloads, rather than threading
+     a store id through every screen. The whole app already points at
+     session.storeId — there is nothing per-module to change, and a full
+     load is the only way to be sure nothing is left on screen from the
+     store just left. */
+  async function openStore(storeId: string, name: string) {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/platform/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storeId }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        onToast(d.error || `Couldn't open ${name}`);
+        setBusy(false);
+        return;
+      }
+      window.location.reload();
+    } catch {
+      onToast(`Couldn't open ${name}`);
+      setBusy(false);
+    }
+  }
+
+  /** Owner's mode on or off for one login, from the row it is named in. */
+  async function setOwnersMode(storeId: string, user: { id: string; email: string }, on: boolean) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/platform/stores/${storeId}/users`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, platformAdmin: on }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      // Refused for a reason worth reading — the last one, or your own.
+      if (!res.ok) onToast(d.error || "Couldn't change that");
+      else onToast(`${user.email} ${on ? "now runs this app" : "no longer runs this app"}`);
+      void load();
+    } catch {
+      onToast("Couldn't change that");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addLogin(storeId: string, storeName: string) {
@@ -538,14 +585,55 @@ export function MultiStoreModule({
                     <span className="row-game">
                       <span className="gname">{s.name || "Unnamed store"}</span>
                       <span className="badge-settled">{s.state}</span>
-                      {s.current && <span className="badge-settled">Signed in here</span>}
+                      {s.current && <span className="badge-settled">Open now</span>}
                     </span>
                     <span className="row-value">{s.books.toLocaleString()} books</span>
                   </div>
                   <div className="row-sub">
-                    {s.people.map((p) => `${p.email} (${p.role.toLowerCase()})`).join(", ") || "no logins"}
-                    {s.hasManagerPin ? "" : " — no manager PIN, so nothing can be removed"}
+                    {s.legalEntity ? `${s.legalEntity} — ` : ""}
+                    {s.hasManagerPin ? "manager PIN set" : "no manager PIN, so nothing can be removed"}
                   </div>
+
+                  {/* The logins, one per line rather than run together in a
+                      sentence: this is the list somebody comes here to
+                      read, and each row has a switch on it. */}
+                  <ul className="store-people">
+                    {s.people.length === 0 && <li className="store-person none">No logins yet</li>}
+                    {s.people.map((p) => (
+                      <li className="store-person" key={p.id}>
+                        <span className="sp-name">{p.email}</span>
+                        <span className="sp-role">{p.role.toLowerCase()}</span>
+                        {/* Owner's mode is the power to see and work in
+                            every store, so the switch that grants it says
+                            so in those words rather than in a flag name. */}
+                        <label className={`sp-admin${p.platformAdmin ? " on" : ""}`} title="Can see and work in every store on this app">
+                          <input
+                            type="checkbox"
+                            checked={p.platformAdmin}
+                            disabled={busy}
+                            aria-label={`${p.email} runs this app`}
+                            onChange={(e) => void setOwnersMode(s.id, p, e.target.checked)}
+                          />
+                          <span>Runs this app</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {/* Working in a store no longer means holding one of its
+                      passwords. The cookie names the store; owner's mode is
+                      what allows it to name one that is not its own, and
+                      that is re-checked out of the live row on every single
+                      request rather than trusted from the cookie. */}
+                  {!s.current && (
+                    <button
+                      className="btn btn-sm btn-gold store-open"
+                      disabled={busy}
+                      onClick={() => void openStore(s.id, s.name)}
+                    >
+                      Open {s.name || "this store"}
+                    </button>
+                  )}
 
                   {/* Every login after the first one used to have to be
                       added from inside that store, by somebody already
@@ -620,8 +708,9 @@ export function MultiStoreModule({
 
           <p className="helper-inline">
             A store is the tenancy boundary: books, reports, staff, tasks and messages all hang off its id, and
-            every query in the app scopes to the signed-in one. Creating a store here shares nothing with any
-            other. To work in one, sign in with a login that belongs to it.
+            every query in the app scopes to whichever one is open. Creating a store here shares nothing with any
+            other. <strong>Open</strong> points this login at a store without needing one of its passwords — a
+            banner across the top says whose books you are in until you come back.
           </p>
         </div>
       </div>

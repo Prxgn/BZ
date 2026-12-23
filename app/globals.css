@@ -3774,6 +3774,48 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   color:var(--gold-ink);background:var(--gold-bg);
   padding:0 5px;border-radius:4px;margin-left:6px;
 }
+/* Owner's mode, working in somebody else's store.
+
+   Across the top of everything and impossible to mistake for chrome. The
+   whole app is pointed at another store's books; a figure typed into the
+   wrong store is worse than a figure not typed at all, and a quiet note
+   would be read once and then stop being read. */
+.visiting-bar{
+  display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;
+  padding:9px 16px;
+  background:var(--gold-bg);border-bottom:2px solid var(--gold);
+  color:var(--gold-ink);
+}
+.visiting-what{font-size:13.5px;}
+.visiting-what strong{font-weight:800;}
+.visiting-who{font-size:12px;opacity:.85;flex:1 1 auto;}
+.visiting-bar .btn{flex:none;}
+@media (max-width:560px){
+  .visiting-who{flex-basis:100%;}
+}
+
+/* The logins on a store's row: the list somebody opens this screen to
+   read, so one per line with its switch rather than run into a sentence. */
+.store-people{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:3px;}
+.store-person{
+  display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+  font-size:12.5px;color:var(--ink);
+}
+.store-person.none{color:var(--ink-soft);font-style:italic;}
+.sp-name{font-family:var(--mono);font-size:12px;color:var(--ink-strong);}
+.sp-role{
+  font-size:9px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--ink-soft);border:1px solid var(--line);border-radius:4px;padding:0 5px;
+}
+.sp-admin{
+  display:inline-flex;align-items:center;gap:4px;cursor:pointer;
+  font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--ink-soft);padding:2px 6px;border:1px solid var(--line);border-radius:6px;
+}
+.sp-admin input{accent-color:var(--gold);margin:0;}
+.sp-admin.on{color:var(--gold-ink);background:var(--gold-bg);border-color:var(--gold);}
+.store-open{margin-top:9px;}
+
 /* The purchase form sits at a form's width rather than the screen's. */
 .buy-card{max-width:760px;}
 /* Turning the optional counting cards on, inside the mode that already

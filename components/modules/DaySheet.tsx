@@ -943,8 +943,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 happen; adding it to either column would put every day out by
                 its own audit trail. */}
             <PairRow
+              key={`${date}-Voids`}
               label="Voids"
-              date={date}
               count={sheet.voidCount}
               amount={sheet.voids}
               onCount={(v) => saveField("voidCount", v)}
@@ -952,8 +952,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               onLive={(c, a) => setSheet((x) => ({ ...x, voidCount: c, voids: a }))}
             />
             <PairRow
+              key={`${date}-Errors`}
               label="Errors"
-              date={date}
               count={sheet.errorCount}
               amount={sheet.errorAmount}
               onCount={(v) => saveField("errorCount", v)}
@@ -961,8 +961,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               onLive={(c, a) => setSheet((x) => ({ ...x, errorCount: c, errorAmount: a }))}
             />
             <PairRow
+              key={`${date}-Safe drops`}
               label="Safe drops"
-              date={date}
               count={sheet.safeDropCount}
               amount={sheet.safeDropAmount}
               onCount={(v) => saveField("safeDropCount", v)}
@@ -1307,7 +1307,6 @@ function LineName({ line }: { line: { name: string; code: string } }) {
  */
 function PairRow({
   label,
-  date,
   count,
   amount,
   onCount,
@@ -1315,7 +1314,6 @@ function PairRow({
   onLive,
 }: {
   label: string;
-  date: string;
   count: number;
   amount: number;
   onCount: (v: number) => void;
@@ -1329,7 +1327,7 @@ function PairRow({
   const [a, setA] = useState(amount ? String(amount) : "");
 
   return (
-    <div className="field-row cs-pair" key={`${date}-${label}`}>
+    <div className="field-row cs-pair">
       <label>{label}</label>
       <input
         type="number"
