@@ -30,6 +30,7 @@ import {
 } from "@/lib/lottery/logic";
 import type { LotteryData } from "@/lib/lottery/types";
 import { ManagerPinPrompt } from "./Modals";
+import { EditTicketModal, type EditTarget } from "./EditTicketModal";
 
 // Books actively out selling — used everywhere the Office reports need
 // "everything currently in the field", as opposed to the Daily tabs which
@@ -154,7 +155,8 @@ export function SettlementPanel({ onAddAdjustment }: { onAddAdjustment: () => vo
 }
 
 export function ManageBooksPanel() {
-  const { data, openBookActions } = useLottery();
+  const { data, role, openBookActions } = useLottery();
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const [search, setSearch] = useState("");
   const [gameFilter, setGameFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
@@ -176,7 +178,7 @@ export function ManageBooksPanel() {
 
   return (
     <section className="office-panel active" id="office-manage">
-      <GameCatalogPanel />
+      <GameCatalogPanel onEdit={(gameNumber) => setEditing({ gameNumber })} />
       <VendingMachineSetting />
       <div className="helper-banner">
         <span>&#9432;</span>
@@ -212,6 +214,7 @@ export function ManageBooksPanel() {
                   <th>Status</th>
                   <th>Received</th>
                   <th>Sold %</th>
+                  {role === "OWNER" && <th aria-label="Edit" />}
                 </tr>
               </thead>
               <tbody>
@@ -233,6 +236,21 @@ export function ManageBooksPanel() {
                       </td>
                       <td>{b.dateReceived ? fmtDate(b.dateReceived) : "—"}</td>
                       <td>{b.soldPct}%</td>
+                      {role === "OWNER" && (
+                        <td>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Edit ${bookLabel(b)}`}
+                            onClick={(e) => {
+                              // The row behind it opens the book's own sheet.
+                              e.stopPropagation();
+                              setEditing({ bookNumber: b.bookNumber });
+                            }}
+                          >
+                            Edit
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -247,6 +265,7 @@ export function ManageBooksPanel() {
           )}
         </div>
       </div>
+      {editing && <EditTicketModal target={editing} onClose={() => setEditing(null)} />}
     </section>
   );
 }
@@ -1036,30 +1055,21 @@ function VendingMachineSetting() {
 // It's typed rather than looked up because no state lottery publishes a
 // machine-readable game list — Pennsylvania's site refuses automated requests
 // outright — so the store's own order paperwork is the authoritative source.
-function GameCatalogPanel() {
-  const { data, showToast } = useLottery();
+function GameCatalogPanel({ onEdit }: { onEdit: (gameNumber: string) => void }) {
+  const { data, role, actions, showToast } = useLottery();
   const [open, setOpen] = useState(false);
   const [paste, setPaste] = useState("");
   const [busy, setBusy] = useState(false);
-  const [games, setGames] = useState(() => Object.values(data.games));
+  const games = Object.values(data.games);
 
   const parsed = useMemo(() => parseGameRows(paste), [paste]);
 
   async function save() {
     if (parsed.rows.length === 0) return;
     setBusy(true);
-    const res = await fetch("/api/lottery/games", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ games: parsed.rows }),
-    });
+    const d = await actions.saveGames(parsed.rows);
     setBusy(false);
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showToast(d.error || "Couldn't save those games");
-      return;
-    }
-    setGames(d.games ?? []);
+    if (!d) return;
     setPaste("");
     showToast(`${d.saved} game${d.saved === 1 ? "" : "s"} saved${d.rejected ? `, ${d.rejected} skipped` : ""}`);
   }
@@ -1138,6 +1148,7 @@ function GameCatalogPanel() {
                   <th className="left">Name</th>
                   <th>Price</th>
                   <th>Tickets</th>
+                  {role === "OWNER" && <th aria-label="Edit" />}
                 </tr>
               </thead>
               <tbody>
@@ -1150,6 +1161,17 @@ function GameCatalogPanel() {
                       <td className="left">{g.gameName || "—"}</td>
                       <td>${g.price}</td>
                       <td>{g.ticketCount}</td>
+                      {role === "OWNER" && (
+                        <td>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Edit game ${g.gameNumber}`}
+                            onClick={() => onEdit(g.gameNumber)}
+                          >
+                            Edit
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
               </tbody>

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { LotteryBook, LotteryData, RemovedBook } from "./types";
+import type { GameCatalogEntry, LotteryBook, LotteryData, RemovedBook } from "./types";
 import { currentPosition, remainingValue, todayStr } from "./logic";
 import * as api from "./client";
+import { createAutosaver, type SaveState } from "@/lib/autosave";
+import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
 import { parseLayouts } from "./scan/profiles";
 
 // Central place for every Lottery mutation — the client-side counterpart to
@@ -35,21 +37,80 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     }));
   }, []);
 
-  const setReportField = useCallback(
-    (date: string, key: string, value: number | null) =>
-      guarded(async () => {
-        await api.saveReport(date, { [key]: value });
+  const storeReading = useCallback((bookNumber: string, date: string, endCount: number | null) => {
+    setData((d) => ({
+      ...d,
+      books: d.books.map((b) => {
+        if (b.bookNumber !== bookNumber) return b;
+        const readings = { ...b.readings };
+        if (endCount === null) delete readings[date];
+        else readings[date] = endCount;
+        return { ...b, readings };
+      }),
+    }));
+  }, []);
+
+  /* The report saves itself. It had a Save button because saving on every
+     keystroke stored a half-typed "17" as 1 — but the button was also the
+     only thing that saved it, and changing the date threw the figures away
+     without a word. Waiting for a pause gives the first without the second:
+     a figure caught half-typed is stored again, whole, a moment later. */
+  const [reportState, setReportState] = useState<SaveState<number | null>>({ status: "saved", held: {}, problem: null });
+  const [reportSaver] = useState(() =>
+    createAutosaver<number | null>({
+      groupOf: (key) => key.split("|")[0],
+      onChange: setReportState,
+      send: async (entries) => {
+        const date = entries[0][0].split("|")[0];
+        const patch = Object.fromEntries(entries.map(([key, v]) => [key.split("|")[1], v]));
+        try {
+          await api.saveReport(date, patch);
+        } catch (e) {
+          return api.worthRetrying(e) ? "retry" : { refused: e instanceof Error ? e.message : "That figure didn't save" };
+        }
         setData((d) => ({
           ...d,
           reportsByDate: {
             ...d.reportsByDate,
-            [date]: { ...(d.reportsByDate[date] || ({} as never)), date, [key]: value } as never,
+            [date]: { ...(d.reportsByDate[date] || emptyReportLocal(date)), date, ...patch } as never,
           },
         }));
-        return true;
-      }),
-    [guarded]
+        return "ok";
+      },
+    })
   );
+
+  /* End numbers that could not reach the server. Sent directly first, since
+     a scan needs its answer there and then; only one that found no
+     connection waits here, and goes when there is one. */
+  const [readingSaver] = useState(() =>
+    createAutosaver<number | null>({
+      delay: 5000,
+      send: async ([[key, endCount]]) => {
+        const cut = key.indexOf("|");
+        const date = key.slice(0, cut);
+        const bookNumber = key.slice(cut + 1);
+        try {
+          await api.saveReading(bookNumber, date, endCount);
+        } catch (e) {
+          if (api.worthRetrying(e)) return "retry";
+          const why = e instanceof Error ? e.message : "not accepted";
+          onError(`${bookNumber} didn't save: ${why}`);
+          return { refused: why };
+        }
+        storeReading(bookNumber, date, endCount);
+        return "ok";
+      },
+    })
+  );
+
+  useFlushOnLeave([reportSaver, readingSaver]);
+
+  const editReport = useCallback(
+    (date: string, key: string, value: number | null) => reportSaver.set(`${date}|${key}`, value),
+    [reportSaver]
+  );
+  const flushReport = useCallback(() => reportSaver.flush(), [reportSaver]);
 
   const startDay = useCallback(
     (date: string) =>
@@ -98,20 +159,21 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
   const setReading = useCallback(
     (bookNumber: string, date: string, endCount: number | null) =>
       guarded(async () => {
-        await api.saveReading(bookNumber, date, endCount);
-        setData((d) => ({
-          ...d,
-          books: d.books.map((b) => {
-            if (b.bookNumber !== bookNumber) return b;
-            const readings = { ...b.readings };
-            if (endCount === null) delete readings[date];
-            else readings[date] = endCount;
-            return { ...b, readings };
-          }),
-        }));
+        const key = `${date}|${bookNumber}`;
+        // Whatever was waiting for this book is older than this.
+        readingSaver.drop(key);
+        try {
+          await api.saveReading(bookNumber, date, endCount);
+        } catch (e) {
+          if (!api.worthRetrying(e)) throw e;
+          readingSaver.set(key, endCount);
+          onError(`No connection. ${bookNumber} is being kept and will save itself. Leave this page open.`);
+          return undefined;
+        }
+        storeReading(bookNumber, date, endCount);
         return true;
       }),
-    [guarded]
+    [guarded, onError, readingSaver, storeReading]
   );
 
   const receiveBook = useCallback(
@@ -170,6 +232,34 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
             : d.games,
         }));
         return true;
+      }),
+    [guarded]
+  );
+
+  const correctTicket = useCallback(
+    (input: api.TicketCorrection) =>
+      guarded(async () => {
+        const { books, game } = await api.correctTicket(input);
+        const fixed = new Map(books.map((b) => [b.bookNumber, b]));
+        setData((d) => ({
+          ...d,
+          books: d.books.map((b) => ({ ...b, ...fixed.get(b.bookNumber) })),
+          games: game ? { ...d.games, [game.gameNumber]: game } : d.games,
+        }));
+        return true;
+      }),
+    [guarded]
+  );
+
+  // Lands in the shared data, not just the catalog's own list. It used to
+  // stay in that list, so a price corrected there went on being the old one
+  // for the next book scanned until somebody reloaded the page.
+  const saveGames = useCallback(
+    (rows: GameCatalogEntry[]) =>
+      guarded(async () => {
+        const res = await api.saveGames(rows);
+        setData((d) => ({ ...d, games: Object.fromEntries(res.games.map((g) => [g.gameNumber, g])) }));
+        return res;
       }),
     [guarded]
   );
@@ -454,11 +544,15 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
 
   return {
     data,
-    setReportField,
+    reportState,
+    editReport,
+    flushReport,
     startDay,
     closeDay,
     setReading,
     receiveBook,
+    correctTicket,
+    saveGames,
     learnScanLayout,
     setVendingMachines,
     activateBook,

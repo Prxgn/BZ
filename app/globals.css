@@ -1994,6 +1994,8 @@ tr.row-soldout .book-cell{opacity:.75;}
 }
 .save-bar.dirty{border-color:var(--gold);background:var(--gold-bg);}
 .save-note{font-size:12px;color:var(--ink-soft);}
+/* In a form rather than under a panel, so it stays where it is put. */
+.save-bar.draft-note{position:static;margin:10px 0 0;}
 .save-bar.dirty .save-note{color:var(--ink-strong);font-weight:700;}
 
 /* Close of day. */

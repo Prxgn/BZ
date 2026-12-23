@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { money, useCollection, type Row } from "./common";
+import { DraftNote, useDraft } from "../useDraft";
 import { TankGauge } from "./charts";
 import {
   TANK_GRADES,
@@ -388,6 +389,38 @@ function DeliveryForm({
   const [paymentAmount, setPaymentAmount] = useState(existing?.paymentAmount ?? 0);
   const [busy, setBusy] = useState(false);
 
+  /* A new delivery is kept until it is recorded. Changing one that is already
+     on file is not: brought back later, it could quietly undo a correction
+     somebody else had made to it since. */
+  const untouched =
+    !!existing ||
+    (!vendorId && !invoiceNo && !deliveredAt && !paymentMethod && !paymentDate && !paymentAmount &&
+      lines.every((l) => !l.grossGallons && !l.netGallons && !l.amount && !l.taxFreight));
+  useDraft({
+    form: existing ? `delivery-${existing.id}` : "delivery",
+    date,
+    value: { lines, vendorId, invoiceNo, deliveredAt, paymentMethod, paymentDate, paymentAmount },
+    blank: untouched,
+    onRestore: (d) => {
+      setLines(d.lines);
+      setVendorId(d.vendorId);
+      setInvoiceNo(d.invoiceNo);
+      setDeliveredAt(d.deliveredAt);
+      setPaymentMethod(d.paymentMethod);
+      setPaymentDate(d.paymentDate);
+      setPaymentAmount(d.paymentAmount);
+    },
+  });
+  function startOver() {
+    setLines(blankLines());
+    setVendorId("");
+    setInvoiceNo("");
+    setDeliveredAt("");
+    setPaymentMethod("");
+    setPaymentDate("");
+    setPaymentAmount(0);
+  }
+
   const t = deliveryTotals(lines);
   const gap = paymentAmount ? paymentGap(t.total, paymentAmount) : 0;
 
@@ -531,6 +564,7 @@ function DeliveryForm({
         )}
       </div>
 
+      <DraftNote show={!untouched} what="delivery" onDiscard={startOver} />
       <div className="bol-foot">
         <span className="bol-pay" />
         <span className="bol-actions">

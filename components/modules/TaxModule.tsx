@@ -418,6 +418,7 @@ function RateSettings({ onToast }: { onToast: (m: string) => void }) {
     setBusy(true);
     const res = await fetch("/api/tax/settings", {
       method: "PATCH",
+      keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });

@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { DayPicker } from "./DayPicker";
 import { CrudPanel, money, todayStr, useCollection, type Row } from "./common";
+import { DraftNote, useDraft } from "../useDraft";
 import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { FuelDeliveryPanel } from "./FuelDelivery";
@@ -110,6 +111,31 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
   const [pay, setPay] = useState({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
   const [busy, setBusy] = useState(false);
 
+  const untouched =
+    !vendorId && !invoiceNo && !dueDate &&
+    Object.values(byDept).every((d) => !d.cost && !d.retail && !d.pct) &&
+    Object.values(pay).every((v) => !v);
+  useDraft({
+    form: "purchase",
+    date,
+    value: { vendorId, invoiceNo, dueDate, byDept, pay },
+    blank: untouched,
+    onRestore: (d) => {
+      setVendorId(d.vendorId);
+      setInvoiceNo(d.invoiceNo);
+      setDueDate(d.dueDate);
+      setByDept(d.byDept);
+      setPay(d.pay);
+    },
+  });
+  function startOver() {
+    setVendorId("");
+    setInvoiceNo("");
+    setDueDate("");
+    setByDept({});
+    setPay({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
+  }
+
   const marginOf = useCallback(
     (departmentId: string) => Number(departments.find((d) => d.id === departmentId)?.margin) || 0,
     [departments]
@@ -216,11 +242,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
     const okSaved = await create({ date, vendorId, invoiceNo, dueDate: dueDate || null, lines, ...pay, ...payNums });
     setBusy(false);
     if (okSaved) {
-      setVendorId("");
-      setInvoiceNo("");
-      setDueDate("");
-      setByDept({});
-      setPay({ paidCash: "", paidCard: "", paidCheck: "", paidEft: "", checkNo: "", eftDate: "" });
+      startOver();
       onToast("Purchase saved");
     }
   }
@@ -438,6 +460,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
             </p>
           </div>
 
+          <DraftNote show={!untouched} what="purchase" onDiscard={startOver} />
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
               {busy ? "Saving\u2026" : `Save ${money(draftTotal)}${totals.margin !== null ? ` \u00b7 ${(totals.margin * 100).toFixed(1)}%` : ""}`}

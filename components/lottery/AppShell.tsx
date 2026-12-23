@@ -8,6 +8,9 @@ import { MODULE_GROUPS, MODULES } from "@/lib/lottery/modules";
 import { ThemeToggle } from "./ThemeToggle";
 import { canSeeModule } from "@/lib/auth/policy";
 import { LockedModule } from "../modules/LockedModule";
+import { useLotteryStore } from "@/lib/lottery/store";
+import { DraftScope } from "../useDraft";
+import { useSettleFields } from "../useSettleFields";
 import { logout } from "@/lib/lottery/client";
 import { PosModule } from "../pos/PosModule";
 import { SetupModule } from "../modules/SetupModule";
@@ -149,8 +152,14 @@ export function AppShell({
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
+    // Long enough to read. A refusal is a sentence or two and "added" is
+    // three words; at one speed for both, the reason a scan was refused was
+    // gone before anybody at a counter had looked up.
+    toastTimer.current = setTimeout(() => setToast(null), Math.min(9000, Math.max(2600, msg.length * 75)));
   }, []);
+
+  const lotteryStore = useLotteryStore(initialData, showToast);
+  useSettleFields();
 
   // Layout is a per-person preference, not a store setting — two people
   // sharing one login can still each get the view they prefer.
@@ -228,7 +237,7 @@ export function AppShell({
 
   const body =
     selected === "lottery" ? (
-      <LotteryApp initialData={initialData} role={role} />
+      <LotteryApp store={lotteryStore} showToast={showToast} role={role} />
     ) : (
       <div className="module-body">
         <h1 className="module-title">{current.label}</h1>
@@ -293,6 +302,7 @@ export function AppShell({
   );
 
   return (
+    <DraftScope.Provider value={`${initialData.storeId}.${userEmail}`}>
     <div className={`side-shell layout-${layout}`}>
       {layout === "sidebar" ? (
         <nav className="side-nav">
@@ -379,5 +389,6 @@ export function AppShell({
 
       <Toast message={toast} />
     </div>
+    </DraftScope.Provider>
   );
 }

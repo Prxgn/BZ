@@ -64,7 +64,7 @@ export async function POST(request: Request) {
   if (known && known.price > 0 && price > 0 && known.price !== price) {
     return NextResponse.json(
       {
-        error: `Game ${gameNumber} (${known.gameName || "on file"}) is $${known.price} a ticket, but this book says $${price}. Check the ticket — if $${price} is right, change the price in Lottery Office > Game catalog first.`,
+        error: `Game ${gameNumber} (${known.gameName || "on file"}) is $${known.price} a ticket, but this book says $${price}. Check the ticket — if $${price} is right, the owner can fix it with Edit in Lottery Office > Manage Books.`,
       },
       { status: 409 }
     );

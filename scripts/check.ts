@@ -13,6 +13,9 @@ import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
+import { createAutosaver, draftKey, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
+import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
+import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
@@ -7921,15 +7924,157 @@ section("One way through the day");
   }
   const add = read("app/api/lottery/books/route.ts");
   eq("a removed book says where it went", /existing\?\.removedAt[^]{0,200}Recently Removed/.test(add), true);
-  const ms = read("components/lottery/LotteryApp.tsx").match(/setToast\(null\), ([^;]+)\);/)?.[1] ?? "0";
+  const ms = read("components/lottery/AppShell.tsx").match(/setToast\(null\), ([^;]+)\);/)?.[1] ?? "0";
   const shown = (n: number): number => new Function("msg", `return (${ms});`)({ length: n });
   eq("a long refusal stays up long enough to read", shown(100) >= 6000, true);
   eq("a short one still gets out of the way", shown(20) <= 3000, true);
 }
+/* ---- A ticket on file at the wrong price ---- */
+{
+  type B = Parameters<typeof planCorrection>[0][number];
+  const book = (over: Partial<B>): B =>
+    ({ bookNumber: "0182941", gameNumber: "1763", gameName: "", price: 30, ticketCount: 20, totalValue: 600,
+       status: "counter", activationStart: 0, returnValue: null, readings: {}, ...over }) as B;
+  const to = { gameName: "A Year for Life", price: 20, ticketCount: 30 };
+  const fix = (books: B[], at: Parameters<typeof planCorrection>[1], t = to) => {
+    const p = planCorrection(books, at, 20, t);
+    return p.ok ? p.books : p.error;
+  };
+  const shelf = [
+    book({ readings: { "2026-12-22": 5 } }),
+    book({ bookNumber: "2", status: "safe" }),
+    book({ bookNumber: "3", status: "sold" }),
+    book({ bookNumber: "4", gameNumber: "1801" }),
+    book({ bookNumber: "5", ticketCount: 25 }),
+  ];
+  const got = fix(shelf, { gameNumber: "1763", bookNumber: "0182941" });
+  eq("correcting a book corrects its game's books in the store, and no others",
+     Array.isArray(got) && got.map((b) => b.bookNumber).join(), "0182941,2,5");
+  eq("its value follows its price", Array.isArray(got) && got[0].totalValue, 600);
+  eq("a book given a size of its own keeps it", Array.isArray(got) && got[2].ticketCount, 25);
+  eq("a finished book is changed only when it is the one asked for",
+     JSON.stringify((fix(shelf, { gameNumber: "1763", bookNumber: "3" }) as { bookNumber: string }[]).map((b) => b.bookNumber)),
+     '["0182941","2","3","5"]');
+  eq("a book cannot be made smaller than it has been counted to",
+     typeof fix(shelf, { gameNumber: "1763", bookNumber: "0182941" }, { ...to, ticketCount: 4 }), "string");
+  const back = (returnValue: number) =>
+    (fix([book({ status: "returned", readings: { "2026-12-22": 5 }, returnValue })], { gameNumber: "1763", bookNumber: "0182941" }) as { returnValue: number }[])[0].returnValue;
+  eq("credit worked out from the wrong price is worked out again", back(15 * 30), 25 * 20);
+  eq("credit the lottery actually paid is left alone", back(123), 123);
+  eq("a book with no game number changes alone",
+     (fix([book({ gameNumber: "" }), book({ bookNumber: "2", gameNumber: "" })], { gameNumber: "", bookNumber: "2" }) as unknown[]).length, 1);
+  for (const price of [0, -5, 5.5, NaN]) {
+    eq(`a ticket cannot be $${price}`, correctionProblem({ ...to, price }) === null, false);
+  }
 
+  const read = (p: string) => readFileSync(join(findRoot(), p), "utf8");
+  eq("only the owner can change a price that is already on file",
+     /requireOwner\(request\)/.test(read("app/api/lottery/games/correct/route.ts")) &&
+       !/_FIELDS = \[[^\]]*"(price|ticketCount|totalValue)"/.test(read("app/api/lottery/books/[bookNumber]/route.ts")), true);
+  eq("the game catalog keeps no copy of the prices", /useState\(\(\) => Object\.values\(data\.games\)\)/.test(read("components/lottery/OfficePanels.tsx")), false);
+}
+
+/* ---- Saving without a Save button ---- */
+async function autosaveChecks() {
+  const sent: [string, number][][] = [];
+  let answer: SendResult = "ok";
+  let release: (() => void) | null = null;
+  let hold = false;
+  const saver = createAutosaver<number>({
+    delay: 60_000,
+    retryDelay: 60_000,
+    groupOf: (k) => k.split("|")[0],
+    send: async (entries) => {
+      sent.push(entries);
+      if (hold) await new Promise<void>((r) => (release = r));
+      return answer;
+    },
+  });
+
+  saver.set("mon|gross", 1);
+  saver.set("mon|gross", 17);
+  saver.set("mon|cancels", 2);
+  saver.set("tue|gross", 5);
+  eq("nothing goes while somebody is still typing", sent.length, 0);
+  await saver.flush();
+  eq("a day's figures go together, and only as finished", JSON.stringify(sent[0]), '[["mon|gross",17],["mon|cancels",2]]');
+  eq("another day's go to their own day", JSON.stringify(sent[1]), '[["tue|gross",5]]');
+  eq("and then it is saved", saver.state().status, "saved");
+
+  hold = true;
+  saver.set("mon|gross", 20);
+  const going = saver.flush();
+  await Promise.resolve();
+  saver.set("mon|gross", 21);
+  hold = false;
+  (release as (() => void) | null)?.();
+  await going;
+  eq("a figure changed while it was being saved is saved again", JSON.stringify(sent.at(-1)), '[["mon|gross",21]]');
+
+  answer = "retry";
+  saver.set("mon|gross", 30);
+  await saver.flush();
+  eq("with no connection the figure is kept", saver.state().held["mon|gross"], 30);
+  eq("and the screen can say so", saver.state().status, "offline");
+  answer = "ok";
+  await saver.flush();
+  eq("it goes when the connection is back", saver.state().status, "saved");
+
+  answer = { refused: "Gross Sales is too big" };
+  saver.set("mon|gross", 999);
+  await saver.flush();
+  const tries = sent.length;
+  await saver.flush();
+  eq("a refused figure is not sent over and over", sent.length, tries);
+  eq("and says why", saver.state().problem, "Gross Sales is too big");
+  answer = "ok";
+  saver.set("mon|gross", 9);
+  await saver.flush();
+  eq("correcting it saves it", saver.state().status, "saved");
+
+  eq("a refusal is not a lost connection", worthRetrying(new ApiError("no", 400)), false);
+  eq("a dropped one is", worthRetrying(new TypeError("Failed to fetch")), true);
+  eq("and so is a server that fell over", worthRetrying(new ApiError("x", 503)), true);
+
+  const kept = new Map<string, string>();
+  const box = {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  const mine = draftKey("s1.ann", "shift", "2026-12-22");
+  writeDraft(box, mine, { cash: "40" }, 0);
+  eq("a half-filled form comes back", readDraft<{ cash: string }>(box, mine, 1000)?.cash, "40");
+  eq("not to somebody else on the same till", readDraft(box, draftKey("s1.bob", "shift", "2026-12-22"), 1000), null);
+  eq("nor on another day", readDraft(box, draftKey("s1.ann", "shift", "2026-12-23"), 1000), null);
+  eq("and not for ever", readDraft(box, mine, (DRAFT_DAYS + 1) * 86_400_000), null);
+
+  const read = (p: string) => readFileSync(join(findRoot(), p), "utf8");
+  const report = read("components/lottery/DailyPanels.tsx");
+  eq("the lottery report has no Save button to forget", /Save changes|onClick=\{save\}/.test(report), false);
+  eq("changing the date does not throw figures away", /setDraft\(\{\}\)/.test(report), false);
+  eq("the lottery's data outlives a visit to another module",
+     /useLotteryStore\(initialData/.test(read("components/lottery/AppShell.tsx")) &&
+       !/= useLotteryStore\(/.test(read("components/lottery/LotteryApp.tsx")), true);
+  eq("a box nobody left is still saved when the page goes",
+     /useSettleFields\(\)/.test(read("components/lottery/AppShell.tsx")) && /pagehide/.test(read("components/useSettleFields.ts")), true);
+  for (const [f, forms] of [["ShiftModule", 2], ["DailyModule", 1], ["JobberModule", 1], ["FuelDelivery", 1]] as const) {
+    const src = read(`components/modules/${f}.tsx`);
+    eq(`${f}: every form that needs saving is kept until it is`,
+       (src.match(/useDraft\(\{/g) ?? []).length === forms && (src.match(/<DraftNote/g) ?? []).length === forms, true);
+  }
+}
+
+function finish() {
 console.log(
   failures === 0
     ? `\n\x1b[32m${checks} checks passed.\x1b[0m\n`
     : `\n\x1b[31m${failures} of ${checks} checks FAILED.\x1b[0m\n`
 );
 process.exit(failures === 0 ? 0 : 1);
+}
+
+autosaveChecks().then(finish, (e) => {
+  console.error(e);
+  process.exit(1);
+});

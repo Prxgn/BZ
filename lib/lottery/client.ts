@@ -1,6 +1,19 @@
 "use client";
 
-import type { BookStatus, LotteryData, LotteryStateCode, ReturnType } from "./types";
+import type { BookFix } from "./correctGame";
+import type { BookStatus, GameCatalogEntry, LotteryData, LotteryStateCode, ReturnType } from "./types";
+
+/** The server answered, and the answer was no. Anything else never arrived. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Whether the same request could succeed later without anything changing. */
+export function worthRetrying(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -9,7 +22,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body?.error || `Request failed (${res.status})`);
+    throw new ApiError(body?.error || `Request failed (${res.status})`, res.status);
   }
   return res.json();
 }
@@ -33,6 +46,9 @@ export function saveReport(
 ) {
   return api("/api/lottery/report", {
     method: "POST",
+    // Finishes even if the tab is closed on it, which is when the last
+    // figure of the night is usually sent.
+    keepalive: true,
     body: JSON.stringify({ date, patch, dayStarted, closed }),
   });
 }
@@ -75,6 +91,29 @@ export function patchBook(
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
+export interface TicketCorrection {
+  bookNumber?: string;
+  gameNumber?: string;
+  gameName: string;
+  price: number;
+  ticketCount: number;
+}
+
+/** Corrects a game, by itself or through one of its books. Owner only. */
+export function correctTicket(input: TicketCorrection) {
+  return api<{ books: BookFix[]; game: GameCatalogEntry | null }>("/api/lottery/games/correct", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function saveGames(games: GameCatalogEntry[]) {
+  return api<{ saved: number; rejected: number; games: GameCatalogEntry[] }>("/api/lottery/games", {
+    method: "POST",
+    body: JSON.stringify({ games }),
+  });
+}
+
 /** Marks a book removed. Reversible, and no PIN: see the route's comment. */
 export function deleteBook(bookNumber: string, reason: string, date: string) {
   return api(`/api/lottery/books/${encodeURIComponent(bookNumber)}`, {
@@ -109,7 +148,7 @@ export function clearManagerPin(proof: { currentPin?: string; password?: string 
 }
 
 export function saveReading(bookNumber: string, date: string, endCount: number | null) {
-  return api("/api/lottery/readings", { method: "POST", body: JSON.stringify({ bookNumber, date, endCount }) });
+  return api("/api/lottery/readings", { method: "POST", keepalive: true, body: JSON.stringify({ bookNumber, date, endCount }) });
 }
 
 export function addSettlementAdjustment(input: { start: string; end: string; amount: number; note: string }) {
