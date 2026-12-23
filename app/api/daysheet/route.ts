@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
+import { refusal } from "@/lib/modules/refusal";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { BILLS, COINS, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
@@ -64,33 +65,44 @@ async function seedLines(storeId: string) {
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
+  try {
+    return await openDay(request, session.storeId);
+  } catch (e) {
+    const no = refusal(e);
+    if (!no) throw e;
+    console.error(e);
+    return NextResponse.json({ error: no.error }, { status: no.status });
+  }
+}
+
+async function openDay(request: Request, storeId: string) {
 
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
   const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store] = await Promise.all([
-    sheetLinesFor(session.storeId),
-    prisma.daySheetEntry.findMany({ where: { storeId: session.storeId, date } }),
-    prisma.daySheet.findUnique({ where: { storeId_date: { storeId: session.storeId, date } } }),
+    sheetLinesFor(storeId),
+    prisma.daySheetEntry.findMany({ where: { storeId, date } }),
+    prisma.daySheet.findUnique({ where: { storeId_date: { storeId, date } } }),
     // Every day up to this one, because the check drawer opens on whatever
     // the day before it closed with. Only the four fields the walk needs.
     prisma.daySheet.findMany({
-      where: { storeId: session.storeId, date: { lte: date } },
+      where: { storeId, date: { lte: date } },
       select: { date: true, checkOpeningOverride: true, checksIn: true, checksBanked: true, checkCommission: true },
     }),
     // What the lottery took today. Sourced rather than typed: the store has
     // already counted these tickets on the Lottery screen, and asking for the
     // figure twice is asking for the two to disagree.
     prisma.book.findMany({
-      where: { storeId: session.storeId, status: { not: "FREE" } },
+      where: { storeId, status: { not: "FREE" } },
       include: { readings: { where: { date: { lte: date } }, orderBy: { date: "asc" } } },
     }),
-    prisma.dailyReport.findMany({ where: { storeId: session.storeId, date } }),
+    prisma.dailyReport.findMany({ where: { storeId, date } }),
     // What the pumps took today, by grade.
-    prisma.daySheetFuel.findMany({ where: { storeId: session.storeId, date }, orderBy: { grade: "asc" } }),
-    departmentsFor(session.storeId),
+    prisma.daySheetFuel.findMany({ where: { storeId, date }, orderBy: { grade: "asc" } }),
+    departmentsFor(storeId),
     prisma.store.findUniqueOrThrow({
-      where: { id: session.storeId },
+      where: { id: storeId },
       select: { sheetExtras: true, taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
     }),
   ]);

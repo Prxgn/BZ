@@ -2052,6 +2052,16 @@ section("The close-out sheet");
   eq("a department with past sales cannot be deleted from under them",
      /export async function DELETE[^]*?daySheetLine\.findFirst[^]*?status: 409/.test(readFileSync("app/api/setup/departments/route.ts", "utf8")), true);
   const flow = /\n\.cs-flow\{[^}]*\}/.exec(readFileSync("app/globals.css", "utf8"))?.[0] ?? "";
+  /* A day that would not open said "Loading…" for ever. It happened live:
+     a version went out ahead of its database update, and the screen gave
+     nobody a reason to look there. */
+  const panel = readFileSync("components/modules/DaySheet.tsx", "utf8");
+  const opening = panel.slice(panel.indexOf("  useEffect(() => {\n    const ac = new AbortController();\n    fetch(`/api/daysheet?date="), panel.indexOf("}, [date, attempt]);"));
+  eq("a day that will not open says why, refused or offline", (opening.match(/setFailed\(\{ date, why:/g) ?? []).length, 2);
+  eq("and offers another go", /failed\?\.date === date[^]*?setAttempt\([^]*?Try again/.test(panel), true);
+  eq("a missing database update is named",
+     ["P2021", "P2022"].map((code) => /database update/.test(refusal({ code })?.error ?? "")), [true, true]);
+
   eq("the close-out is never wider than the phone it is on", /minmax\(\d+px/.test(flow), false);
 
   const sheetRoute = readFileSync("app/api/daysheet/route.ts", "utf8");
