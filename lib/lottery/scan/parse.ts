@@ -51,6 +51,31 @@ export interface ScanBook {
   packNumber: string;
 }
 
+/** The same game, whether or not somebody typed its leading zeros. */
+export function sameGame(a: string, b: string): boolean {
+  const bare = (s: string) => s.trim().replace(/^0+(?=\d)/, "");
+  return bare(a) === bare(b);
+}
+
+/**
+ * What to file a scanned book under.
+ *
+ * The pack number, because that is what is on the ticket — unless a book of
+ * ANOTHER game already has it. Packs are numbered per game, so two games
+ * reaching the same pack is ordinary, and a book number is unique across the
+ * whole store. The second one was refused as "already on file" while sitting
+ * unfiled in somebody's hand. Pass the removed books too: their rows still
+ * hold their numbers.
+ */
+export function bookNumberForScan(
+  books: Pick<ScanBook, "bookNumber" | "gameNumber">[],
+  gameNumber: string,
+  packNumber: string
+): string {
+  const taken = books.some((b) => b.bookNumber === packNumber && b.gameNumber && !sameGame(b.gameNumber, gameNumber));
+  return taken ? `${gameNumber}-${packNumber}` : packNumber;
+}
+
 export interface ResolvedScan extends ParsedTicketScan {
   /** How the split was determined. */
   via: "profile" | "book-match";
@@ -107,6 +132,12 @@ export function resolveTicketScan(
   let best: { book: ScanBook; at: number; len: number } | null = null;
   for (const b of books) {
     if (!b.packNumber) continue;
+    /* The ticket has already said which game it is, so a book of another
+       game is not a match however well its pack number fits. Packs are
+       numbered per game: without this, a new book of 1801 was taken for the
+       book of 1796 with the same pack, and its count was written there.
+       A book with no game on file can still be found by pack alone. */
+    if (byProfile && b.gameNumber && !sameGame(b.gameNumber, byProfile.gameNumber)) continue;
     for (const key of [`${b.gameNumber}${b.packNumber}`, b.packNumber]) {
       if (key.length < 4) continue; // too short to identify anything
       const at = digits.indexOf(key);
@@ -122,7 +153,11 @@ export function resolveTicketScan(
     // barcode carries nothing after it, fall back to the profile's field width
     // taken from the end of the string.
     const tail = after.length > 0 ? after : digits.slice(-profile.ticketDigits);
-    const ticketNumber = Number(tail);
+    // Where the layout and the book agree on the pack, the layout knows how
+    // wide the ticket number is. The tail does not: it runs on into the
+    // validation digits, and ticket 7 came out as 753.
+    const ticketNumber =
+      byProfile && byProfile.packNumber === best.book.packNumber ? byProfile.ticketNumber : Number(tail);
     if (Number.isFinite(ticketNumber)) {
       return {
         raw,

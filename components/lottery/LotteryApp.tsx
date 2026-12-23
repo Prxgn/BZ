@@ -65,7 +65,10 @@ export function LotteryApp({ initialData, role }: { initialData: LotteryData; ro
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
+    // Long enough to read. A refusal is a sentence or two and "added" is
+    // three words; at one speed for both, the reason a scan was refused was
+    // gone before anybody at a counter had looked up.
+    toastTimer.current = setTimeout(() => setToast(null), Math.min(9000, Math.max(2600, msg.length * 75)));
   }, []);
 
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);

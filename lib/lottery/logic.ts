@@ -833,6 +833,9 @@ export function readingHistory(book: LotteryBook): ReadingHistoryRow[] {
 // game says which ticket it is, the pack says which box of them — and joining
 // them into one opaque string is what made rows unidentifiable.
 export function bookLabel(book: { gameNumber?: string; bookNumber: string }): string {
+  // Already carries its game: typed that way, or filed that way because
+  // another game had the same pack number.
+  if (book.gameNumber && book.bookNumber.startsWith(`${book.gameNumber}-`)) return book.bookNumber;
   return book.gameNumber ? `${book.gameNumber}-${book.bookNumber}` : book.bookNumber;
 }
 

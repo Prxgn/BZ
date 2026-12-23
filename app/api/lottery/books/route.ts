@@ -73,6 +73,15 @@ export async function POST(request: Request) {
   const existing = await prisma.book.findUnique({
     where: { storeId_bookNumber: { storeId: session.storeId, bookNumber } },
   });
+  /* A removed book keeps its row, and so its number, but is on no list the
+     person can see. "Already exists" about a book they cannot find is a dead
+     end, so this one says where it went and how to get it back. */
+  if (existing?.removedAt) {
+    return NextResponse.json(
+      { error: `Book ${bookNumber} was removed earlier. Put it back from Lottery Office > Recently Removed.` },
+      { status: 409 }
+    );
+  }
   if (existing) return NextResponse.json({ error: "That book number already exists" }, { status: 409 });
 
   const book = await prisma.book.create({
