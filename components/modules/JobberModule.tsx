@@ -1,8 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
-import { DraftNote, useDraft } from "../useDraft";
+import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { RecordBar, useRecordForm } from "../useRecordForm";
+
+interface EftForm {
+  draftDate: string;
+  jobberId: string;
+  refNumber: string;
+  amount: string;
+  creditsApplied: string;
+  lines: { description: string; amount: string }[];
+}
 
 /* ---------------------------------------------------------
    Jobber EFT — proving the draft equals the loads it covers.
@@ -10,53 +19,24 @@ import { DraftNote, useDraft } from "../useDraft";
 export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
   const [tab, setTab] = useState<"efts" | "jobbers">("efts");
   const { rows: jobbers } = useCollection("/api/setup/jobbers", onToast);
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { rows, loading, update, remove, reload } = useCollection("/api/jobber/efts", onToast);
 
-  const [draftDate, setDraftDate] = useState(todayStr());
-  const [jobberId, setJobberId] = useState("");
-  const [refNumber, setRefNumber] = useState("");
-  const [amount, setAmount] = useState("");
-  const [credits, setCredits] = useState("");
-  const [lines, setLines] = useState([{ description: "", amount: "" }]);
-  const [busy, setBusy] = useState(false);
-
-  const untouched = !refNumber && !amount && !credits && lines.every((l) => !l.description && !l.amount);
-  useDraft({
+  /* It files itself once there is an amount: that is the one figure the bank
+     statement will have, and the loads under it can follow. */
+  const rec = useRecordForm<EftForm>({
     form: "eft",
-    value: { draftDate, jobberId, refNumber, amount, credits, lines },
-    blank: untouched,
-    onRestore: (d) => {
-      setDraftDate(d.draftDate);
-      setJobberId(d.jobberId);
-      setRefNumber(d.refNumber);
-      setAmount(d.amount);
-      setCredits(d.credits);
-      setLines(d.lines);
-    },
+    endpoint: "/api/jobber/efts",
+    empty: () => ({ draftDate: todayStr(), jobberId: "", refNumber: "", amount: "", creditsApplied: "", lines: [{ description: "", amount: "" }] }),
+    isBlank: (v) =>
+      !v.jobberId && !v.refNumber && !v.amount && !v.creditsApplied && v.lines.every((l) => !l.description && !l.amount),
+    missing: (v) => (!Number(v.amount) ? "the amount drafted" : !v.draftDate ? "the draft date" : null),
+    toBody: (v) => ({ ...v }),
+    onFiled: () => void reload(),
+    onToast,
   });
-  function startOver() {
-    setRefNumber("");
-    setAmount("");
-    setCredits("");
-    setLines([{ description: "", amount: "" }]);
-  }
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const d = await fetch("/api/jobber/efts").then((r) => r.json());
-      setRows(d.rows || []);
-    } catch {
-      onToast("Couldn't load EFT drafts");
-    } finally {
-      setLoading(false);
-    }
-  }, [onToast]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { draftDate, jobberId, refNumber, amount, creditsApplied: credits, lines } = rec.value;
+  const set = (patch: Partial<EftForm>) => rec.setValue((v) => ({ ...v, ...patch }));
+  const setLines = (next: EftForm["lines"]) => set({ lines: next });
 
   const linesTotal = useMemo(() => lines.reduce((s, l) => s + (Number(l.amount) || 0), 0), [lines]);
   // The whole point of the screen: what the jobber drafted against what the
@@ -67,43 +47,6 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
 
   const unreconciled = rows.filter((r) => !r.reconciled);
   const outstanding = unreconciled.reduce((s, r) => s + Number(r.amount), 0);
-
-  async function save() {
-    if (!Number(amount)) {
-      onToast("Enter the draft amount");
-      return;
-    }
-    setBusy(true);
-    const res = await fetch("/api/jobber/efts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ draftDate, jobberId, refNumber, amount, creditsApplied: credits, lines }),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      onToast("Couldn't save that draft");
-      return;
-    }
-    startOver();
-    onToast("EFT draft saved");
-    load();
-  }
-
-  async function toggle(r: Row) {
-    const res = await fetch("/api/jobber/efts", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: r.id, reconciled: !r.reconciled }),
-    });
-    if (res.ok) load();
-    else onToast("Couldn't update that draft");
-  }
-
-  async function remove(id: string) {
-    const res = await fetch(`/api/jobber/efts?id=${id}`, { method: "DELETE" });
-    if (res.ok) load();
-    else onToast("Couldn't delete that draft");
-  }
 
   if (tab === "jobbers") {
     return (
@@ -165,11 +108,11 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
                 </thead>
                 <tbody>
                   {rows.map((r) => {
-                    const rl = (r.lines as { amount: number }[]) ?? [];
+                    const rl = (r.lines as { description: string; amount: number }[]) ?? [];
                     const loadTotal = rl.reduce((a, l) => a + l.amount, 0);
                     const diff = Number(r.amount) - (loadTotal - Number(r.creditsApplied));
                     return (
-                      <tr key={r.id}>
+                      <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                         <td>{String(r.draftDate).slice(5)}</td>
                         <td>{((r.jobber as Row | null)?.name as string) ?? "—"}</td>
                         <td>{String(r.refNumber || "—")}</td>
@@ -180,13 +123,23 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
                           {Math.abs(diff) >= 1 && <span className="badge-80">check</span>}
                         </td>
                         <td>
-                          <input type="checkbox" checked={Boolean(r.reconciled)} onChange={() => toggle(r)} />
+                          <input type="checkbox" checked={Boolean(r.reconciled)} onChange={() => void update({ id: r.id, reconciled: !r.reconciled })} />
                         </td>
-                        <td>
-                          <button className="rowbtn" onClick={() => remove(r.id)} title="Delete">
-                            &times;
-                          </button>
-                        </td>
+                        <RowActs
+                          onEdit={() =>
+                            rec.open(r.id, {
+                              draftDate: String(r.draftDate),
+                              jobberId: String(r.jobberId ?? ""),
+                              refNumber: String(r.refNumber ?? ""),
+                              amount: String(r.amount ?? ""),
+                              creditsApplied: Number(r.creditsApplied) ? String(r.creditsApplied) : "",
+                              lines: rl.length
+                                ? rl.map((l) => ({ description: l.description, amount: String(l.amount) }))
+                                : [{ description: "", amount: "" }],
+                            })
+                          }
+                          onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                        />
                       </tr>
                     );
                   })}
@@ -200,11 +153,11 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
           <div className="field-grid">
             <div className="form-field">
               <label>Draft date</label>
-              <input type="date" value={draftDate} onChange={(e) => setDraftDate(e.target.value)} />
+              <input type="date" value={draftDate} onChange={(e) => set({ draftDate: e.target.value })} />
             </div>
             <div className="form-field">
               <label>Jobber</label>
-              <select value={jobberId} onChange={(e) => setJobberId(e.target.value)}>
+              <select value={jobberId} onChange={(e) => set({ jobberId: e.target.value })}>
                 <option value="">—</option>
                 {jobbers.map((j) => (
                   <option key={j.id} value={j.id}>
@@ -215,15 +168,15 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
             </div>
             <div className="form-field">
               <label>Reference #</label>
-              <input value={refNumber} onChange={(e) => setRefNumber(e.target.value)} />
+              <input value={refNumber} onChange={(e) => set({ refNumber: e.target.value })} />
             </div>
             <div className="form-field">
               <label>Amount drafted</label>
-              <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <input type="number" step="0.01" value={amount} onChange={(e) => set({ amount: e.target.value })} />
             </div>
             <div className="form-field">
               <label>Credits applied</label>
-              <input type="number" step="0.01" value={credits} onChange={(e) => setCredits(e.target.value)} />
+              <input type="number" step="0.01" value={credits} onChange={(e) => set({ creditsApplied: e.target.value })} />
             </div>
           </div>
 
@@ -272,7 +225,6 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
             <span className="val">{money(Math.abs(difference))}</span>
           </div>
 
-          <DraftNote show={!untouched} what="EFT" onDiscard={startOver} />
           <div className="action-bar" style={{ padding: "10px 0 0" }}>
             <button
               className="btn btn-ghost btn-sm"
@@ -280,10 +232,8 @@ export function JobberModule({ onToast }: { onToast: (m: string) => void }) {
             >
               Add load
             </button>
-            <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : "Save draft"}
-            </button>
           </div>
+          <RecordBar rec={rec} what="EFT" />
         </div>
       </div>
     </>

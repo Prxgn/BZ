@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { recordId } from "@/lib/recordId";
+import { refusal } from "@/lib/modules/refusal";
 
 // Book gallons = opening + delivered - sold. Variance is what the tank
 // actually holds against that. Computed here, not client-side, for the
@@ -47,18 +49,51 @@ export async function POST(request: Request) {
     soldGallons: n("soldGallons"),
     actualGallons: n("actualGallons"),
     variance,
-    notes: String(body?.notes ?? "").trim(),
+    ...(typeof body?.notes === "string" ? { notes: body.notes.trim() } : {}),
   };
 
-  const row = await prisma.tankReading.upsert({
-    where: { storeId_tankId_date: { storeId: session.storeId, tankId, date } },
-    create: { storeId: session.storeId, tankId, date, ...data },
-    update: data,
-    include: { tank: true },
-  });
+  const spot = { storeId: session.storeId, tankId, date };
 
-  return NextResponse.json({ row });
+  /* By id, for the same reason as a shift: a form that saves itself must
+     never land on a reading somebody else took of the same tank. */
+  const id = typeof body?.id === "string" ? body.id : null;
+  try {
+    if (id) {
+      const mine = await prisma.tankReading.findUnique({ where: { id }, select: { storeId: true } });
+      if (mine && mine.storeId !== session.storeId) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (!mine && (request.method === "PATCH" || !recordId(id))) {
+        return NextResponse.json({ error: "This was deleted on another device." }, { status: 404 });
+      }
+      const holder = await prisma.tankReading.findUnique({ where: { storeId_tankId_date: spot }, select: { id: true } });
+      if (holder && holder.id !== id) {
+        return NextResponse.json(
+          { error: "That tank already has a reading for this day. Use Edit in the list to change it." },
+          { status: 409 }
+        );
+      }
+      const row = mine
+        ? await prisma.tankReading.update({ where: { id }, data: { tankId, date, ...data }, include: { tank: true } })
+        : await prisma.tankReading.create({ data: { id, ...spot, ...data }, include: { tank: true } });
+      return NextResponse.json({ row });
+    }
+
+    // A page opened before readings had ids. It asked first, with a button.
+    const row = await prisma.tankReading.upsert({
+      where: { storeId_tankId_date: spot },
+      create: { ...spot, ...data },
+      update: data,
+      include: { tank: true },
+    });
+    return NextResponse.json({ row });
+  } catch (e) {
+    const no = refusal(e);
+    if (!no) throw e;
+    return NextResponse.json({ error: no.error }, { status: no.status });
+  }
 }
+
+/** Changing one already on file: the same write, found by its id. */
+export const PATCH = POST;
 
 export async function DELETE(request: Request) {
   const { session, response } = await requireSession(request);

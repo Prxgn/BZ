@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createAutosaver } from "@/lib/autosave";
+import { sendSetting } from "@/lib/sendSetting";
+import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
 import { CrudPanel } from "./common";
 import { FUEL_GRADES, TANK_GRADES, gradeName, midBlendPercents } from "@/lib/modules/fuel";
 
@@ -18,7 +21,6 @@ import { FUEL_GRADES, TANK_GRADES, gradeName, midBlendPercents } from "@/lib/mod
 export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
   const [share, setShare] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -44,24 +46,19 @@ export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
   const premium = Number(draft);
   const valid = Number.isFinite(premium) && premium > 0 && premium < 100;
   const regular = valid ? Math.round((100 - premium) * 10) / 10 : null;
-  const dirty = valid && share !== null && Math.abs(premium - share) > 0.001;
 
-  async function save() {
-    if (!valid) return;
-    setSaving(true);
-    const res = await fetch("/api/store", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ midPremiumShare: premium / 100 }),
-    });
-    setSaving(false);
-    if (!res.ok) {
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
-      onToast(d.error || "Couldn't save the blend");
-      return;
-    }
+  const [saver] = useState(() => createAutosaver<number>({ send: ([[, pct]]) => sendSetting({ midPremiumShare: pct / 100 }, onToast) }));
+  useFlushOnLeave([saver]);
+
+  // On leaving the box, not while it is typed: 65 goes through 6 on the way,
+  // and a six percent blend is a real price on every gallon until it is 65.
+  function save() {
+    if (!valid || share === null || Math.abs(premium - share) <= 0.001) return;
     setShare(premium);
-    onToast("Mid-grade blend saved");
+    saver.set("blend", premium);
+    void saver.flush().then(() => {
+      if (saver.state().status === "saved") onToast("Mid-grade blend saved");
+    });
   }
 
   return (
@@ -71,7 +68,8 @@ export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
         endpoint="/api/setup/tanks"
         onToast={onToast}
         emptyText="No tanks yet. Add one per tank in the ground — the grade it holds and how much it takes."
-        defaults={{ active: true, grade: "REG", capacity: 0, tankNumber: 1 }}
+        defaults={{ active: true, grade: "REG", capacity: 0 }}
+        required={["tankNumber", "grade"]}
         fields={[
           { key: "tankNumber", label: "Tank #", type: "number" },
           {
@@ -134,7 +132,10 @@ export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
                   className="no-spin"
                   aria-label="Premium share of a mid-grade gallon"
                   value={draft}
+                  data-autosave=""
                   onChange={(e) => setDraft(e.target.value)}
+                  onBlur={save}
+                  onKeyDown={(e) => e.key === "Enter" && save()}
                 />
                 <span className="blend-pc">%</span>
               </span>
@@ -143,13 +144,10 @@ export function FuelSetupPanel({ onToast }: { onToast: (m: string) => void }) {
 
           {!valid && draft !== "" && (
             <p className="blend-bad">
-              Neither 0 nor 100 is a blend — at those it is just regular, or just premium.
+              Not saved. Neither 0 nor 100 is a blend — at those it is just regular, or just premium.
             </p>
           )}
 
-          <button className="btn btn-primary btn-sm" disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? "Saving…" : "Save the blend"}
-          </button>
           <p className="footer-note">
             Octane blends straight, so a store posting 87, 89 and 93 mixes a third premium. A store posting other
             numbers, or following its jobber&apos;s recipe, mixes something else — one Florida forecourt runs 65 / 35.

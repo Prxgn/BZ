@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { money, useCollection, type Row } from "./common";
-import { DraftNote, useDraft } from "../useDraft";
+import { RecordBar, useRecordForm } from "../useRecordForm";
 import { TankGauge } from "./charts";
 import {
   TANK_GRADES,
@@ -216,7 +216,6 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
             setEditing(null);
             void load();
           }}
-          onCancel={() => setEditing(null)}
         />
       )}
 
@@ -239,8 +238,7 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
               setEditing(null);
               void load();
             }}
-            onCancel={() => setEditing(null)}
-          />
+            />
         ) : (
           <DeliveryCard key={d.id} d={d} onEdit={() => setEditing(d.id)} onDelete={() => remove(d)} />
         )
@@ -347,6 +345,39 @@ function DeliveryCard({ d, onEdit, onDelete }: { d: Delivery; onEdit: () => void
   );
 }
 
+interface DeliveryFormValue {
+  lines: Line[];
+  vendorId: string;
+  invoiceNo: string;
+  deliveredAt: string;
+  paymentMethod: string;
+  paymentDate: string;
+  paymentAmount: number;
+}
+
+/** A delivery on file, back in its boxes; or, with none, an empty form. */
+function deliveryForm(d?: Delivery): DeliveryFormValue {
+  const lines = blankLines();
+  for (const { grade, grossGallons, netGallons, amount, taxFreight } of d?.lines ?? []) {
+    const l = { grade, grossGallons, netGallons, amount, taxFreight };
+    const slot = lines.find((b) => b.grade === grade);
+    // A grade the form no longer offers still gets a row of its own. Mid
+    // grade stopped being a delivery line here, and dropping a saved one
+    // on sight would quietly delete it the next time anything saved.
+    if (slot) Object.assign(slot, l);
+    else lines.push(l);
+  }
+  return {
+    lines,
+    vendorId: d?.vendorId ?? "",
+    invoiceNo: d?.invoiceNo ?? "",
+    deliveredAt: d?.deliveredAt ?? "",
+    paymentMethod: d?.paymentMethod ?? "",
+    paymentDate: d?.paymentDate ?? "",
+    paymentAmount: d?.paymentAmount ?? 0,
+  };
+}
+
 /* ---------------------------------------------------------
    Keying one in.
 
@@ -360,103 +391,49 @@ function DeliveryForm({
   existing,
   onToast,
   onDone,
-  onCancel,
 }: {
   date: string;
   vendors: Row[];
   existing?: Delivery;
   onToast: (m: string) => void;
   onDone: () => void;
-  onCancel: () => void;
 }) {
-  const [lines, setLines] = useState<Line[]>(() => {
-    const base = blankLines();
-    for (const l of existing?.lines ?? []) {
-      const slot = base.find((b) => b.grade === l.grade);
-      // A grade the form no longer offers still gets a row of its own. Mid
-      // grade stopped being a delivery line here, and dropping a saved one
-      // on sight would quietly delete it the next time somebody pressed save.
-      if (slot) Object.assign(slot, l);
-      else base.push({ ...l });
-    }
-    return base;
-  });
-  const [vendorId, setVendorId] = useState(existing?.vendorId ?? "");
-  const [invoiceNo, setInvoiceNo] = useState(existing?.invoiceNo ?? "");
-  const [deliveredAt, setDeliveredAt] = useState(existing?.deliveredAt ?? "");
-  const [paymentMethod, setPaymentMethod] = useState(existing?.paymentMethod ?? "");
-  const [paymentDate, setPaymentDate] = useState(existing?.paymentDate ?? "");
-  const [paymentAmount, setPaymentAmount] = useState(existing?.paymentAmount ?? 0);
-  const [busy, setBusy] = useState(false);
-
-  /* A new delivery is kept until it is recorded. Changing one that is already
-     on file is not: brought back later, it could quietly undo a correction
-     somebody else had made to it since. */
-  const untouched =
-    !!existing ||
-    (!vendorId && !invoiceNo && !deliveredAt && !paymentMethod && !paymentDate && !paymentAmount &&
-      lines.every((l) => !l.grossGallons && !l.netGallons && !l.amount && !l.taxFreight));
-  useDraft({
-    form: existing ? `delivery-${existing.id}` : "delivery",
+  /* It files itself once there are gallons or an amount on it, and from then
+     on typing corrects it. The card for it appears when the form is closed. */
+  const rec = useRecordForm<DeliveryFormValue>({
+    form: "delivery",
+    endpoint: "/api/daily/fuel-purchases",
     date,
-    value: { lines, vendorId, invoiceNo, deliveredAt, paymentMethod, paymentDate, paymentAmount },
-    blank: untouched,
-    onRestore: (d) => {
-      setLines(d.lines);
-      setVendorId(d.vendorId);
-      setInvoiceNo(d.invoiceNo);
-      setDeliveredAt(d.deliveredAt);
-      setPaymentMethod(d.paymentMethod);
-      setPaymentDate(d.paymentDate);
-      setPaymentAmount(d.paymentAmount);
+    initial: existing && { id: existing.id, value: deliveryForm(existing) },
+    empty: () => deliveryForm(),
+    missing: (v) => {
+      const sum = deliveryTotals(v.lines);
+      return sum.netGallons === 0 && sum.amount === 0 ? "net gallons or an amount" : null;
     },
+    toBody: (v) => ({
+      ...v,
+      date,
+      vendorId: v.vendorId || null,
+      paymentDate: v.paymentDate || null,
+      lines: v.lines.filter((l) => l.grossGallons || l.netGallons || l.amount || l.taxFreight),
+    }),
+    onFiled: () => {},
+    onToast,
   });
-  function startOver() {
-    setLines(blankLines());
-    setVendorId("");
-    setInvoiceNo("");
-    setDeliveredAt("");
-    setPaymentMethod("");
-    setPaymentDate("");
-    setPaymentAmount(0);
-  }
+  const { lines, vendorId, invoiceNo, deliveredAt, paymentMethod, paymentDate, paymentAmount } = rec.value;
+  const set = (patch: Partial<DeliveryFormValue>) => rec.setValue((v) => ({ ...v, ...patch }));
 
   const t = deliveryTotals(lines);
   const gap = paymentAmount ? paymentGap(t.total, paymentAmount) : 0;
 
   const edit = (grade: string, key: keyof DeliveryLine, v: number) =>
-    setLines((ls) => ls.map((l) => (l.grade === grade ? { ...l, [key]: v } : l)));
-
-  async function save() {
-    if (t.netGallons === 0 && t.amount === 0) return onToast("Nothing on this delivery yet");
-    setBusy(true);
-    const payload = {
-      ...(existing ? { id: existing.id } : {}),
-      date,
-      vendorId: vendorId || null,
-      invoiceNo,
-      deliveredAt,
-      paymentMethod,
-      paymentDate: paymentDate || null,
-      paymentAmount,
-      lines: lines.filter((l) => l.grossGallons || l.netGallons || l.amount || l.taxFreight),
-    };
-    const res = await fetch("/api/daily/fuel-purchases", {
-      method: existing ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    setBusy(false);
-    if (!res.ok) return onToast((await res.json().catch(() => ({})))?.error ?? "Couldn't save that delivery");
-    onToast(existing ? "Delivery updated" : "Delivery recorded");
-    onDone();
-  }
+    rec.setValue((f) => ({ ...f, lines: f.lines.map((l) => (l.grade === grade ? { ...l, [key]: v } : l)) }));
 
   return (
     <div className="bol bol-edit">
       <div className="bol-head">
         <div className="bol-ident">
-          <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} aria-label="Jobber">
+          <select value={vendorId} onChange={(e) => set({ vendorId: e.target.value })} aria-label="Jobber">
             <option value="">Who delivered it</option>
             {vendors.map((v) => (
               <option key={String(v.id)} value={String(v.id)}>
@@ -466,13 +443,13 @@ function DeliveryForm({
           </select>
           <input
             value={invoiceNo}
-            onChange={(e) => setInvoiceNo(e.target.value)}
+            onChange={(e) => set({ invoiceNo: e.target.value })}
             placeholder="Bill of lading #"
             aria-label="Bill of lading number"
           />
           <input
             value={deliveredAt}
-            onChange={(e) => setDeliveredAt(e.target.value)}
+            onChange={(e) => set({ deliveredAt: e.target.value })}
             placeholder="Time on site"
             aria-label="Time on site"
           />
@@ -544,7 +521,7 @@ function DeliveryForm({
 
       <div className="bol-payrow">
         <span className="bol-paylabel">Settled by</span>
-        <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} aria-label="Payment method">
+        <select value={paymentMethod} onChange={(e) => set({ paymentMethod: e.target.value })} aria-label="Payment method">
           <option value="">Not yet</option>
           {PAYMENT_METHODS.map((m) => (
             <option key={m} value={m}>
@@ -552,9 +529,9 @@ function DeliveryForm({
             </option>
           ))}
         </select>
-        <input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} aria-label="Payment date" />
-        <Num value={paymentAmount} onChange={setPaymentAmount} cents />
-        <button className="btn btn-sm btn-ghost" onClick={() => setPaymentAmount(Math.round(t.total * 100) / 100)}>
+        <input type="date" value={paymentDate} onChange={(e) => set({ paymentDate: e.target.value })} aria-label="Payment date" />
+        <Num value={paymentAmount} onChange={(v) => set({ paymentAmount: v })} cents />
+        <button className="btn btn-sm btn-ghost" onClick={() => set({ paymentAmount: Math.round(t.total * 100) / 100 })}>
           Match the load
         </button>
         {gap !== 0 && (
@@ -564,18 +541,18 @@ function DeliveryForm({
         )}
       </div>
 
-      <DraftNote show={!untouched} what="delivery" onDiscard={startOver} />
-      <div className="bol-foot">
-        <span className="bol-pay" />
-        <span className="bol-actions">
-          <button className="btn btn-sm btn-ghost" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-          <button className="btn btn-sm btn-gold" onClick={save} disabled={busy}>
-            {busy ? "Saving…" : existing ? "Save changes" : "Record delivery"}
-          </button>
-        </span>
-      </div>
+      <RecordBar rec={rec} what="delivery" onNext={onDone} />
+      {/* Half-typed is kept, and comes back with "Record a delivery". */}
+      {(rec.blank || rec.missing) && (
+        <div className="bol-foot">
+          <span className="bol-pay" />
+          <span className="bol-actions">
+            <button className="btn btn-sm btn-ghost" onClick={onDone}>
+              Close
+            </button>
+          </span>
+        </div>
+      )}
     </div>
   );
 }

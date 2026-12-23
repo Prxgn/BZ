@@ -13,6 +13,9 @@ import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
+import { createRecordQueue } from "../lib/recordQueue";
+import { newRecordId, recordId } from "../lib/recordId";
+import { refusal } from "../lib/modules/refusal";
 import { createAutosaver, createOutbox, draftKey, OUTBOX_MS, OUTBOX_STORED_MS, DRAFT_DAYS, readDraft, writeDraft, type SendResult } from "../lib/autosave";
 import { tabTarget } from "../lib/lottery/endBoxes";
 import { couldBeScan } from "../components/lottery/useScannerCapture";
@@ -2782,7 +2785,7 @@ section("Fuel deliveries");
 
     const form = readFileSync(join(findRoot(), "components/modules/FuelDelivery.tsx"), "utf8");
     eq("the delivery form offers tank grades only", /TANK_GRADES\.map/.test(form), true);
-    eq("and keeps a saved grade it no longer offers", /else base\.push/.test(form), true);
+    eq("and keeps a saved grade it no longer offers", /else lines\.push\(l\)/.test(form), true);
 
     const setup = readFileSync(join(findRoot(), "components/modules/ShiftModule.tsx"), "utf8");
     eq("the tank picker offers tank grades only", /TANK_GRADES\.map/.test(setup), true);
@@ -6956,7 +6959,7 @@ section("Entering a delivery");
   /* A chart of thirteen must not save thirteen empty lines against an
      invoice that touched two. */
   eq("only the departments typed into are saved",
-     /\.filter\(\(\[, v\]\) => \(Number\(v\.cost\) \|\| 0\) !== 0 \|\| \(Number\(v\.retail\) \|\| 0\) !== 0\)/.test(mod), true);
+     /\.filter\(\(l\) => l\.cost !== 0 \|\| l\.retail !== 0\)/.test(mod), true);
   /* Cost, shelf price and margin are three views of two numbers, and a
      buyer thinks in whichever two they happen to know. All three are
      typeable; whichever was touched last stands. The margin being a
@@ -6986,7 +6989,7 @@ section("Entering a delivery");
   eq("the day's total sits on the heading", /className="head-total"/.test(mod), true);
   eq("not in a hero tile", /hero: true/.test(mod), false);
   // An invoice on terms needs a date, or "unpaid" has nothing to sort by.
-  eq("an invoice can carry a due date", /dueDate: dueDate \|\| null/.test(mod), true);
+  eq("an invoice can carry a due date", /dueDate: f\.dueDate \|\| null/.test(mod), true);
 }
 
 /* ---------------------------------------------------------
@@ -8113,6 +8116,7 @@ async function autosaveChecks() {
   const lotteryStore = read("lib/lottery/store.ts");
   eq("the lottery picks up what the last page left unanswered",
      /reportOutbox\.mirror/.test(lotteryStore) && /readingOutbox\.hold/.test(lotteryStore) && /outbox\.take\(\)/.test(lotteryStore), true);
+  const shell = read("components/lottery/AppShell.tsx");
   const report = read("components/lottery/DailyPanels.tsx");
   eq("the lottery report has no Save button to forget", /Save changes|onClick=\{save\}/.test(report), false);
   eq("changing the date does not throw figures away", /setDraft\(\{\}\)/.test(report), false);
@@ -8121,11 +8125,105 @@ async function autosaveChecks() {
        !/= useLotteryStore\(/.test(read("components/lottery/LotteryApp.tsx")), true);
   eq("a box nobody left is still saved when the page goes",
      /useSettleFields\(\)/.test(read("components/lottery/AppShell.tsx")) && /pagehide/.test(read("components/useSettleFields.ts")), true);
-  for (const [f, forms] of [["ShiftModule", 2], ["DailyModule", 1], ["JobberModule", 1], ["FuelDelivery", 1]] as const) {
-    const src = read(`components/modules/${f}.tsx`);
-    eq(`${f}: every form that needs saving is kept until it is`,
-       (src.match(/useDraft\(\{/g) ?? []).length === forms && (src.match(/<DraftNote/g) ?? []).length === forms, true);
+  /* ---- Records that file themselves ---- */
+  const calls: { method: string; body: Record<string, unknown> }[] = [];
+  let reply: SendResult = "ok";
+  now = 0;
+  kept.clear();
+  const page = (n: number, left: string[] = []) =>
+    createRecordQueue({
+      storage: () => box,
+      key: `q.${n}`,
+      left,
+      delay: 60_000,
+      retryDelay: 60_000,
+      clock: () => now,
+      send: async (method, body) => {
+        calls.push({ method, body });
+        return reply;
+      },
+    });
+  const said = () => calls.splice(0).map((c) => `${c.method} ${String(c.body.id)} ${String(c.body.cost)}`).join(", ");
+  const one = page(1);
+  one.offer("a", { cost: 1 });
+  one.offer("a", { cost: 17 });
+  eq("a record waits for the typing to stop", said(), "");
+  await one.flush();
+  eq("it is filed once, as finished", said(), "POST a 17");
+  one.offer("a", { cost: 17 });
+  await one.flush();
+  eq("and not again for saying the same thing", said(), "");
+  one.offer("a", { cost: 175 });
+  await one.flush();
+  eq("typing on corrects the one on file", said(), "PATCH a 175");
+
+  reply = "retry";
+  one.offer("b", { cost: 5 });
+  await one.flush();
+  one.offer("b", { cost: 6 });
+  one.offer("c", { cost: 7 });
+  reply = "ok";
+  await one.flush();
+  eq("an answer that never came does not make two of it", said(), "POST b 5, POST b 6, POST c 7");
+
+  one.offer("d", { cost: 1 });
+  one.withdraw("d");
+  await one.flush();
+  eq("one that stopped being a record is not sent", said(), "");
+  one.opened("e", { cost: 9 });
+  one.offer("e", { cost: 9 });
+  await one.flush();
+  eq("opening one to look at it changes nothing", said(), "");
+
+  reply = { refused: "Shift 1 is already on this day" };
+  const told: unknown[] = [];
+  one.onRefused((id, why, keep) => told.push(id, why, keep));
+  one.offer("f", { cost: 1 }, "as typed");
+  await one.flush();
+  await one.flush();
+  eq("a refused one is sent once and says why", said() + told.join("; "), "POST f 1f; Shift 1 is already on this day; as typed");
+  eq("and does not hold up the rest", one.of("b").status, "saved");
+
+  reply = "retry";
+  one.offer("g", { cost: 1 });
+  one.offer("e", { cost: 10 });
+  one.offer("h", { cost: 1 });
+  one.forget("h");
+  await one.flush();
+  said();
+  reply = "ok";
+  now += OUTBOX_MS + 1;
+  await page(2, ["q.1"]).flush();
+  eq("a record never filed still goes the next day; an old correction, a refused one and a deleted one do not", said(), "POST g 1");
+  await page(3, ["q.1"]).flush();
+  eq("and is taken over by one page only", said(), "");
+
+  const made = newRecordId();
+  eq("a form's id is one the server will take", recordId(made), made);
+  eq("each its own", newRecordId() === made, false);
+  eq("and nothing else is", [recordId("cmb1x9"), recordId(""), recordId(undefined), recordId(`${made}0`)].join(), ",,,");
+  eq("a number already taken is a no, not a failure to try again for ever", refusal({ code: "P2002" })?.status, 409);
+  eq("a real failure is still one", refusal(new Error("x")), null);
+
+  for (const f of ["lib/modules/crud.ts", "app/api/shifts/route.ts", "app/api/fuel/readings/route.ts", "app/api/daily/purchases/route.ts", "app/api/daily/fuel-purchases/route.ts", "app/api/jobber/efts/route.ts"]) {
+    const src = read(f);
+    eq(`${f}: the same record twice is one record`, /recordId\(/.test(src) && /refusal\(e\)/.test(src), true);
   }
+  for (const f of ["app/api/shifts/route.ts", "app/api/fuel/readings/route.ts"]) {
+    eq(`${f}: never lands on somebody else's`, /holder && holder\.id !== id/.test(read(f)), true);
+  }
+  for (const [f, forms] of [["ShiftModule", 2], ["DailyModule", 1], ["JobberModule", 1], ["FuelDelivery", 1], ["MiscModules", 1], ["common", 1]] as const) {
+    const src = read(`components/modules/${f}.tsx`);
+    eq(`${f}: every form files itself and says where it stands`,
+       (src.match(/useRecordForm</g) ?? []).length === forms && (src.match(/<RecordBar/g) ?? []).length === forms, true);
+  }
+  for (const f of ["LayoutPanel", "FuelSetupPanel"]) {
+    const src = read(`components/modules/${f}.tsx`);
+    eq(`${f}: a setting saves itself`, /createAutosaver/.test(src) && !/onClick=\{(save|\(\) => void save\(\))\}/.test(src), true);
+  }
+  eq("a price is saved by leaving it", /onBlur=\{settled\}/.test(read("components/modules/ScanPrice.tsx")), true);
+  eq("an expense goes under the day on screen", /date=\{date\}/.test(read("components/modules/DailyModule.tsx").split("function ExpensePanel")[1].split("function ")[0]), true);
+  eq("what the last visit could not send goes on the next", /useResumeRecords\(/.test(shell), true);
 }
 
 function finish() {

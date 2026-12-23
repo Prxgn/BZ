@@ -53,10 +53,14 @@ export function ScanPrice({
   const [cameraOpen, setCameraOpen] = useState(false);
   const boxRef = useRef<HTMLInputElement | null>(null);
 
+  /** Added to the book just now, so its name can still be typed. */
+  const [added, setAdded] = useState(false);
+
   const reset = useCallback(() => {
     setCode("");
     setLooked(null);
     setItem(null);
+    setAdded(false);
     setPrice("");
     setCost("");
     setDescription("");
@@ -65,45 +69,27 @@ export function ScanPrice({
     boxRef.current?.focus();
   }, []);
 
-  const look = useCallback(
-    async (raw: string) => {
-      const trimmed = raw.trim();
-      if (!trimmed) return;
-      if (!gtin(trimmed)) {
-        onToast("That does not look like a barcode");
-        return;
-      }
-      setLooking(true);
-      try {
-        const res = await fetch(`/api/pricebook/scan?code=${encodeURIComponent(trimmed)}`);
-        const d = (await res.json()) as { item?: Item | null; error?: string };
-        if (!res.ok) {
-          onToast(d.error || "Could not look that up");
-          return;
-        }
-        setLooked(trimmed);
-        setItem(d.item ?? null);
-        // Pre-filled with what it is now, so a price that is already right
-        // takes no typing to confirm and a wrong one is edited, not retyped.
-        setPrice(d.item ? String(d.item.retailPrice) : "");
-        setCost(d.item ? String(d.item.unitCost) : "");
-        setDescription(d.item?.description ?? "");
-        setDepartmentId(d.item?.departmentId ?? "");
-      } catch {
-        onToast("Could not look that up");
-      } finally {
-        setLooking(false);
-      }
-    },
-    [onToast]
-  );
+  /* What the shelf label is about to say, if it differs from the book. A
+     price is stored when somebody leaves the boxes and not while they type:
+     every price set leaves a dated row behind, and 19.99 typed a key at a
+     time would leave four of them. */
+  const same = (typed: string, now: number) => typed !== "" && Math.abs(Number(typed) - now) < 0.001;
+  const pending =
+    looked !== null &&
+    price !== "" &&
+    (!item ||
+      !same(price, item.retailPrice) ||
+      (cost !== "" && !same(cost, item.unitCost)) ||
+      (added && (description.trim() !== item.description || departmentId !== (item.departmentId ?? ""))));
 
-  const save = useCallback(async () => {
-    if (!looked) return;
+  /** True once the book has it, or there was nothing to tell it. */
+  const save = async (): Promise<boolean> => {
+    if (!looked || !pending) return true;
     setSaving(true);
     try {
       const res = await fetch("/api/pricebook/scan", {
         method: "POST",
+        keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           code: looked,
@@ -113,26 +99,65 @@ export function ScanPrice({
           ...(departmentId ? { departmentId } : {}),
         }),
       });
-      const d = (await res.json()) as { error?: string; created?: boolean; changed?: boolean; item?: Item };
+      const d = (await res.json()) as { error?: string; created?: boolean; item?: Item };
       if (!res.ok) {
         onToast(d.error || "Could not save that price");
-        return;
+        return false;
       }
-      onToast(
-        d.created
-          ? `Added ${d.item?.description || looked} at ${money(Number(price))}`
-          : d.changed
-            ? `${d.item?.description || looked} now ${money(Number(price))}`
-            : "Nothing changed"
-      );
+      if (d.created) setAdded(true);
+      if (d.item) setItem(d.item);
+      onToast(`${d.item?.description || looked} ${d.created ? "added at" : "now"} ${money(Number(price))}`);
       onChanged();
-      reset();
+      return true;
     } catch {
-      onToast("Could not save that price");
+      onToast("No connection, so that price is not saved yet. Leave it on the screen and press Save now.");
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [looked, price, cost, description, departmentId, onToast, onChanged, reset]);
+  };
+
+  const look = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (!gtin(trimmed)) {
+      onToast("That does not look like a barcode");
+      return;
+    }
+    setLooking(true);
+    try {
+      // Scanning the next one is also how somebody says the last is done.
+      if (!(await save())) return;
+      const res = await fetch(`/api/pricebook/scan?code=${encodeURIComponent(trimmed)}`);
+      const d = (await res.json()) as { item?: Item | null; error?: string };
+      if (!res.ok) {
+        onToast(d.error || "Could not look that up");
+        return;
+      }
+      setLooked(trimmed);
+      setItem(d.item ?? null);
+      setAdded(false);
+      // Pre-filled with what it is now, so a price that is already right
+      // takes no typing to confirm and a wrong one is edited, not retyped.
+      setPrice(d.item ? String(d.item.retailPrice) : "");
+      setCost(d.item ? String(d.item.unitCost) : "");
+      setDescription(d.item?.description ?? "");
+      setDepartmentId(d.item?.departmentId ?? "");
+    } catch {
+      onToast("Could not look that up");
+    } finally {
+      setLooking(false);
+    }
+  };
+
+  /* Leaving the boxes saves, except by way of Clear. Which button is being
+     pressed is not in the blur on a phone or in Safari, so it is noted on
+     the way down. */
+  const clearing = useRef(false);
+  const settled = (e: React.FocusEvent<HTMLElement>) => {
+    if (clearing.current || e.currentTarget.contains(e.relatedTarget)) return;
+    void save();
+  };
 
   const margin =
     Number(price) > 0 ? ((Number(price) - Number(cost || 0)) / Number(price)) * 100 : null;
@@ -142,7 +167,16 @@ export function ScanPrice({
       <div className="card-head">
         <h3>Scan and price</h3>
         {looked && (
-          <button className="btn btn-sm btn-ghost" onClick={reset}>
+          <button
+            className="btn btn-sm btn-ghost"
+            onPointerDown={() => {
+              clearing.current = true;
+            }}
+            onClick={() => {
+              clearing.current = false;
+              reset();
+            }}
+          >
             Clear
           </button>
         )}
@@ -176,7 +210,7 @@ export function ScanPrice({
         </div>
 
         {looked && (
-          <div className="sp-result">
+          <div className="sp-result" data-autosave="" onBlur={settled}>
             <div className="sp-what">
               {item ? (
                 <>
@@ -188,7 +222,7 @@ export function ScanPrice({
               ) : (
                 <>
                   <span className="sp-name">Not in the price book</span>
-                  <span className="sp-meta">{looked} — saving adds it</span>
+                  <span className="sp-meta">{looked} — a price adds it</span>
                 </>
               )}
             </div>
@@ -205,7 +239,7 @@ export function ScanPrice({
                   placeholder="0.00"
                   onChange={(e) => setPrice(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && price !== "") void save();
+                    if (e.key === "Enter" && price !== "") void save().then((ok) => ok && reset());
                   }}
                 />
               </div>
@@ -223,7 +257,7 @@ export function ScanPrice({
                   onChange={(e) => setCost(e.target.value)}
                 />
               </div>
-              {!item && (
+              {(!item || added) && (
                 <>
                   <div className="form-field">
                     <label>Description</label>
@@ -249,8 +283,12 @@ export function ScanPrice({
             </div>
 
             <div className="sp-do">
-              <button className="btn btn-gold" disabled={saving || price === ""} onClick={() => void save()}>
-                {saving ? "Saving…" : item ? "Set the price" : "Add it at this price"}
+              <button
+                className="btn btn-gold"
+                disabled={saving || price === ""}
+                onClick={() => void save().then((ok) => ok && reset())}
+              >
+                {saving ? "Saving…" : pending ? "Save now" : "Next item"}
               </button>
               {margin !== null && (
                 <span className={`sp-margin${margin < 0 ? " bad" : ""}`}>

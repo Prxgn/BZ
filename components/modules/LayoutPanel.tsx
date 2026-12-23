@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createAutosaver, type SaveStatus } from "@/lib/autosave";
+import { sendSetting } from "@/lib/sendSetting";
+import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
 import {
   DEFAULT_LAYOUT,
   PANEL_BLURBS,
@@ -28,9 +31,7 @@ import {
  */
 export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
   const [blocks, setBlocks] = useState<Block[]>(DEFAULT_LAYOUT);
-  const [saved, setSaved] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   // The row to put the focus back on after a keyboard move, so arrowing a
@@ -46,7 +47,6 @@ export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
         if (!r.ok) return;
         const j = await r.json();
         const got = typeof j?.dailyLayout === "string" ? j.dailyLayout : null;
-        setSaved(got);
         setBlocks(parseLayout(got));
       } catch {
         /* an aborted load is the next one arriving, not a failure */
@@ -64,36 +64,28 @@ export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
     el?.focus();
   }, [blocks]);
 
-  const dirty = serializeLayout(blocks) !== serializeLayout(parseLayout(saved));
+  /* Every move saves itself. The pause is so that arrowing a panel down
+     four places is one save and not four. */
+  const [status, setStatus] = useState<SaveStatus>("saved");
+  const [saver] = useState(() =>
+    createAutosaver<string | null>({
+      delay: 700,
+      send: ([[, dailyLayout]]) => sendSetting({ dailyLayout }, onToast),
+      onChange: (s) => setStatus(s.status),
+    })
+  );
+  useFlushOnLeave([saver]);
+  useEffect(() => () => void saver.flush(), [saver]);
 
-  const save = useCallback(async () => {
-    setBusy(true);
-    try {
-      const body = isDefaultLayout(blocks) ? null : serializeLayout(blocks);
-      const r = await fetch("/api/store", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dailyLayout: body }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => null);
-        onToast(j?.error || "Could not save the layout");
-        return;
-      }
-      const j = await r.json();
-      const got = typeof j?.dailyLayout === "string" ? j.dailyLayout : null;
-      setSaved(got);
-      setBlocks(parseLayout(got));
-      onToast(got ? "Layout saved" : "Back to the standard layout");
-    } finally {
-      setBusy(false);
-    }
-  }, [blocks, onToast]);
+  const arrange = (next: Block[]) => {
+    setBlocks(next);
+    saver.set("layout", isDefaultLayout(next) ? null : serializeLayout(next));
+  };
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= blocks.length) return;
     refocus.current = blocks[from].id;
-    setBlocks((b) => moveBlock(b, from, to));
+    arrange(moveBlock(blocks, from, to));
   };
 
   if (loading) return <div className="empty-state">Loading…</div>;
@@ -102,7 +94,7 @@ export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
     <div className="card">
       <div className="card-head">
         <h3>Daily layout</h3>
-        <span className="row-value">{saved ? "Arranged" : "Standard"}</span>
+        <span className="row-value">{isDefaultLayout(blocks) ? "Standard" : "Arranged"}</span>
       </div>
       <div className="card-body">
         <p className="helper-inline">
@@ -162,7 +154,7 @@ export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
                 <input
                   type="checkbox"
                   checked={b.wide}
-                  onChange={(e) => setBlocks((x) => setWide(x, b.id, e.target.checked))}
+                  onChange={(e) => arrange(setWide(blocks, b.id, e.target.checked))}
                 />
                 Wide
               </label>
@@ -184,20 +176,26 @@ export function LayoutPanel({ onToast }: { onToast: (m: string) => void }) {
         </div>
 
         <div className="action-bar">
-          <button className="btn btn-primary" disabled={!dirty || busy} onClick={save}>
-            {busy ? "Saving…" : dirty ? "Save layout" : "Saved"}
-          </button>
           <button
             className="btn btn-ghost"
-            disabled={busy || isDefaultLayout(blocks)}
-            onClick={() => setBlocks(DEFAULT_LAYOUT)}
+            disabled={isDefaultLayout(blocks)}
+            onClick={() => arrange(DEFAULT_LAYOUT)}
           >
             Reset to standard
           </button>
+          <span className="save-note" role="status">
+            {status === "saving"
+              ? "Saving…"
+              : status === "offline"
+                ? "No connection. This saves when it comes back."
+                : status === "refused"
+                  ? "That didn't save."
+                  : "Changes save by themselves."}
+          </span>
         </div>
         <p className="footer-note">
           Nothing here changes a figure. If an arrangement ever looks wrong, Reset puts the panels back the way the app
-          ships and saves that — no panel can be lost by arranging them.
+          ships — no panel can be lost by arranging them.
         </p>
       </div>
     </div>

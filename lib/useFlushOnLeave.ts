@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import type { SaveState } from "./autosave";
+import type { SaveStatus } from "./autosave";
 
 /** Send what is held when the page goes away or the connection comes back. */
-export function useFlushOnLeave(savers: { flush(): Promise<void>; state(): SaveState<unknown> }[]) {
+export function useFlushOnLeave(savers: { flush(): Promise<void>; state(): { status: SaveStatus } }[]) {
   useEffect(() => {
     const flush = () => savers.forEach((s) => void s.flush());
     const onHidden = () => {

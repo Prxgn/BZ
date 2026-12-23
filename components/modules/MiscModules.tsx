@@ -1,35 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CrudPanel, Tiles, money, todayStr, useCollection, type Row } from "./common";
+import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import { LOTTERY_STATES } from "@/lib/lottery/types";
+import { RecordBar, useRecordForm } from "../useRecordForm";
 
 /* ---------------------------------------------------------
    Bank — pending in/out, cleared by ticking a row.
 --------------------------------------------------------- */
 export function BankModule({ onToast }: { onToast: (m: string) => void }) {
-  const { rows, loading, create, update, remove } = useCollection("/api/bank/transactions", onToast);
+  const { rows, loading, update, remove, reload } = useCollection("/api/bank/transactions", onToast);
   const { rows: banks } = useCollection("/api/setup/banks", onToast);
-  const [draft, setDraft] = useState<Record<string, unknown>>({ date: todayStr(), kind: "debit" });
-  const [busy, setBusy] = useState(false);
+  const rec = useRecordForm<Record<string, string>>({
+    form: "bank",
+    endpoint: "/api/bank/transactions",
+    empty: () => ({ date: todayStr(), kind: "debit" }),
+    missing: (v) => (!v.name?.trim() ? "a name" : !Number(v.amount) ? "an amount" : !v.date ? "a date" : null),
+    toBody: (v) => v,
+    onFiled: () => void reload(),
+    onToast,
+  });
+  const draft = rec.value;
+  const set = (patch: Record<string, string>) => rec.setValue((d) => ({ ...d, ...patch }));
 
   const pending = rows.filter((r) => !r.cleared);
   const credits = pending.filter((r) => r.kind === "credit").reduce((s, r) => s + Number(r.amount), 0);
   const debits = pending.filter((r) => r.kind === "debit").reduce((s, r) => s + Number(r.amount), 0);
-
-  async function add() {
-    if (!draft.name) {
-      onToast("Give the transaction a name");
-      return;
-    }
-    setBusy(true);
-    const okSaved = await create(draft);
-    setBusy(false);
-    if (okSaved) {
-      setDraft({ date: todayStr(), kind: "debit" });
-      onToast("Transaction added");
-    }
-  }
 
   return (
     <>
@@ -66,7 +62,7 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
                       <td>{String(r.date).slice(5)}</td>
                       <td>{String(r.name)}</td>
                       <td>{String(r.kind)}</td>
@@ -80,11 +76,15 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
                           }
                         />
                       </td>
-                      <td>
-                        <button className="rowbtn" onClick={() => remove(r.id)} title="Delete">
-                          &times;
-                        </button>
-                      </td>
+                      <RowActs
+                        onEdit={() =>
+                          rec.open(
+                            r.id,
+                            Object.fromEntries(["date", "name", "amount", "kind", "bankId"].map((k) => [k, String(r[k] ?? "")]))
+                          )
+                        }
+                        onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
+                      />
                     </tr>
                   ))}
                 </tbody>
@@ -97,11 +97,11 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
           <div className="field-grid">
             <div className="form-field">
               <label>Date</label>
-              <input type="date" value={String(draft.date ?? "")} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+              <input type="date" value={String(draft.date ?? "")} onChange={(e) => set({ date: e.target.value })} />
             </div>
             <div className="form-field">
               <label>Name</label>
-              <input value={String(draft.name ?? "")} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              <input value={String(draft.name ?? "")} onChange={(e) => set({ name: e.target.value })} />
             </div>
             <div className="form-field">
               <label>Amount</label>
@@ -109,12 +109,12 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
                 type="number"
                 step="0.01"
                 value={String(draft.amount ?? "")}
-                onChange={(e) => setDraft({ ...draft, amount: e.target.value })}
+                onChange={(e) => set({ amount: e.target.value })}
               />
             </div>
             <div className="form-field">
               <label>Type</label>
-              <select value={String(draft.kind ?? "debit")} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+              <select value={String(draft.kind ?? "debit")} onChange={(e) => set({ kind: e.target.value })}>
                 <option value="debit">Money out</option>
                 <option value="credit">Money in</option>
               </select>
@@ -122,7 +122,7 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
             {banks.length > 0 && (
               <div className="form-field">
                 <label>Bank</label>
-                <select value={String(draft.bankId ?? "")} onChange={(e) => setDraft({ ...draft, bankId: e.target.value })}>
+                <select value={String(draft.bankId ?? "")} onChange={(e) => set({ bankId: e.target.value })}>
                   <option value="">—</option>
                   {banks.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -133,9 +133,7 @@ export function BankModule({ onToast }: { onToast: (m: string) => void }) {
               </div>
             )}
           </div>
-          <button className="btn btn-primary btn-sm" disabled={busy} onClick={add}>
-            {busy ? "Saving…" : "Add transaction"}
-          </button>
+          <RecordBar rec={rec} what="transaction" />
         </div>
       </div>
     </>
@@ -178,6 +176,7 @@ export function DocumentsModule({ onToast }: { onToast: (m: string) => void }) {
         endpoint="/api/documents"
         onToast={onToast}
         emptyText="No documents tracked yet. Add licenses and permits so renewals don't get missed."
+        defaults={{ category: "license" }}
         fields={[
           { key: "name", label: "Name", placeholder: "Tobacco license" },
           {
@@ -229,6 +228,7 @@ export function ScanDataModule({ onToast }: { onToast: (m: string) => void }) {
         onToast={onToast}
         emptyText="No submissions tracked yet. Record each week's scan-data file and rebate."
         defaults={{ submitted: false }}
+        required={["weekStart", "program"]}
         fields={[
           { key: "weekStart", label: "Week starting", type: "date" },
           { key: "program", label: "Program", placeholder: "Manufacturer or program name" },

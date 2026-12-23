@@ -9,7 +9,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { canSeeModule } from "@/lib/auth/policy";
 import { LockedModule } from "../modules/LockedModule";
 import { useLotteryStore } from "@/lib/lottery/store";
-import { DraftScope } from "../useDraft";
+import { DraftScope, useResumeRecords } from "../useRecordForm";
 import { useSettleFields } from "../useSettleFields";
 import { logout } from "@/lib/lottery/client";
 import { PosModule } from "../pos/PosModule";
@@ -160,6 +160,7 @@ export function AppShell({
 
   const lotteryStore = useLotteryStore(initialData, showToast);
   useSettleFields();
+  useResumeRecords(`${initialData.storeId}.${userEmail}`);
 
   // Layout is a per-person preference, not a store setting — two people
   // sharing one login can still each get the view they prefer.
