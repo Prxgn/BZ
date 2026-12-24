@@ -10,15 +10,15 @@ const DEPARTMENT_ON_A_LINE = {
   code: true,
   countsToDay: true,
   negative: true,
+  sortOrder: true,
 } as const;
 
 /** A store's close-out lines, each with its department's name, number and
     tax class. The one way they are read, so no screen can miss the class.
 
-    Sales lines come back in the register's own department order, because
-    the person filling them in is going down a terminal report printed in
-    that order. The other sections keep the order the store arranged them
-    in — there is no printout behind them. */
+    Sales lines come back in the order the store put them in, which the
+    department owns so that the close-out, Setup and Purchases cannot
+    disagree about it. The other sections keep the line's own order. */
 export async function sheetLinesFor(storeId: string) {
   const rows = await prisma.daySheetLine.findMany({
     where: { storeId },
@@ -26,7 +26,10 @@ export async function sheetLinesFor(storeId: string) {
     include: { department: { select: DEPARTMENT_ON_A_LINE } },
   });
   const lines = rows.map(resolveSheetLine);
-  const sales = orderDepartments(lines.filter((l) => l.section === "SALES"));
+  /* Sales lines come back in the order the store arranged them in, which
+     the department owns. `order` rather than `sortOrder` because the line
+     has one of its own and the department's is the one that counts. */
+  const sales = orderDepartments(lines.filter((l) => l.section === "SALES").map((l) => ({ ...l, sortOrder: l.order })));
   return [...sales, ...lines.filter((l) => l.section !== "SALES")];
 }
 

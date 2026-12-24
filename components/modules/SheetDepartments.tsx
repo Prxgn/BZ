@@ -1,16 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TAX_CLASSES, type TaxClass } from "@/lib/tax/rates";
 import { departmentKey } from "@/lib/modules/daySheet";
-import { CODE_MAX, cleanDepartmentCode, departmentCode } from "@/lib/modules/departments";
+import { departmentCode, moveInOrder } from "@/lib/modules/departments";
 
-// Changing which departments the close-out has.
+// Changing which departments the close-out has, and what order they come in.
 //
-// The department here is the one in Setup, not a copy of it: a name or a tax
-// class changed on either screen is changed on both. A department only Daily
-// knew about could never be given a class, and was taxed at the full rate
-// whatever it sold.
+// The department here is the one in Setup, not a copy of it. What that means
+// is divided deliberately: ARRANGING them is this screen's job, because this
+// is the screen somebody is looking at while they key a day and think "those
+// two are the wrong way round". DEFINING them — the tax class, the register
+// number, the margin — is Setup's, because it is set once and lived with,
+// and having it in two places made this panel a wall of dropdowns above the
+// only figures anybody came here to type.
 
 export interface SheetDepartment {
   id: string;
@@ -53,12 +56,41 @@ export function SheetDepartments({
   onRemove: (id: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [cls, setCls] = useState<TaxClass>("STANDARD");
   const [busy, setBusy] = useState(false);
+  /* The row being dragged, by index. Held here rather than leaning on the
+     drag event's own data, which Safari will not read during dragover —
+     so the row under the cursor could never be worked out at the moment
+     it mattered. */
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+
+  /* A line that was never a department cannot be given a class, because
+     the one place classes are set lists departments. So opening this panel
+     brings them in. Once per mount, and the server is idempotent anyway. */
+  const adopted = useRef(false);
+  const orphans = lines.filter((l) => !l.departmentId).length;
+  useEffect(() => {
+    if (adopted.current || orphans === 0) return;
+    adopted.current = true;
+    void onChange("POST", { adopt: true });
+  }, [orphans, onChange]);
 
   const shown = new Set(lines.map((l) => l.departmentId));
   const offered = departments.filter((d) => !shown.has(d.id));
+
+  /* The list as it should now read. Sent whole rather than as "move this
+     one up": a drag is a dozen small moves, and one of them going missing
+     leaves the order silently wrong on one device and not the other. */
+  async function saveOrder(next: DepartmentLine[]) {
+    setBusy(true);
+    await onChange("PATCH", { order: next.map((l) => l.id) });
+    setBusy(false);
+  }
+
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= lines.length) return;
+    void saveOrder(moveInOrder(lines, from, to));
+  };
 
   async function add(body: Record<string, unknown>) {
     setBusy(true);
@@ -69,10 +101,39 @@ export function SheetDepartments({
 
   return (
     <div className="cs-depts">
-      {lines.map((l) => (
+      {lines.length > 1 && (
+        <p className="cs-dept-hint">
+          Drag a row by its handle to put the list in your own order, or use the arrows. The close-out, Setup and
+          Purchases all follow it.
+        </p>
+      )}
+
+      {lines.map((l, i) => (
         // Keyed on the name, so a refused or a cleaned-up one shows what is
         // really stored.
-        <Row key={`${l.id}-${l.name}`} line={l} onChange={onChange} onRemove={() => onRemove(l.id)} />
+        <Row
+          key={`${l.id}-${l.name}`}
+          line={l}
+          index={i}
+          count={lines.length}
+          busy={busy}
+          dragging={dragging === i}
+          over={over === i && dragging !== null && dragging !== i}
+          onChange={onChange}
+          onRemove={() => onRemove(l.id)}
+          onMove={move}
+          onDragStart={() => setDragging(i)}
+          onDragOver={() => setOver(i)}
+          onDrop={() => {
+            if (dragging !== null) move(dragging, i);
+            setDragging(null);
+            setOver(null);
+          }}
+          onDragEnd={() => {
+            setDragging(null);
+            setOver(null);
+          }}
+        />
       ))}
 
       <form
@@ -80,38 +141,24 @@ export function SheetDepartments({
         onSubmit={async (e) => {
           e.preventDefault();
           if (!name.trim() || busy) return;
-          if (await add({ name, code, taxClass: cls })) {
-            setName("");
-            setCode("");
-          }
+          if (await add({ name, taxClass: "STANDARD" })) setName("");
         }}
       >
-        {/* The number first, because that is the order it is read off the
-            printout — the register says "104 TOBACCO", not the other way
-            round, and a form that asks in the other order makes somebody
-            hold a number in their head while they type a word. */}
         <input
           type="text"
-          className="cs-dept-code"
-          value={code}
-          maxLength={CODE_MAX}
-          inputMode="numeric"
-          placeholder="No."
-          aria-label="Register number for the new department"
-          onChange={(e) => setCode(cleanDepartmentCode(e.target.value))}
-        />
-        <input
-          type="text"
+          className="cs-dept-name"
           value={name}
           maxLength={60}
           placeholder="New department"
           aria-label="New department name"
           onChange={(e) => setName(e.target.value)}
         />
-        <ClassSelect value={cls} label="Tax class for the new department" onPick={setCls} />
         <button type="submit" className="btn btn-sm btn-gold" disabled={busy || !name.trim()}>
           Add
         </button>
+        {/* It arrives taxed at the standard rate, which is what most things
+            are. Anything else is a decision, and decisions are in Setup. */}
+        <span className="cs-dept-note">Taxed as Standard until Setup says otherwise</span>
       </form>
 
       {offered.length > 0 && (
@@ -131,15 +178,6 @@ export function SheetDepartments({
         </div>
       )}
       <ul className="cs-dept-key">
-        {TAX_CLASSES.map((c) => (
-          <li key={c.value}>
-            <strong>{c.label}</strong> {c.hint}
-          </li>
-        ))}
-        <li>
-          <strong>No.</strong> the register&apos;s own department number, so the terminal report can be keyed down the
-          page
-        </li>
         <li>
           <strong>Counted here</strong> off for fuel and lottery, which this app already counts from their own screens.
           Still typed and still reported — just not added to the day twice
@@ -147,14 +185,45 @@ export function SheetDepartments({
         <li>
           <strong>Paidout</strong> a department that subtracts from sales rather than adding to them
         </li>
+        <li>
+          <strong>Tax class, register number and margin</strong> are in <strong>Setup &rsaquo; Departments</strong>.
+          They are set once and lived with; this screen is for the order and what is on the sheet
+        </li>
       </ul>
     </div>
   );
 }
 
-function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: ChangeDepartments; onRemove: () => void }) {
+function Row({
+  line,
+  index,
+  count,
+  busy,
+  dragging,
+  over,
+  onChange,
+  onRemove,
+  onMove,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: {
+  line: DepartmentLine;
+  index: number;
+  count: number;
+  busy: boolean;
+  dragging: boolean;
+  over: boolean;
+  onChange: ChangeDepartments;
+  onRemove: () => void;
+  onMove: (from: number, to: number) => void;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
+}) {
   const [name, setName] = useState(line.name);
-  const [code, setCode] = useState(line.code);
 
   async function rename() {
     const next = name.trim();
@@ -163,28 +232,67 @@ function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: Cha
     if (!(await onChange("PATCH", { lineId: line.id, name: next }))) setName(line.name);
   }
 
-  async function renumber() {
-    const next = cleanDepartmentCode(code);
-    if (next === line.code) return setCode(line.code);
-    if (!(await onChange("PATCH", { lineId: line.id, code: next }))) setCode(line.code);
-  }
-
   return (
-    <div className="cs-dept" data-dept={departmentKey(line.name)}>
+    <div
+      className={`cs-dept${dragging ? " dragging" : ""}${over ? " over" : ""}`}
+      data-dept={departmentKey(line.name)}
+      /* Only the handle starts a drag. The row is full of text boxes, and
+         a draggable row makes selecting a word in one of them impossible —
+         the browser picks up the row instead of the text. */
+      draggable={false}
+      onDragOver={(e) => {
+        e.preventDefault();
+        onDragOver();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop();
+      }}
+    >
+      {/* Drag for a mouse, arrows for everything else. A phone gets no
+          HTML5 drag events at all, and this screen is used on one. */}
+      <span className="cs-dept-grip">
+        <span
+          className="cs-grip"
+          draggable
+          role="button"
+          tabIndex={-1}
+          aria-label={`Drag ${line.name} to reorder`}
+          title="Drag to reorder"
+          onDragStart={(e) => {
+            // Firefox starts no drag at all without something on it.
+            e.dataTransfer.setData("text/plain", line.id);
+            e.dataTransfer.effectAllowed = "move";
+            onDragStart();
+          }}
+          onDragEnd={onDragEnd}
+        >
+          ⠿
+        </span>
+        <button
+          className="cs-nudge"
+          disabled={busy || index === 0}
+          aria-label={`Move ${line.name} up`}
+          onClick={() => onMove(index, index - 1)}
+        >
+          ▲
+        </button>
+        <button
+          className="cs-nudge"
+          disabled={busy || index === count - 1}
+          aria-label={`Move ${line.name} down`}
+          onClick={() => onMove(index, index + 1)}
+        >
+          ▼
+        </button>
+      </span>
+      {/* Shown, not typed. The number identifies the row against the
+          printout; changing it is a definition, and definitions are in
+          Setup along with the class and the margin. */}
+      {departmentCode(line.code) && <em className="cs-deptno">{departmentCode(line.code)}</em>}
       <input
         type="text"
-        className="cs-dept-code"
-        value={code}
-        maxLength={CODE_MAX}
-        inputMode="numeric"
-        placeholder="No."
-        aria-label={`Register number of ${line.name}`}
-        onChange={(e) => setCode(cleanDepartmentCode(e.target.value))}
-        onBlur={() => void renumber()}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      />
-      <input
-        type="text"
+        className="cs-dept-name"
         value={name}
         maxLength={60}
         aria-label={`Name of ${line.name}`}
@@ -192,12 +300,17 @@ function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: Cha
         onBlur={() => void rename()}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
-      <ClassSelect
-        value={line.departmentId ? line.taxClass : null}
-        label={`Tax class of ${line.name}`}
-        unpicked={line.taxable ? "Pick a class (taxed)" : "Pick a class (not taxed)"}
-        onPick={(taxClass) => void onChange("PATCH", { lineId: line.id, taxClass })}
-      />
+      {/* What it is taxed as, said and not asked. Changing it changes every
+          day already closed against this department, which is not a thing
+          to do by brushing a dropdown on the screen where the day is
+          typed. */}
+      <span className="cs-dept-class" title="Change this in Setup › Departments">
+        {classLabel(line.taxClass)}
+      </span>
+      {/* The flags and Remove travel together: wrapped in one box they
+          either all fit beside the name or all drop to a second line, and
+          Remove never ends up stranded on a line of its own. */}
+      <span className="cs-dept-acts">
       {/* Two toggles rather than two more dropdowns. Both are the exception
           rather than the rule — most departments count and most add — so
           they read as flags that are off, which is what they are. */}
@@ -220,6 +333,7 @@ function Row({ line, onChange, onRemove }: { line: DepartmentLine; onChange: Cha
       <button className="btn btn-sm btn-ghost" aria-label={`Remove ${line.name}`} onClick={onRemove}>
         Remove
       </button>
+      </span>
     </div>
   );
 }
@@ -245,35 +359,4 @@ function Flag({
   );
 }
 
-function ClassSelect({
-  value,
-  label,
-  unpicked,
-  onPick,
-}: {
-  value: TaxClass | null;
-  label: string;
-  /** What to say of a line nobody has picked a class for. */
-  unpicked?: string;
-  onPick: (c: TaxClass) => void;
-}) {
-  return (
-    <select
-      value={value ?? ""}
-      aria-label={label}
-      className={value ? "" : "unpicked"}
-      onChange={(e) => onPick(e.target.value as TaxClass)}
-    >
-      {value === null && (
-        <option value="" disabled>
-          {unpicked}
-        </option>
-      )}
-      {TAX_CLASSES.map((c) => (
-        <option key={c.value} value={c.value}>
-          {c.label}
-        </option>
-      ))}
-    </select>
-  );
-}
+

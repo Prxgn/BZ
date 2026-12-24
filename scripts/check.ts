@@ -50,7 +50,7 @@ import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import {
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
 } from "../lib/modules/daySheet";
-import { CODE_MAX, cleanDepartmentCode, compareDepartments, orderDepartments } from "../lib/modules/departments";
+import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
 import { actingStore } from "../lib/auth/acting";
 import { DEFAULT_LAYOUT, isDefaultLayout, moveBlock, PANEL_IDS, parseLayout, serializeLayout, setWide } from "../lib/modules/layout";
 import { formatsFor, MIN_GUESS_DIGITS, newGateState, offerFrame, pickCamera, pickNativeFormats, REPEAT_MS, scanSupport, SCAN_ANGLES } from "../lib/lottery/scan/camera";
@@ -2083,25 +2083,47 @@ section("The close-out sheet");
      that prints 001 and 1 means two departments; sorted as text that chart
      reads 1, 101, 11, 12, 201.
   ----------------------------------------------------- */
+  /* Nobody has arranged this one, so the printout decides it. */
   const chart = [
-    { code: "101", name: "Taxable Sales", sortOrder: 5 },
-    { code: "11", name: "Lottery", sortOrder: 1 },
-    { code: "201", name: "Vape", sortOrder: 9 },
+    { code: "101", name: "Taxable Sales", sortOrder: 0 },
+    { code: "11", name: "Lottery", sortOrder: 0 },
+    { code: "201", name: "Vape", sortOrder: 0 },
     { code: "1", name: "Fuel", sortOrder: 0 },
-    { code: "", name: "Kratom", sortOrder: 2 },
-    { code: "12", name: "Scratch Off", sortOrder: 3 },
+    { code: "", name: "Kratom", sortOrder: 0 },
+    { code: "12", name: "Scratch Off", sortOrder: 0 },
   ];
-  eq("departments come back in the register's number order",
+  eq("an unarranged chart falls into the register's number order",
      orderDepartments(chart).map((d) => d.code), ["1", "11", "12", "101", "201", ""]);
   eq("which is not the order sorting those numbers as text gives",
      [...chart].sort((a, b) => a.code.localeCompare(b.code)).map((d) => d.code),
      ["", "1", "101", "11", "12", "201"]);
   eq("a store's own unnumbered department comes after the printout's",
      orderDepartments(chart).at(-1)?.name, "Kratom");
-  eq("and two sharing a number keep the order the store put them in",
+
+  /* -----------------------------------------------------
+     But the store's own order wins.
+
+     The first cut had the number decide, always. That is right about the
+     DEFAULT and wrong as a rule: it made the list unchangeable from the
+     screen, and it silently stopped Setup's Sort order field doing
+     anything at all to a department that had a number. A chart somebody
+     has arranged to suit their own counter beats one the till prints.
+  ----------------------------------------------------- */
+  eq("a chart somebody has arranged beats the one the till prints",
      orderDepartments([
-       { code: "201", name: "Wireless", sortOrder: 4 },
-       { code: "201", name: "Incense", sortOrder: 2 },
+       { code: "201", name: "Vape", sortOrder: 10 },
+       { code: "1", name: "Fuel", sortOrder: 20 },
+       { code: "101", name: "Taxable Sales", sortOrder: 30 },
+     ]).map((d) => d.name), ["Vape", "Fuel", "Taxable Sales"]);
+  eq("an unnumbered department can be put first",
+     orderDepartments([
+       { code: "", name: "Kratom", sortOrder: 10 },
+       { code: "1", name: "Fuel", sortOrder: 20 },
+     ]).map((d) => d.name), ["Kratom", "Fuel"]);
+  eq("and two sharing a place fall back to the number",
+     orderDepartments([
+       { code: "201", name: "Wireless", sortOrder: 10 },
+       { code: "12", name: "Incense", sortOrder: 10 },
      ]).map((d) => d.name), ["Incense", "Wireless"]);
   eq("letters where a store does not use numbers still sort together",
      orderDepartments([{ code: "B2", name: "b", sortOrder: 0 }, { code: "A1", name: "a", sortOrder: 0 }])
@@ -2113,6 +2135,31 @@ section("The close-out sheet");
     eq("ordering leaves the list it was handed alone", chart.map((d) => d.code), was);
   }
   eq("one department is never before itself", compareDepartments(chart[0], chart[0]), 0);
+
+  /* One tap back to the printout, for a chart that has been dragged into
+     a mess. A starting point, not the rule. */
+  eq("register-number order can be asked for, whatever the list is in now",
+     orderFromCodes([
+       { code: "201", name: "Vape", sortOrder: 10 },
+       { code: "1", name: "Fuel", sortOrder: 20 },
+       { code: "", name: "Kratom", sortOrder: 5 },
+       { code: "101", name: "Taxable", sortOrder: 30 },
+     ]).map((d) => d.name), ["Fuel", "Taxable", "Vape", "Kratom"]);
+  eq("and it leaves the list it was handed alone",
+     (() => { const l = [{ code: "9", name: "b", sortOrder: 0 }, { code: "1", name: "a", sortOrder: 0 }];
+              orderFromCodes(l); return l.map((d) => d.name); })(), ["b", "a"]);
+
+  /* Moving one row. The ends are where this goes wrong: first row up and
+     last row down have to be the list unchanged, not a dropped row. */
+  const five = ["a", "b", "c", "d", "e"];
+  eq("a row moves down one", moveInOrder(five, 1, 2), ["a", "c", "b", "d", "e"]);
+  eq("and up one", moveInOrder(five, 3, 1), ["a", "d", "b", "c", "e"]);
+  eq("the first row cannot go above the top", moveInOrder(five, 0, -1), five);
+  eq("nor the last below the bottom", moveInOrder(five, 4, 5), five);
+  eq("a row dragged across the list keeps everything else in order",
+     moveInOrder(five, 0, 4), ["b", "c", "d", "e", "a"]);
+  eq("moving a row nowhere changes nothing", moveInOrder(five, 2, 2), five);
+  eq("and none of that touches the list it was given", five, ["a", "b", "c", "d", "e"]);
 
   eq("a number keeps its leading zeros, because a register prints 001 and 1 as two departments",
      [cleanDepartmentCode("001"), cleanDepartmentCode("1")], ["001", "1"]);
@@ -2172,11 +2219,115 @@ section("The close-out sheet");
   eq("and is counted here, because here is the only place it is",
      resolveSheetLine({ ...line("SALES"), name: "Kratom", department: null }).counts, true);
 
+  const deptRoute2 = readFileSync("app/api/daysheet/departments/route.ts", "utf8");
   const setupDepts = readFileSync("app/api/setup/departments/route.ts", "utf8");
   eq("Setup serves the chart in register order, which Postgres cannot sort text into",
      /orderDepartments\(/.test(setupDepts), true);
   const buy = readFileSync("components/modules/DailyModule.tsx", "utf8");
   eq("Purchases lists the chart in that same order", /compareDepartments\(/.test(buy), true);
+
+  /* -----------------------------------------------------
+     Changing the order from the screen.
+
+     There was no way to. The number decided, Setup's Sort order field was
+     ignored for anything that had one, and the list could not be moved.
+  ----------------------------------------------------- */
+  const deptUi = readFileSync("components/modules/SheetDepartments.tsx", "utf8");
+  eq("a department can be dragged into place", /draggable\b/.test(deptUi), true);
+  /* Only the handle drags. A draggable row is full of text boxes that
+     then cannot have a word selected in them — the browser picks up the
+     row instead of the text. */
+  {
+    /* The row itself must say draggable={false} and the grip must say
+       draggable. Asserted as two facts in order rather than as one regex
+       over a span of characters, which a tidy-up of the JSX would break
+       without anything being wrong. */
+    const row = deptUi.indexOf("draggable={false}");
+    const grip = deptUi.indexOf('className="cs-grip"');
+    eq("the row itself is not draggable, so its boxes stay selectable", row > 0, true);
+    eq("and the handle, which is, comes after it", grip > row, true);
+  }
+  /* A phone fires no HTML5 drag events at all, and half of this app is
+     used on one. The arrows are not a nicety there, they are the feature. */
+  eq("and there are arrows, because a phone has no drag events",
+     /cs-nudge[\s\S]*?onMove\(index, index - 1\)/.test(deptUi), true);
+  /* Deliberately NOT on this screen: the class, the register number and
+     the margin. They are definitions — set once and lived with — and
+     having them here made the panel a wall of dropdowns above the only
+     figures anybody opened the day to type. Changing a class also changes
+     every day already closed against that department, which is not
+     something to do by brushing a select on the screen where the day is
+     keyed. */
+  eq("the tax class is shown on the row, not asked for", /cs-dept-class/.test(deptUi), true);
+  eq("so there is no class dropdown left on the close-out", /ClassSelect/.test(deptUi), false);
+  eq("and no register number to type here either", /cleanDepartmentCode/.test(deptUi), false);
+  const setupUi = readFileSync("components/modules/SetupModule.tsx", "utf8");
+  eq("Setup is where a class is picked", /key: "taxClass"/.test(setupUi), true);
+  eq("and where the register number is typed", /key: "code"/.test(setupUi), true);
+
+  /* Setup lists departments, so a sheet line that was never made one
+     could be given a class nowhere at all. Opening the editor brings them
+     in — linked to a department of the same name where Setup already has
+     one, because two Tobaccos is the drift this all set out to end. */
+  eq("opening the editor brings a line that is not a department into Setup",
+     /adopt: true/.test(deptUi), true);
+  eq("the server does that, idempotently, on a POST and never on a read",
+     /body\?\.adopt === true/.test(deptRoute2) && /departmentId: null/.test(deptRoute2), true);
+  eq("and links to a namesake rather than making a second one",
+     /byKey\.get\(key\)/.test(deptRoute2), true);
+  /* The part that touches ten stores' closed books. A line with no
+     department was taxed by its own flag: taxed meant the standard rate,
+     not taxed meant exempt. The department it is given has to start from
+     exactly that, or adopting would silently retax every day already
+     closed. The route derives it the same way resolveSheetLine does. */
+  eq("adoption starts a department from the tax the line already had",
+     /line\.taxable \? "STANDARD" : "EXEMPT"/.test(deptRoute2), true);
+  {
+    const before = resolveSheetLine({ ...line("SALES", { taxable: true }), name: "Grocery", department: null });
+    const after = resolveSheetLine({
+      ...line("SALES", { taxable: true }),
+      name: "Grocery",
+      department: { name: "Grocery", taxClass: "STANDARD" },
+    });
+    eq("so a day closed before it is taxed the same after", [before.taxClass, after.taxClass], ["STANDARD", "STANDARD"]);
+    const wasExempt = resolveSheetLine({ ...line("SALES", { taxable: false }), name: "Food", department: null });
+    const nowExempt = resolveSheetLine({
+      ...line("SALES", { taxable: false }),
+      name: "Food",
+      department: { name: "Food", taxClass: "EXEMPT" },
+    });
+    eq("and an untaxed one stays untaxed", [wasExempt.taxClass, nowExempt.taxClass], ["EXEMPT", "EXEMPT"]);
+  }
+
+  /* The whole list is sent, not "move this one up". A drag is a dozen
+     small moves and a dropped one leaves the order silently wrong on one
+     device and not the other. */
+  eq("the new order is sent whole", /order: next\.map\(\(l\) => l\.id\)/.test(deptUi), true);
+  eq("the server takes a whole list", /Array\.isArray\(body\?\.order\)/.test(deptRoute2), true);
+  eq("and refuses one that is missing a line, has a duplicate, or names a stranger",
+     /seen\.size !== lineIds\.length \|\| lineIds\.some\(\(id\) => !known\.has\(id\)\) \|\| seen\.size !== lines\.length/.test(deptRoute2), true);
+  // Scoped to this store, so an id from another one is simply not in the map.
+  eq("the lines it checks against are this store's only",
+     /daySheetLine\.findMany\(\{\s*where: \{ storeId, section: "SALES", active: true \}/.test(deptRoute2), true);
+  /* Written to the DEPARTMENT, which is the one row the close-out, Setup
+     and Purchases all read. Two sort orders for one thing is two lists
+     that drift apart. */
+  eq("the order is written where all three screens read it",
+     /tx\.department\.update\(\{ where: \{ id: departmentId \}, data: \{ sortOrder: order \} \}\)/.test(deptRoute2), true);
+  eq("spaced out, so the next drag has somewhere to land", /\(i \+ 1\) \* 10/.test(deptRoute2), true);
+  /* Numbering only the sheet's departments left every other one sitting
+     at whatever it had — usually 0 — so one drag on Daily sent every
+     department NOT on the close-out to the top of Purchases. */
+  eq("and every other department is renumbered too, so Purchases does not scramble",
+     /notIn: onSheet[\s\S]*?\(lineIds\.length \+ i \+ 1\) \* 10/.test(deptRoute2), true);
+  /* In the order every screen shows them, not the order Postgres can sort
+     a text column in — the rest of the chart turning alphabetical is a
+     second surprise on top of the one that fixes. */
+  eq("the rest keep register-number order rather than going alphabetical",
+     /orderDepartments\(\s*await tx\.department\.findMany/.test(deptRoute2), true);
+  const sheetLines = readFileSync("lib/modules/sheetLines.ts", "utf8");
+  eq("and the close-out reads the department's order, not the line's own",
+     /sortOrder: l\.order/.test(sheetLines), true);
   eq("and says what the day has bought into each department", /boughtToday/.test(buy), true);
   const deptSql = readFileSync("prisma/migrations/20261223130000_department_code_and_groups/migration.sql", "utf8");
   for (const col of ["code", "countsToDay", "negative"]) {

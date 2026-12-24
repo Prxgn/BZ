@@ -3033,17 +3033,59 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* Editing the departments: a name, a tax class, and a way out. The figures'
    column is given up while this is open, because none are being typed. */
+/* Wraps rather than squeezes.
+
+   As a rigid grid this row lived in a column about 330px wide and clipped
+   every name to "Groc", "Bev", "Tob" — which is the one thing on the row
+   you have to be able to read. Flex lets the flags and Remove drop to a
+   second line instead, and the name keeps its width. */
 .cs-dept{
-  display:grid;
-  grid-template-columns:52px minmax(0,1fr) minmax(0,150px) auto auto auto;
-  gap:6px;align-items:center;padding:3px 0;
+  display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;
+  border-top:2px solid transparent;border-bottom:2px solid transparent;
 }
+.cs-dept > *{flex:none;}
+.cs-dept-code{flex:0 0 46px !important;}
+/* The name, which gets whatever is going and never less than legible. */
+.cs-dept-name{flex:1 1 130px !important;min-width:110px;}
+.cs-dept select{flex:1 1 140px !important;min-width:118px;}
+/* Flags and Remove as one block, so they wrap together and Remove is
+   never left alone on a line. */
+.cs-dept-acts{display:flex;flex-wrap:nowrap;gap:5px;align-items:center;flex:1 1 auto;min-width:0;}
+.cs-dept.dragging{opacity:.45;}
+/* Where it will land. A line rather than a filled row: the row under the
+   cursor is still a real row and must stay readable. */
+.cs-dept.over{border-top-color:var(--gold);}
+
+/* Drag for a mouse, arrows for a phone — which gets no HTML5 drag events
+   at all, and is where half of this app is used. */
+.cs-dept-grip{display:inline-flex;align-items:center;gap:1px;}
+.cs-grip{
+  cursor:grab;user-select:none;padding:0 2px;
+  font-size:13px;line-height:1;color:var(--ink-soft);
+}
+.cs-grip:active{cursor:grabbing;}
+.cs-nudge{
+  border:none;background:none;cursor:pointer;padding:0 1px;
+  font-size:8px;line-height:1;color:var(--ink-soft);
+}
+.cs-nudge:hover:not(:disabled){color:var(--gold-ink);}
+.cs-nudge:disabled{opacity:.25;cursor:default;}
+.cs-dept-hint{margin:0 0 7px;font-size:11.5px;line-height:1.5;color:var(--ink-soft);}
+/* Said, not asked. The class and the number are definitions and live in
+   Setup; this screen arranges the list. */
+.cs-dept-class{
+  font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--ink-soft);white-space:nowrap;
+}
+.cs-dept-note{font-size:11px;color:var(--ink-soft);flex:1 1 100%;}
 /* The register's number, in figures, at the width of four of them. */
 .cs-dept-code{font-family:var(--mono);text-align:center;}
 .cs-dept input,.cs-dept select{
-  min-width:0;width:100%;box-sizing:border-box;padding:5px 7px;font-size:12.5px;font-family:var(--sans);
+  min-width:0;width:auto;box-sizing:border-box;padding:5px 7px;font-size:12.5px;font-family:var(--sans);
   border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);
 }
+/* A checkbox is not one of the row's boxes and must not be stretched. */
+.cs-dept .cs-dept-flag input{flex:none;padding:0;border:none;background:none;}
 .cs-dept input:focus,.cs-dept select:focus{outline:none;border-color:var(--gold);}
 .cs-dept select.unpicked{border-color:var(--gold);color:var(--ink-soft);}
 .cs-dept-new{margin-top:6px;padding-top:9px;border-top:1px solid var(--line);}
@@ -3077,10 +3119,13 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 @media (max-width:640px){
   /* 16px or an iPhone zooms the page in on every box. */
   .cs-dept input,.cs-dept select{font-size:16px;}
-  .cs-dept{grid-template-columns:52px minmax(0,1fr) auto;}
-  .cs-dept select{grid-row:2;grid-column:1 / -1;}
-  .cs-dept-flag{grid-row:3;}
-  .cs-dept:not(.cs-dept-new){padding-bottom:8px;}
+  .cs-dept-name{flex:1 1 100% !important;}
+  .cs-dept select{flex:1 1 100% !important;}
+  /* Bigger targets, because on a phone the arrows are the whole feature —
+     a touch screen fires no HTML5 drag events at all. */
+  .cs-nudge{font-size:13px;padding:6px 4px;}
+  .cs-grip{display:none;}
+  .cs-dept:not(.cs-dept-new){padding-bottom:9px;border-bottom-color:var(--line);}
 }
 
 /* Gallons, price, amount — the shape of a pump report line. The amount

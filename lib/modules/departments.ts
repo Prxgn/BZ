@@ -16,14 +16,26 @@ export interface OrderedDepartment {
 }
 
 /**
- * Numbers first, in numeric order, then everything else by its sort order.
+ * The store's own order first. The register's number only breaks ties.
  *
- * Compared as numbers where both are numbers: a register's chart runs 1, 11,
- * 12, 101, 201, and sorted as text that reads 1, 101, 11, 12, 201. Codes that
- * are not numbers (a store that uses "A3") fall back to comparing the text,
- * which at least keeps them together and stable.
+ * The first cut of this had it the other way round — number first, always —
+ * on the reasoning that the close-out is keyed down a printout. That
+ * reasoning is right about the DEFAULT and wrong as a rule: it made the
+ * order unchangeable, and silently stopped Setup's Sort order field doing
+ * anything to a department that had a number. A chart somebody has arranged
+ * to suit their own counter beats a chart the till prints.
+ *
+ * So the number seeds the order (see `orderFromCodes`) and then gets out of
+ * the way. It still decides between two departments nobody has arranged,
+ * and it is still compared as a number: a chart that runs 1, 11, 12, 101,
+ * 201 sorted as text reads 1, 101, 11, 12, 201. A code that is not a number
+ * at all falls back to comparing the text, which keeps it stable.
  */
 export function compareDepartments(a: OrderedDepartment, b: OrderedDepartment): number {
+  const sa = a.sortOrder ?? 0;
+  const sb = b.sortOrder ?? 0;
+  if (sa !== sb) return sa - sb;
+
   const ca = (a.code ?? "").trim();
   const cb = (b.code ?? "").trim();
   if (ca && cb && ca !== cb) {
@@ -35,10 +47,42 @@ export function compareDepartments(a: OrderedDepartment, b: OrderedDepartment): 
   // One has a number and the other does not. The numbered one is off the
   // printout and comes first; the rest are the store's own additions.
   if (Boolean(ca) !== Boolean(cb)) return ca ? -1 : 1;
-  const sa = a.sortOrder ?? 0;
-  const sb = b.sortOrder ?? 0;
-  if (sa !== sb) return sa - sb;
   return a.name.localeCompare(b.name);
+}
+
+/**
+ * The order a chart would be in if it followed the printout.
+ *
+ * Returned as a list rather than written anywhere, so the one button that
+ * does this and the check that proves it agree by construction. Departments
+ * with no number keep their relative order and go last — they are the
+ * store's own additions, and the printout has nothing to say about them.
+ */
+export function orderFromCodes<T extends OrderedDepartment>(rows: readonly T[]): T[] {
+  const numbered = (d: OrderedDepartment) => Boolean((d.code ?? "").trim());
+  return [...rows].sort((a, b) => {
+    if (numbered(a) !== numbered(b)) return numbered(a) ? -1 : 1;
+    if (!numbered(a)) return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    const na = Number((a.code ?? "").trim());
+    const nb = Number((b.code ?? "").trim());
+    if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+    return (a.code ?? "").trim().localeCompare((b.code ?? "").trim());
+  });
+}
+
+/**
+ * Moving one row up or down by one place.
+ *
+ * Here rather than in the screen so that the arrows and the drag write the
+ * same list, and so the awkward ends — first row up, last row down — are
+ * answered once. Out of range is the list unchanged, not a crash.
+ */
+export function moveInOrder<T>(rows: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || from >= rows.length || to < 0 || to >= rows.length) return [...rows];
+  const next = [...rows];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
 }
 
 /** The list in the order every screen shows it. Does not touch the input. */

@@ -232,12 +232,14 @@ interface StoredLine {
   name: string;
   taxable: boolean;
   negative?: boolean;
+  sortOrder?: number;
   department?: {
     name: string;
     taxClass: string;
     code?: string | null;
     countsToDay?: boolean | null;
     negative?: boolean | null;
+    sortOrder?: number | null;
   } | null;
 }
 
@@ -248,7 +250,7 @@ interface StoredLine {
  */
 export function resolveSheetLine<T extends StoredLine>(
   l: T
-): Omit<T, "department"> & { taxClass: TaxClass; code: string; counts: boolean; negative: boolean } {
+): Omit<T, "department"> & { taxClass: TaxClass; code: string; counts: boolean; negative: boolean; order: number } {
   const { department, ...line } = l;
   const flagged: TaxClass = l.taxable ? "STANDARD" : "EXEMPT";
   const taxClass = department ? asTaxClass(department.taxClass) ?? flagged : flagged;
@@ -264,6 +266,12 @@ export function resolveSheetLine<T extends StoredLine>(
     // The department owns it where there is one, so Setup and the close-out
     // cannot disagree about which way a paidout line goes.
     negative: department ? Boolean(department.negative) : Boolean(l.negative),
+    /* Where it sits in the list, and the department owns that too — one
+       order across the close-out, Setup and Purchases. Two sort orders for
+       one thing is two lists that drift apart, which is the complaint this
+       whole department merge set out to fix. A line with no department has
+       only its own. */
+    order: department?.sortOrder ?? l.sortOrder ?? 0,
   };
 }
 
