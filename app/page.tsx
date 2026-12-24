@@ -4,8 +4,17 @@ import { prisma } from "@/lib/prisma";
 import { LoginForm } from "@/components/lottery/LoginForm";
 import { AppShell } from "@/components/lottery/AppShell";
 import { actingStore } from "@/lib/auth/acting";
+import { databaseReady, readinessMessage } from "@/lib/db/ready";
+import { NeedsDatabaseUpdate } from "@/components/NeedsDatabaseUpdate";
 
 export default async function Home() {
+  /* Checked before the sign-in form, not after it. A version the database
+     has not caught up with must say so on the first screen anybody sees,
+     in a sentence that names the fix — not let them sign in and then fail
+     on a column. */
+  const ready = await databaseReady();
+  if (!ready.ok) return <NeedsDatabaseUpdate message={readinessMessage(ready)} />;
+
   const session = await getSession();
   if (!session) return <LoginForm />;
 

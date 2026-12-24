@@ -4137,3 +4137,12 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    in owner's mode. Inset so it plainly belongs to the store above it. */
 .store-addlogin{margin-top:7px;}
 .newstore.sub-login{margin:9px 0 2px;padding:11px 12px 9px;}
+
+/* The app is newer than its database. Rendered when nothing else can be,
+   so it leans on nothing: no tokens that might not load, no client code. */
+.needs-update{min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:#f6f4ef;color:#1d1b17;}
+.needs-update-card{max-width:620px;background:#fff;border:1px solid #d9d4c7;border-radius:12px;padding:28px 28px 22px;box-shadow:0 2px 14px rgba(0,0,0,.06);}
+.needs-update h1{margin:0 0 12px;font-size:20px;font-weight:800;}
+.needs-update p{margin:0 0 14px;font-size:14.5px;line-height:1.55;}
+.needs-update pre{margin:0 0 14px;padding:12px 14px;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.5;background:#f1efe8;border:1px solid #d9d4c7;border-radius:8px;}
+.needs-update-note{color:#6b6559;font-size:13px;}

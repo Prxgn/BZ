@@ -3,8 +3,16 @@ import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/auth/password";
 import { setSessionCookie } from "@/lib/auth/session";
 import { checkRate, clientKey, recordFailure, recordSuccess } from "@/lib/auth/rateLimit";
+import { databaseReady, readinessMessage } from "@/lib/db/ready";
 
 export async function POST(request: Request) {
+  // Login does not go through requireSession, so it checks for itself.
+  // Otherwise somebody signs in fine and hits the wall one click later.
+  const ready = await databaseReady();
+  if (!ready.ok) {
+    return NextResponse.json({ error: readinessMessage(ready) }, { status: 503, headers: { "Retry-After": "15" } });
+  }
+
   const body = await request.json().catch(() => null);
   const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body?.password === "string" ? body.password : "";

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession, type SessionPayload } from "./session";
 import { canAccess } from "./policy";
 import { actingStore } from "./acting";
+import { databaseReady, readinessMessage } from "@/lib/db/ready";
 
 type Guarded =
   | { session: SessionPayload; response: null }
@@ -30,6 +31,18 @@ const REVOKED = NextResponse.json({ error: "Your session is no longer valid. Sig
  * role that reaches the policy is the one in the database.
  */
 export async function requireSession(request?: Request): Promise<Guarded> {
+  /* Before the cookie, before anything: is this the database the code was
+     written for? Every API route comes through here, so this one line is
+     what turns "500 about a column, and a spinner" into "503 naming the
+     migration". Cached per process after the first answer. */
+  const ready = await databaseReady();
+  if (!ready.ok) {
+    return {
+      session: null,
+      response: NextResponse.json({ error: readinessMessage(ready) }, { status: 503, headers: { "Retry-After": "15" } }),
+    };
+  }
+
   const claim = await getSession();
   if (!claim) {
     return { session: null, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
