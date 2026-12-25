@@ -65,6 +65,7 @@ import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/l
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
+import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -9061,6 +9062,84 @@ section("Whole books");
   eq("the row is marked WB where the box would be",
      /slot-cell">\s*\{isWholeBook\(b\) \? \(\s*<span className="badge-wb"/.test(counter), true);
   eq("a whole book goes back by undoing the sale", /label: "Undo whole book"/.test(menu) && /if \(!whole && \(/.test(menu), true);
+}
+
+/* ---------------------------------------------------------
+   Paste a list — a safe brought over from another app
+--------------------------------------------------------- */
+section("Paste a list");
+
+{
+  const D = "2026-12-20";
+  // What copying a safe list off the old app's screen actually gives: the
+  // book on one line, its money on the next, a blank between.
+  const copied = " \n1539-0849643\n $20 $600\n \n1555-1390860\n $50 $1,500\n \n1605-0202216\n $3 $300\n \n1583-0168317\n $1 $300";
+  const found = readCopiedList(copied);
+  eq("every book in a copied list is found", found.length, 4);
+  eq("game and pack are told apart", [found[0]?.gameNumber, found[0]?.packNumber], ["1539", "0849643"]);
+  eq("a value with a comma in it is one number", found[1]?.value, 1500);
+
+  // Out of a browser's inspector the breaks are spelled out, and the list is
+  // in there twice — once as innerText and once as outerText.
+  const spelled = copied.replace(/\n/g, "\\n");
+  const inspector = `9. childElementCount: 4\n10. childNodes: NodeList(9) [text, li#5490323.book.insafe.inact]\n35. innerText: "${spelled}"\n54. outerText: "${spelled}"`;
+  eq("spelled-out line breaks read the same", readCopiedList(inspector).length, 4);
+  eq("a list that is in there twice is one list", readCopiedList(copied + "\n" + copied).length, 4);
+  eq("an id on the page is not a book", readCopiedList("li#5490323.book.insafe 2026-12-20 $20 $600").length, 0);
+  eq("nothing to read is nothing found", readCopiedList("hello").length, 0);
+
+  const plan = planPaste(inspector, [], {}, D);
+  eq("each becomes a book for the safe", plan.ready.map((b) => b.status), ["safe", "safe", "safe", "safe"]);
+  eq("filed under its pack number, as a scanned book is", plan.ready[0]?.bookNumber, "0849643");
+  eq("the ticket count is the value over the price", plan.ready.map((b) => b.ticketCount), [30, 30, 100, 300]);
+  eq("so the value on file is the value on the old screen",
+     plan.ready.reduce((s, b) => s + b.price * b.ticketCount, 0), 600 + 1500 + 300 + 300);
+  eq("received on the day given", plan.ready.every((b) => b.dateReceived === D), true);
+  eq("none is activated or read", plan.ready.every((b) => b.dateActivated === null && b.endReading === null && b.slot === null), true);
+  eq("with no day, nothing is ready", planPaste(copied, [], {}, "").ready.length, 0);
+
+  // Pasting the same list twice must not double the safe.
+  const again = planPaste(copied, plan.ready.map((b) => ({ bookNumber: b.bookNumber, gameNumber: b.gameNumber })), {}, D);
+  eq("a book already on file is left as it is", [again.ready.length, again.skipped.length], [0, 4]);
+  eq("and says so", /already on file/.test(again.skipped[0]?.reason ?? ""), true);
+
+  // Packs are numbered per game.
+  const clash = planPaste("1601-0849643\n $10 $600", [{ bookNumber: "0849643", gameNumber: "1539" }], {}, D);
+  eq("the same pack under another game is another book", clash.ready.map((b) => b.bookNumber), ["1601-0849643"]);
+  eq("its barcode still carries the bare pack", clash.ready[0] ? packNumberOf(clash.ready[0]) : "", "0849643");
+  eq("and a second paste of it is still recognised",
+     planPaste("1601-0849643\n $10 $600", [{ bookNumber: "0849643", gameNumber: "1539" }, { bookNumber: "1601-0849643", gameNumber: "1601" }], {}, D).ready.length, 0);
+
+  // The catalog decides a game's price; a list does not get to redefine it.
+  const wrong = planPaste(copied, [], { "1539": 10 }, D);
+  eq("a price that disagrees with the catalog is refused", wrong.ready.some((b) => b.gameNumber === "1539"), false);
+  eq("the rest still go in", wrong.ready.length, 3);
+  eq("a value that is not a whole number of tickets is refused",
+     planPaste("1539-0849643\n $20 $610", [], {}, D).skipped.length, 1);
+
+  // A real file still goes the way it always did.
+  const file = planPaste("Book #,Game #,Price,Tickets\n0849643,1539,20,30", [], {}, D);
+  eq("a file with a header row is read as a file", [file.headers.length, file.ready.length], [4, 1]);
+
+  const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const src = (f: string) => strip(readFileSync(join(findRoot(), f), "utf8"));
+  const route = src("app/api/lottery/import/route.ts");
+  const safePanel = src("components/lottery/DailyPanels.tsx");
+  const screen = src("components/lottery/ImportList.tsx");
+
+  eq("bringing a safe in is the owner's", /await requireOwner\(request\)/.test(route) && !/requireSession/.test(route), true);
+  eq("checking the list writes nothing",
+     route.indexOf("if (!commit)") > -1 && route.indexOf("if (!commit)") < route.indexOf("prisma.$transaction("), true);
+  eq("only this store's books and games", (route.match(/where: \{ storeId[,} ]/g) ?? []).length >= 4, true);
+  eq("every book goes in for this store, in the safe", /data: books\.map\(\(b\) => \(\{ \.\.\.b, storeId, status: "SAFE"/.test(route), true);
+  eq("all of them or none", /prisma\.\$transaction\(\[\s*prisma\.book\.createMany/.test(route), true);
+  eq("a game on file is not rewritten", /gameByNumber\.has\(b\.gameNumber\)/.test(route) && !/game\.(update|upsert)/.test(route), true);
+  eq("a day that has not happened is refused", /isTooFarAhead\(date\)/.test(route), true);
+  eq("the button is the owner's too", /role === "OWNER" && \(\s*<button[\s\S]{0,200}setPasting\(true\)/.test(safePanel), true);
+  eq("the count and the total are read before anything is added",
+     /Add \$\{plan\.ready\.length\}[\s\S]{0,80}to the Safe — \$\{lottoMoney\(plan\.total\)\}/.test(screen), true);
+  eq("a changed list has to be checked again",
+     /setText\(e\.target\.value\);\s*setPlan\(null\);/.test(screen) && /setDate\(e\.target\.value\);\s*setPlan\(null\);/.test(screen), true);
 }
 
 function finish() {

@@ -9,6 +9,7 @@ import { EndBox } from "./EndBox";
 import { useScannerCapture } from "./useScannerCapture";
 import type { ScanResult } from "./CameraScanner";
 import { WholeBookModal } from "./WholeBook";
+import { ImportListModal } from "./ImportList";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
 import {
@@ -1361,11 +1362,13 @@ export function CounterPanel({
 }
 
 export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: boolean; onReceive: () => void; onActivate: () => void; slot?: Slot }) {
-  const { data, selectedDate, openBookActions } = useLottery();
+  const { data, selectedDate, openBookActions, role } = useLottery();
+  const [pasting, setPasting] = useState(false);
   const safe = safeBooks(data, selectedDate);
 
   return (
     <section {...slotProps(slot, active, "panel-receive")}>
+      <ImportListModal open={pasting} onClose={() => setPasting(false)} />
       <h2 className="col-title">Safe &amp; Receive</h2>
       <details className="helper-note">
         <summary title="What this panel is for">&#9432;</summary>
@@ -1394,6 +1397,17 @@ export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: 
           <button className="btn btn-gold btn-sm" onClick={onActivate}>
             + Activate
           </button>
+          {/* The owner's, like the route behind it: one press here sets a
+              whole safe's worth of stock. */}
+          {role === "OWNER" && (
+            <button
+              className="btn btn-ghost btn-sm"
+              title="Bring a safe over from another app by pasting its list"
+              onClick={() => setPasting(true)}
+            >
+              Paste a list
+            </button>
+          )}
         </div>
         <div className="card-body tight">
           <div className="table-scroll">
