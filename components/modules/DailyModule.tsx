@@ -9,7 +9,7 @@ import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } fr
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 
-export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
+export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void; onSetup?: () => void }) {
   const [tab, setTab] = useState("sale");
   const [date, setDate] = useState(todayStr());
 
@@ -31,7 +31,7 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
         <DayPicker date={date} onChange={setDate} />
       </div>
 
-      {tab === "sale" && <DaySheet date={date} onToast={onToast} />}
+      {tab === "sale" && <DaySheet date={date} onToast={onToast} onSetup={onSetup} />}
       {tab === "purchase" && <Purchases date={date} onToast={onToast} />}
       {tab === "expense" && (
         <ExpensePanel date={date} onToast={onToast} />

@@ -122,6 +122,8 @@ export function AppShell({
   homeStoreId?: string;
 }) {
   const [selected, setSelected] = useState("lottery");
+  /* Where Setup should open, when another screen sent the person there. */
+  const [setupStart, setSetupStart] = useState<string | undefined>(undefined);
   const [menuOpen, setMenuOpen] = useState(false);
   const [layout, setLayout] = useState<LayoutMode>("sidebar");
   const [panels, setPanels] = useState<PanelMode>("columns");
@@ -209,9 +211,23 @@ export function AppShell({
       case "pos":
         return <PosModule onToast={showToast} />;
       case "setup":
-        return <SetupModule onToast={showToast} />;
+        // Keyed on where it was asked to open, so arriving from Daily lands
+        // on Departments even when Setup was last left on another section.
+        return <SetupModule key={setupStart ?? "setup"} onToast={showToast} start={setupStart} />;
       case "daily":
-        return <DailyModule onToast={showToast} />;
+        return (
+          <DailyModule
+            onToast={showToast}
+            onSetup={
+              canSeeModule(role, "setup")
+                ? () => {
+                    setSetupStart("departments");
+                    setSelected("setup");
+                  }
+                : undefined
+            }
+          />
+        );
       case "monthly":
         return <MonthlyModule onToast={showToast} />;
       case "report":

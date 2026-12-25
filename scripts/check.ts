@@ -50,6 +50,7 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
+import { departmentChange, marginChanged, marginPercent, marginShare, taxBadge, type DepartmentDraft } from "../lib/modules/departmentSetup";
 import {
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
 } from "../lib/modules/daySheet";
@@ -1170,12 +1171,90 @@ section("Day sheet");
 
   // Naming is the feature. If the sheet cannot be renamed and extended it is
   // just somebody else's sheet with different numbers in it.
-  eq("lines can be added", /\/api\/daysheet\/lines[\s\S]{0,400}method: "POST"/.test(ui), true);
-  eq("lines can be renamed", /renameLine/.test(ui), true);
-  eq("lines can be removed", /removeLine/.test(ui), true);
+  // It is done in Setup, and only there: see "One place to change the sheet".
+  const sheetSetup = decomment(readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8"));
+  eq("lines can be added", /send\("\/api\/daysheet\/lines", json\("POST"/.test(sheetSetup), true);
+  eq("lines can be renamed", /renameLine/.test(sheetSetup), true);
+  eq("lines can be removed", /removeLine/.test(sheetSetup), true);
   // Removing hides rather than deletes: a line carries every amount ever
   // entered against it, so deleting one takes a slice out of every past day.
-  eq("removing a line keeps its history", /active: false/.test(ui), true);
+  eq("removing a line keeps its history", /active: false/.test(sheetSetup), true);
+
+  /* -----------------------------------------------------
+     One place to change the sheet.
+
+     Daily had an "Edit departments" mode: rename, remove, drag, the tax
+     and lottery switches, all one tap from the boxes a day is keyed into.
+     Setup had a second list for the class, the number and the margin. So
+     where a department was changed depended on which part of it, and the
+     owner asked for it to be Setup and Setup alone.
+  ----------------------------------------------------- */
+  eq("Daily has no editing mode", /setEditing|editing\b/.test(ui), false);
+  eq("it changes no line", /\/api\/daysheet\/lines/.test(ui), false);
+  eq("and no department", /\/api\/daysheet\/departments/.test(ui), false);
+  eq("nor any of the store's switches", /sheetExtras|\/api\/store/.test(ui), false);
+  eq("it has no rename or remove to press", />\s*(Rename|Remove|\+ Add a line|Edit departments)\s*</.test(ui), false);
+  eq("it says where the sheet is changed instead", /onSetup/.test(ui) && /Setup › Departments/.test(ui), true);
+  {
+    const shell = decomment(readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8"));
+    const setupScreen = decomment(readFileSync(join(findRoot(), "components/modules/SetupModule.tsx"), "utf8"));
+    eq("and that button lands on Departments, not on whatever Setup was last on",
+       /setSetupStart\("departments"\)/.test(shell) && /useState\(start \?\? "store"\)/.test(setupScreen), true);
+    eq("Setup's Departments is the one panel, not a second list beside it",
+       /tab === "departments" && <DepartmentsPanel/.test(setupScreen) && !/endpoint="\/api\/setup\/departments"/.test(setupScreen), true);
+  }
+  eq("Setup defines a department", ["Register no.", "Tax class", "Margin %", "Counted here", "Paidout"].every((w) => sheetSetup.includes(w)), true);
+  eq("puts one on the close-out and takes it off", /departmentId: d\.id/.test(sheetSetup) && /takeOff/.test(sheetSetup), true);
+  eq("and holds the switches Daily used to", /withLotteryCounted\(extras, e\.target\.checked\)/.test(sheetSetup) && /withTaxFrom\(extras, day\)/.test(sheetSetup) && /withTaxFrom\(extras, null\)/.test(sheetSetup), true);
+  eq("the safe and the coin tray among them", /"safe", "Safe"/.test(sheetSetup) && /"change", "Change"/.test(sheetSetup), true);
+  /* Taking the old editor's styles out left one closing brace behind. Every
+     check passed and every page of the app answered 500, because the whole
+     stylesheet is one file and it no longer parsed. */
+  {
+    const sheetCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    let depth = 0, low = 0;
+    for (const ch of sheetCss) {
+      if (ch === "{") depth++;
+      else if (ch === "}") low = Math.min(low, --depth);
+    }
+    eq("the stylesheet closes every block it opens", depth, 0);
+    eq("and closes none it never opened", low, 0);
+  }
+
+  /* An edit sends what changed and nothing else. The close-out's route
+     reads a name it is sent as a rename and a class as a re-tax of every
+     day closed against the department. */
+  {
+    const was: DepartmentDraft = { code: "104", name: "Tobacco", taxClass: "STANDARD", margin: "30", counts: true, negative: false };
+    eq("ticking one box sends one thing", departmentChange(was, { ...was, counts: false }), { countsToDay: false });
+    eq("saving untouched sends nothing", departmentChange(was, { ...was }), {});
+    eq("a space typed after the name is not a rename", departmentChange(was, { ...was, name: "Tobacco " }), {});
+    eq("a new class is sent as one", departmentChange(was, { ...was, taxClass: "EXEMPT" }), { taxClass: "EXEMPT" });
+    eq("everything at once is everything",
+       departmentChange(was, { code: "105", name: "Cigars", taxClass: "FOOD", margin: "30", counts: false, negative: true }),
+       { name: "Cigars", taxClass: "FOOD", code: "105", countsToDay: false, negative: true });
+    eq("the margin is not the close-out's to carry", "margin" in departmentChange(was, { ...was, margin: "40" }), false);
+    eq("so it is noticed on its own", marginChanged(was, { ...was, margin: "40" }), true);
+    eq("and 30 retyped as 30.0 is no change", marginChanged(was, { ...was, margin: "30.0" }), false);
+
+    /* Stored as a share of the selling price and typed as a percentage. A
+       box that wanted 0.30 got 30 typed into it. */
+    eq("a stored margin reads as a percentage", marginPercent(0.3), "30");
+    eq("to the cent", marginPercent(0.2875), "28.75");
+    eq("none reads as blank", [marginPercent(0), marginPercent(null), marginPercent(undefined)], ["", "", ""]);
+    eq("a typed percentage is stored as a share", marginShare("30"), 0.3);
+    eq("with or without the sign", marginShare(" 28.75% "), 0.2875);
+    eq("blank is no margin", marginShare(""), 0);
+    eq("a hundred is not a margin", marginShare("100"), null);
+    eq("nor is a word", marginShare("lots"), null);
+    eq("nor less than nothing", marginShare("-5"), null);
+    eq("there and back is the same number", marginShare(marginPercent(0.3333)), 0.3333);
+
+    eq("a taxed department says so", taxBadge("STANDARD").label, "Tax");
+    eq("an exempt one says non-tax, as the register does", taxBadge("EXEMPT").label, "Non-tax");
+    eq("food and fuel are their own", [taxBadge("FOOD").tone, taxBadge("FUEL").tone], ["food", "fuel"]);
+    eq("a class nobody has heard of is read as taxed, not as free", taxBadge("???").tone, "tax");
+  }
 
   // A GET must not change anything. The session cookie is SameSite=Lax,
   // which withholds itself from a cross-site POST but still travels on a
@@ -2147,7 +2226,8 @@ section("The close-out sheet");
     const screen = read("components/modules/DaySheet.tsx");
     const month = read("app/api/reports/summary/route.ts");
     eq("the close-out asks the store's own setting", /lotteryElsewhere: !lotteryHere/.test(screen) && /lotteryHere = lotteryCountedHere\(extras\)/.test(screen), true);
-    eq("there is a switch for it where the departments are edited", /onPick=\{\(v\) => void saveExtras\(withLotteryCounted\(extras, v\)\)\}/.test(screen), true);
+    eq("there is a switch for it where the departments are edited",
+       /onSave\(withLotteryCounted\(extras, e\.target\.checked\)\)/.test(read("components/modules/DepartmentsPanel.tsx")), true);
     eq("the figures stay on the sheet either way", /lottery\.instant/.test(screen) && !/lotteryHere &&\s*\(?\s*<div\s+className="cs-group/.test(screen), true);
     eq("and it is said to be left out, not silently dropped", /!lotteryHere && <span className="cs-flagword">not added<\/span>/.test(screen), true);
     eq("the month's over and short is the day's", /lotteryHere = lotteryCountedHere\(extras\)/.test(month) && /\(lotteryHere \? lot : 0\)/.test(month), true);
@@ -2347,7 +2427,7 @@ section("The close-out sheet");
      There was no way to. The number decided, Setup's Sort order field was
      ignored for anything that had one, and the list could not be moved.
   ----------------------------------------------------- */
-  const deptUi = readFileSync("components/modules/SheetDepartments.tsx", "utf8");
+  const deptUi = readFileSync("components/modules/DepartmentsPanel.tsx", "utf8");
   eq("a department can be dragged into place", /draggable\b/.test(deptUi), true);
   /* Only the handle drags. A draggable row is full of text boxes that
      then cannot have a word selected in them — the browser picks up the
@@ -2365,20 +2445,17 @@ section("The close-out sheet");
   /* A phone fires no HTML5 drag events at all, and half of this app is
      used on one. The arrows are not a nicety there, they are the feature. */
   eq("and there are arrows, because a phone has no drag events",
-     /cs-nudge[\s\S]*?onMove\(index, index - 1\)/.test(deptUi), true);
-  /* Deliberately NOT on this screen: the class, the register number and
-     the margin. They are definitions — set once and lived with — and
-     having them here made the panel a wall of dropdowns above the only
-     figures anybody opened the day to type. Changing a class also changes
-     every day already closed against that department, which is not
-     something to do by brushing a select on the screen where the day is
-     keyed. */
-  eq("the tax class is shown on the row, not asked for", /cs-dept-class/.test(deptUi), true);
-  eq("so there is no class dropdown left on the close-out", /ClassSelect/.test(deptUi), false);
-  eq("and no register number to type here either", /cleanDepartmentCode/.test(deptUi), false);
-  const setupUi = readFileSync("components/modules/SetupModule.tsx", "utf8");
-  eq("Setup is where a class is picked", /key: "taxClass"/.test(setupUi), true);
-  eq("and where the register number is typed", /key: "code"/.test(setupUi), true);
+     /cs-nudge[\s\S]*?move\(i, i - 1\)/.test(deptUi) && /move\(i, i \+ 1\)/.test(deptUi), true);
+  /* The class, the register number and the margin are definitions, set
+     once and lived with. They were kept off the close-out because they
+     made it a wall of dropdowns above the only figures anybody opened the
+     day to type; the same reasoning has since taken the rest of the
+     editing off it too. Changing a class also changes every day already
+     closed against that department, so it asks first. */
+  const setupUi = readFileSync("components/modules/DepartmentsPanel.tsx", "utf8");
+  eq("Setup is where a class is picked", /TAX_CLASSES\.map/.test(setupUi) && /set\("taxClass"/.test(setupUi), true);
+  eq("and where the register number is typed", /set\("code"/.test(setupUi), true);
+  eq("a new class is confirmed before it re-taxes closed days", /reclassed && !window\.confirm/.test(setupUi), true);
 
   /* Setup lists departments, so a sheet line that was never made one
      could be given a class nowhere at all. Opening the editor brings them
@@ -6817,7 +6894,8 @@ section("Fitting the close-out on a screen");
   eq("the safe is shown only if asked for", /\{extras\.includes\("safe"\) && \(/.test(sheet), true);
   eq("and so is the coin tray", /\{extras\.includes\("change"\) && \(/.test(sheet), true);
   eq("off unless the store turns them on", JSON.stringify(parseSheetExtras(null)), "[]");
-  eq("turned on where the sheet's own lines are changed", /cs-optional/.test(sheet), true);
+  eq("turned on where the sheet's own lines are changed",
+     /extras\.includes\(id\)/.test(readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8")), true);
   // An unknown id would be a card nothing can ever draw a button for, so
   // it could never be turned off again.
   eq("only cards this app knows about can be stored",

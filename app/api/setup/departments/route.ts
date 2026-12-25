@@ -46,7 +46,7 @@ export async function DELETE(request: Request) {
   });
   if (line?.active) {
     return NextResponse.json(
-      { error: `${line.department?.name} is on the Daily close-out. Remove it there first, under Edit departments.` },
+      { error: `${line.department?.name} is on the Daily close-out. Take it off the close-out first.` },
       { status: 409 }
     );
   }

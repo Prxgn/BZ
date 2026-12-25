@@ -118,6 +118,15 @@ async function adoptLines(storeId: string) {
   });
 }
 
+/** The close-out's lines and the store's departments, for Setup to list.
+    The same answer every change here gives back, so the screen that edits
+    them is drawn from one shape whether it has just loaded or just saved. */
+export async function GET(request: Request) {
+  const { session, response } = await requireSession(request);
+  if (!session) return response;
+  return answer(session.storeId);
+}
+
 /** Put a department on the sheet: one Setup has, or a new one. */
 export async function POST(request: Request) {
   const { session, response } = await requireSession(request);
