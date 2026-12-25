@@ -5835,6 +5835,24 @@ section("Reload keeps your place; departments are picked; checks have numbers");
   eq("the bar is replaced, never pushed onto", /replaceState/.test(hr) && !/pushState\(/.test(hr), true);
   const shellSrc = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
   eq("the shell comes back to the module in the bar", /readRoute\(\)/.test(shellSrc) && /writeRoute\(id\)/.test(shellSrc), true);
+  /* "Reload" on a phone is very often tapping the bookmark or the
+     home-screen icon again, which opens the bare address with no hash at
+     all. Reported as "it takes me back to Lottery" the day the hash
+     shipped. So the place is also kept on the device, and read when the
+     bar has nothing to say. */
+  eq("the place is also written down on the device", /localStorage\.setItem\(PLACE_KEY, next\)/.test(hr), true);
+  eq("and read when the address bar says nothing", /parseRoute\(window\.location\.hash\) \?\? parseRoute\(remembered\(\)\)/.test(hr), true);
+  eq("the bar wins when it does say something", hr.indexOf("parseRoute(window.location.hash)") < hr.indexOf("parseRoute(remembered())"), true);
+  eq("storage that is switched off is survived, not thrown", (hr.match(/catch \{/g) ?? []).length >= 3, true);
+  /* Kept per device, not per person. On a shared machine an owner's last
+     screen must not be the first thing a clerk sees, locked — and signing
+     out has to forget it, or the next person starts in the middle of
+     whatever the last one was doing. */
+  eq("only a place this login can go is restored", /if \(!canSeeModule\(role, r\.module\)\) return;/.test(shellSrc), true);
+  eq("signing out forgets the place, everywhere there is a way to sign out",
+     (shellSrc.match(/clearRoute\(\);/g) ?? []).length, (shellSrc.match(/logout\(\)\.then/g) ?? []).length);
+  eq("and there is at least one way to sign out", (shellSrc.match(/logout\(\)\.then/g) ?? []).length >= 1, true);
+  eq("forgetting clears the device and the bar both", /removeItem\(PLACE_KEY\)/.test(hr) && /location\.pathname \+ window\.location\.search/.test(hr), true);
   eq("only a module that exists", /MODULES\.some\(\(m\) => m\.id === r\.module\)/.test(shellSrc), true);
   const dailySrc = readFileSync(join(findRoot(), "components/modules/DailyModule.tsx"), "utf8");
   eq("Daily comes back to its tab and its day", /writeRoute\("daily", \{ tab, date \}\)/.test(dailySrc), true);

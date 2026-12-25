@@ -21,10 +21,46 @@ export interface Route {
   params: Record<string, string>;
 }
 
-/** What the address bar says, or nothing if it says nothing usable. */
+/* Where this device last was, kept as well as the address bar.
+
+   The hash survives a reload, but "reload" on a phone is very often not
+   one: it is tapping the bookmark or the home-screen icon again, which
+   opens the bare address with nothing after it. That is the case a store
+   owner means by "it took me back to Lottery", and no hash can cover it.
+   So the last place is also written down on the device, and read when the
+   address bar has nothing to say.
+
+   The address bar wins when it says something: a link somebody was sent,
+   or a place they went back to on purpose, beats a memory. */
+const PLACE_KEY = "tl:place";
+
+function remembered(): string {
+  try {
+    return window.localStorage.getItem(PLACE_KEY) ?? "";
+  } catch {
+    // Private browsing, or storage switched off. Then only the bar is used.
+    return "";
+  }
+}
+
+/** What the address bar says; failing that, where this device last was;
+    failing that, nothing. */
 export function readRoute(): Route | null {
   if (typeof window === "undefined") return null;
-  return parseRoute(window.location.hash);
+  return parseRoute(window.location.hash) ?? parseRoute(remembered());
+}
+
+/** Forget the place: the bar and the device both. For signing out — the
+    next person on a shared machine starts at the front door, not in the
+    middle of whatever the last one was doing. */
+export function clearRoute(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(PLACE_KEY);
+  } catch {
+    /* nothing was stored */
+  }
+  if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
 }
 
 /** A hash, read. Pure, so it can be checked without a browser. */
@@ -45,6 +81,11 @@ export function parseRoute(hash: string): Route | null {
 export function writeRoute(module: string, params: Record<string, string | undefined> = {}): void {
   if (typeof window === "undefined") return;
   const next = formatRoute(module, params);
+  try {
+    window.localStorage.setItem(PLACE_KEY, next);
+  } catch {
+    /* storage is off; the address bar still carries it */
+  }
   if (window.location.hash === next) return;
   window.history.replaceState(window.history.state, "", next);
 }

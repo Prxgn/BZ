@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { readRoute, writeRoute } from "@/lib/hashRoute";
+import { clearRoute, readRoute, writeRoute } from "@/lib/hashRoute";
 import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
 import { Overlay, Toast } from "./primitives";
@@ -136,7 +136,16 @@ export function AppShell({
   useEffect(() => {
     const r = readRoute();
     if (!r || r.module === "register" || !MODULES.some((m) => m.id === r.module)) return;
+    /* Only somewhere this login can go. The place is remembered per
+       device, not per person: on a shared machine an owner's last screen
+       must not become the first thing a clerk is shown locked. */
+    if (!canSeeModule(role, r.module)) return;
+    /* Put it back in the address bar if it came from the device's memory,
+       so the module's own tab and day are read from one place. */
+    writeRoute(r.module, r.params);
     queueMicrotask(() => setSelected(r.module));
+    // Once, on arrival. A role does not change under a mounted shell.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const router = useRouter();
@@ -346,7 +355,11 @@ export function AppShell({
         href="#"
         onClick={(e) => {
           e.preventDefault();
-          logout().then(() => window.location.reload());
+          logout().then(() => {
+                    // The next person starts at the front door.
+                    clearRoute();
+                    window.location.reload();
+                  });
         }}
       >
         Log out
@@ -388,7 +401,11 @@ export function AppShell({
                 className="top-logout"
                 onClick={(e) => {
                   e.preventDefault();
-                  logout().then(() => window.location.reload());
+                  logout().then(() => {
+                    // The next person starts at the front door.
+                    clearRoute();
+                    window.location.reload();
+                  });
                 }}
               >
                 Log out
@@ -455,7 +472,11 @@ export function AppShell({
             href="#"
             onClick={(e) => {
               e.preventDefault();
-              logout().then(() => window.location.reload());
+              logout().then(() => {
+                    // The next person starts at the front door.
+                    clearRoute();
+                    window.location.reload();
+                  });
             }}
           >
             Log out
