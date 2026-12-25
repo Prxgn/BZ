@@ -333,7 +333,22 @@ export function readCopiedList(text: string): CopiedBook[] {
   // a pack number and its price and the pair would never be seen together.
   const clean = String(text ?? "").replace(/\\[nrt]/g, " ");
   const found = new Map<string, CopiedBook>();
-  const shape = /(?<![\d-])(\d{3,5})-(\d{5,9})(?![\d-])\s*\$\s*([\d,]+(?:\.\d+)?)\s+\$\s*([\d,]+(?:\.\d+)?)/g;
+  /* A date may sit between the book and its money. Copied from the old
+     app's own safe screen, rather than out of the inspector, every book
+     carries the day it was received on a line of its own:
+
+         1539-0849643
+         11/20/26
+         $20
+         $600
+
+     The first version did not allow for it, and a list copied the ordinary
+     way read as no books at all. The date is stepped over, not used: the
+     books are being filed as the safe stood on one day, and that day is
+     asked for on the screen. */
+  const date = String.raw`(?:\s*(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}))?`;
+  const money = String.raw`\$\s*([\d,]+(?:\.\d+)?)`;
+  const shape = new RegExp(String.raw`(?<![\d-])(\d{3,5})-(\d{5,9})(?![\d-])${date}\s*${money}\s+${money}`, "g");
   for (const m of clean.matchAll(shape)) {
     const key = `${m[1]}-${m[2]}`;
     if (found.has(key)) continue;

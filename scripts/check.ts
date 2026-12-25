@@ -9088,6 +9088,19 @@ section("Paste a list");
   eq("an id on the page is not a book", readCopiedList("li#5490323.book.insafe 2026-12-20 $20 $600").length, 0);
   eq("nothing to read is nothing found", readCopiedList("hello").length, 0);
 
+  // Copied the ordinary way, off the old app's own safe screen, every book
+  // has the day it was received between its number and its money. The first
+  // version read such a list as no books at all.
+  const screen2 = "*  \n1539-0849643\n11/20/26\n$20\n$600\n* 1555-1390860\n12/4/26\n$50\n$1,500\n* 1636-0007348\n6/25/26\n$1\n$300\n\n$2,400Total";
+  const dated = readCopiedList(screen2);
+  eq("a received date between a book and its money is stepped over", dated.length, 3);
+  eq("the money after it is still that book's", dated.map((b) => [b.price, b.value]), [[20, 600], [50, 1500], [1, 300]]);
+  eq("a date written the other way round is stepped over too", readCopiedList("1539-0849643 2026-11-20 $20 $600").length, 1);
+  eq("the total line at the foot is not a book", dated.some((b) => b.value === 2400), false);
+  eq("the books are filed on the day asked for, not the list's own",
+     planPaste(screen2, [], {}, D).ready.map((b) => b.dateReceived), [D, D, D]);
+  eq("something else between them is not a book", readCopiedList("1539-0849643 sold out $20 $600").length, 0);
+
   const plan = planPaste(inspector, [], {}, D);
   eq("each becomes a book for the safe", plan.ready.map((b) => b.status), ["safe", "safe", "safe", "safe"]);
   eq("filed under its pack number, as a scanned book is", plan.ready[0]?.bookNumber, "0849643");
