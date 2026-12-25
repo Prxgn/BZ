@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readRoute, writeRoute } from "@/lib/hashRoute";
 import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
 import { Overlay, Toast } from "./primitives";
@@ -123,6 +124,25 @@ export function AppShell({
 }) {
   const [selected, setSelected] = useState("lottery");
   const [menuOpen, setMenuOpen] = useState(false);
+
+  /* Where the address bar says we were. Read after mount and applied in a
+     microtask rather than in the effect body: the server rendered the
+     lottery screen, and a different module in the first client render
+     would be a hydration mismatch; a synchronous setState in an effect is
+     the lint rule this file already has a baseline of. */
+  useEffect(() => {
+    const r = readRoute();
+    if (!r || !MODULES.some((m) => m.id === r.module)) return;
+    queueMicrotask(() => setSelected(r.module));
+  }, []);
+
+  /* Choosing a module writes it down, so a reload comes back to it. The
+     module's own tab and day are written by the module (Daily, Setup)
+     after this, into the same hash. */
+  const pick = useCallback((id: string) => {
+    setSelected(id);
+    writeRoute(id);
+  }, []);
   const [layout, setLayout] = useState<LayoutMode>("sidebar");
   const [panels, setPanels] = useState<PanelMode>("columns");
   const current = MODULES.find((m) => m.id === selected) ?? MODULES[0];
@@ -320,7 +340,7 @@ export function AppShell({
               out; this is the part that stays on screen while it scrolls. */}
           <div className="side-nav-inner">
             <div className="side-nav-title">Modules</div>
-            <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} grouped />
+            <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount }} grouped />
             <div className="side-nav-footer">
               {layoutToggle}
               {panelToggle}
@@ -334,7 +354,7 @@ export function AppShell({
           <div className="top-nav-in">
             <span className="top-brand">{initialData.storeName || "Your Store"}</span>
             <div className="top-tabs">
-              <NavButtons selected={selected} onSelect={setSelected} role={role} badges={{ inbox: inboxCount }} />
+              <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount }} />
             </div>
             <div className="top-nav-right">
               {layoutToggle}
@@ -396,7 +416,7 @@ export function AppShell({
             badges={{ inbox: inboxCount }}
             selected={selected}
             onSelect={(id) => {
-              setSelected(id);
+              pick(id);
               setMenuOpen(false);
             }}
           />

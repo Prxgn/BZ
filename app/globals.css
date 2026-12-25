@@ -3058,18 +3058,17 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 
 /* Drag for a mouse, arrows for a phone — which gets no HTML5 drag events
    at all, and is where half of this app is used. */
-.cs-dept-grip{display:inline-flex;align-items:center;gap:1px;}
 .cs-grip{
-  cursor:grab;user-select:none;padding:0 2px;
-  font-size:13px;line-height:1;color:var(--ink-soft);
+  cursor:grab;user-select:none;padding:0 4px;
+  font-size:14px;line-height:1;color:var(--ink-soft);
 }
 .cs-grip:active{cursor:grabbing;}
-.cs-nudge{
-  border:none;background:none;cursor:pointer;padding:0 1px;
-  font-size:8px;line-height:1;color:var(--ink-soft);
-}
-.cs-nudge:hover:not(:disabled){color:var(--gold-ink);}
-.cs-nudge:disabled{opacity:.25;cursor:default;}
+/* The name is said, not typed: a span now, sized like the box it was. */
+.cs-dept-name{font-size:13px;font-weight:600;color:var(--ink-strong);}
+.cs-dept-list{margin-top:9px;font-size:12px;color:var(--ink-soft);}
+.cs-dept-list summary{cursor:pointer;font-weight:700;color:var(--ink);}
+.cs-dept-group{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:7px;}
+.cs-dept-groupname{flex:1 1 100%;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);margin-top:4px;}
 .cs-dept-hint{margin:0 0 7px;font-size:11.5px;line-height:1.5;color:var(--ink-soft);}
 /* Said, not asked. The class and the number are definitions and live in
    Setup; this screen arranges the list. */
@@ -3121,9 +3120,8 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   .cs-dept input,.cs-dept select{font-size:16px;}
   .cs-dept-name{flex:1 1 100% !important;}
   .cs-dept select{flex:1 1 100% !important;}
-  /* Bigger targets, because on a phone the arrows are the whole feature —
-     a touch screen fires no HTML5 drag events at all. */
-  .cs-nudge{font-size:13px;padding:6px 4px;}
+  /* A touch screen fires no HTML5 drag events; the Order number in Setup
+     is how the list is arranged from a phone. */
   .cs-grip{display:none;}
   .cs-dept:not(.cs-dept-new){padding-bottom:9px;border-bottom-color:var(--line);}
 }
@@ -4146,3 +4144,29 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .needs-update p{margin:0 0 14px;font-size:14.5px;line-height:1.55;}
 .needs-update pre{margin:0 0 14px;padding:12px 14px;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.5;background:#f1efe8;border:1px solid #d9d4c7;border-radius:8px;}
 .needs-update-note{color:#6b6559;font-size:13px;}
+
+/* Setup › Departments: the standard list, ticked.
+   One row per department, its controls appearing once it is ticked. */
+.cat-group{margin-top:14px;}
+.cat-groupname{margin:0 0 4px;font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-soft);}
+.cat-row{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:5px 0;border-top:1px solid var(--line);}
+.cat-row.on{background:var(--gold-bg);margin:0 -8px;padding:6px 8px;border-radius:8px;border-top-color:transparent;}
+.cat-pick{display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-width:200px;}
+.cat-pick input{accent-color:var(--gold);width:16px;height:16px;margin:0;}
+.cat-name{font-size:13.5px;color:var(--ink);}
+.cat-row.on .cat-name{font-weight:700;color:var(--ink-strong);}
+.cat-controls{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;flex:1 1 auto;}
+.cat-field{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);}
+.cat-field input{width:64px;padding:4px 6px;font-family:var(--mono);font-size:12.5px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);}
+.cat-field input:focus{outline:none;border-color:var(--gold);}
+.cat-flag{display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);padding:3px 7px;border:1px solid var(--line);border-radius:7px;background:var(--card);}
+.cat-flag input{accent-color:var(--gold);margin:0;}
+.cat-flag.on{color:var(--gold-ink);border-color:var(--gold);}
+@media (max-width:640px){
+  .cat-field input,.cs-dept-code{font-size:16px;}
+  .cat-pick{min-width:0;flex:1 1 100%;}
+}
+.cat-own{font-size:9px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);border:1px solid var(--line);border-radius:4px;padding:0 5px;}
+.cat-more{margin-top:20px;}
+.cat-subgroup{display:block;font-size:11px;font-weight:700;color:var(--ink-soft);margin:8px 0 4px;}
+.cat-chips{display:flex;flex-wrap:wrap;gap:5px;}

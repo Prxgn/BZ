@@ -193,6 +193,7 @@ export function CrudPanel({
   emptyText,
   defaults,
   required = [fields[0].key],
+  also,
   date,
   refreshKey,
 }: {
@@ -205,6 +206,9 @@ export function CrudPanel({
   defaults?: Draft;
   /** What it takes to be one of these. It files itself once it has them. */
   required?: string[];
+  /** A rule no single field can say — a check needs its number, an EFT its
+      date. Returns what is still needed, in words, or null. */
+  also?: (v: Draft) => string | null;
   /** The day on screen, for a list that is kept by the day. */
   date?: string;
   /* Bumped by a caller that wrote to this endpoint by another route.
@@ -225,7 +229,7 @@ export function CrudPanel({
     endpoint: endpoint.split("?")[0],
     date,
     empty: () => ({ ...defaults }),
-    missing: (v) => stillNeeds(v, fields, required),
+    missing: (v) => stillNeeds(v, fields, required) ?? also?.(v) ?? null,
     toBody: (v) => v,
     onFiled: () => void reload(),
     onToast,

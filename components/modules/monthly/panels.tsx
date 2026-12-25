@@ -2,7 +2,6 @@
 
 import { money } from "../common";
 import { DayBars, GraphPanel } from "../charts";
-import { TAX_CLASSES } from "@/lib/tax/rates";
 
 export interface MoneyDay {
   date: string;
@@ -224,7 +223,7 @@ export function DeptPanel({ d }: { d: Summary }) {
                   {sales.map((l) => (
                     <tr key={l.id}>
                       <td>{l.name}</td>
-                      <td>{TAX_CLASSES.find((c) => c.value === l.taxClass)?.label ?? l.taxClass}</td>
+                      <td>{l.taxClass === "STANDARD" || l.taxClass === "FOOD" ? "Taxed" : "Not taxed"}</td>
                       <td>{money(l.amount)}</td>
                       <td>
                         <Share pct={total > 0 ? (l.amount / total) * 100 : 0} />

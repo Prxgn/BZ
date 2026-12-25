@@ -3,9 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { departmentKey } from "@/lib/modules/daySheet";
 import { cleanDepartmentCode, orderDepartments } from "@/lib/modules/departments";
+import { catalogByKey } from "@/lib/modules/departmentCatalog";
+import { ensureCatalogDepartment } from "@/lib/modules/departmentStore";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
 import { refusal } from "@/lib/modules/refusal";
-import { TAX_CLASSES, asTaxClass, type TaxClass } from "@/lib/tax/rates";
+import { asTaxClass, type TaxClass } from "@/lib/tax/rates";
 
 // The sales departments on the close-out.
 //
@@ -13,11 +15,8 @@ import { TAX_CLASSES, asTaxClass, type TaxClass } from "@/lib/tax/rates";
 // They used to be two lists, and the class picked in Setup did nothing on
 // the screen where the day's sales are typed.
 
-const NAME_MAX = 60;
 
 const no = (error: string, status = 409) => NextResponse.json({ error }, { status });
-const label = (c: string) => TAX_CLASSES.find((t) => t.value === c)?.label ?? c;
-const cleanName = (raw: unknown) => (typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "");
 
 /* What a department carries as well as its class. The line keeps its own copy
    of both so that a version of the app from before departments still taxes it
@@ -130,22 +129,25 @@ export async function POST(request: Request) {
      Setup, so that the one place tax classes are set can see it. */
   if (body?.adopt === true) return adoptLines(storeId);
 
-  const pickedId = typeof body?.departmentId === "string" ? body.departmentId : null;
-  const typedName = cleanName(body?.name);
-  const typedClass = asTaxClass(body?.taxClass);
-  if (!pickedId) {
-    if (!typedName || typedName.length > NAME_MAX) return no(`Give the department a name, up to ${NAME_MAX} letters.`, 400);
-    if (!typedClass) return no("Pick a tax class.", 400);
-  }
+  /* From the standard list, straight onto the sheet: made in Setup first
+     (or found there, if the store already had it under that name), then
+     put on the close-out like any department Setup has. */
+  const fromList = catalogByKey(body?.catalog);
+  let pickedId = typeof body?.departmentId === "string" ? body.departmentId : null;
+  if (fromList) pickedId = (await ensureCatalogDepartment(prisma, storeId, fromList)).id;
+  /* No typed names. A department is one of the standard list or it is not
+     a department; a store that wants "Kratom" picks General Merchandise or
+     asks for the list to grow. */
+  if (!pickedId) return no("Pick a department from the list. Names aren't typed in any more.", 400);
 
   return guarded(storeId, async (tx) => {
     const lines = await tx.daySheetLine.findMany({ where: { storeId, section: "SALES" }, include: { department: true } });
     const departments = await tx.department.findMany({ where: { storeId } });
 
-    const dept = departments.find((d) => (pickedId ? d.id === pickedId : departmentKey(d.name) === departmentKey(typedName)));
-    if (pickedId && !dept) return no("That department isn't in Setup any more.", 404);
-    const name = pickedId && dept ? dept.name : typedName;
-    const taxClass = (pickedId && dept ? asTaxClass(dept.taxClass) : typedClass) ?? "STANDARD";
+    const dept = departments.find((d) => d.id === pickedId);
+    if (!dept) return no("That department isn't in Setup any more.", 404);
+    const name = dept.name;
+    const taxClass = asTaxClass(dept.taxClass) ?? "STANDARD";
 
     const already = lines.filter((l) =>
       l.departmentId ? l.departmentId === dept?.id : departmentKey(l.name) === departmentKey(name)
@@ -153,23 +155,15 @@ export async function POST(request: Request) {
     // Its own line if it has one; failing that, one that is showing.
     const line = already.find((l) => l.departmentId) ?? already.find((l) => l.active) ?? already[0];
 
-    if (line?.active && (line.departmentId || !pickedId)) {
+    if (line?.active && line.departmentId) {
       return no(`${line.department?.name ?? line.name} is already on this sheet.`);
-    }
-    // Typed in by hand, but Setup knows it as something else. Taking the class
-    // just typed would change the tax on everything else that uses it.
-    if (!pickedId && dept && dept.taxClass !== taxClass) {
-      return no(`Setup already has ${dept.name}, as ${label(dept.taxClass)}. Add it from the list instead.`);
     }
 
     const more = extras(body);
-    const departmentId =
-      dept?.id ??
-      (await tx.department.create({ data: { storeId, name, ...flags(taxClass), ...more, sortOrder: departments.length } }))
-        .id;
-    // Added from the list, with a number or a flag typed alongside it. The
-    // department in Setup is the one place either lives, so it goes there.
-    if (dept && Object.keys(more).length > 0) {
+    const departmentId = dept.id;
+    // Added with a number or a flag alongside it. The department in Setup
+    // is the one place either lives, so it goes there.
+    if (Object.keys(more).length > 0) {
       await tx.department.update({ where: { id: dept.id }, data: more });
     }
     // A department taken off the sheet left its figures behind. Putting it
@@ -230,11 +224,12 @@ async function reorder(storeId: string, lineIds: string[]) {
        every department NOT on the close-out jumped to the top of
        Purchases. One chart, one order: the sheet's departments take the
        order they were just given, and the others keep their relative
-       order and follow. Spaced by ten so a later drag has somewhere to
-       land without renumbering the lot. */
+       order and follow. Numbered 1, 2, 3 — the same numbers Setup shows
+       in its Order box, so what somebody reads there is the position in
+       the list and nothing cleverer. */
     const onSheet: string[] = [];
     for (const [i, lineId] of lineIds.entries()) {
-      const order = (i + 1) * 10;
+      const order = i + 1;
       const departmentId = known.get(lineId);
       if (departmentId) {
         onSheet.push(departmentId);
@@ -254,7 +249,7 @@ async function reorder(storeId: string, lineIds: string[]) {
       })
     );
     for (const [i, d] of rest.entries()) {
-      await tx.department.update({ where: { id: d.id }, data: { sortOrder: (lineIds.length + i + 1) * 10 } });
+      await tx.department.update({ where: { id: d.id }, data: { sortOrder: lineIds.length + i + 1 } });
     }
     return null;
   });
@@ -276,10 +271,10 @@ export async function PATCH(request: Request) {
   }
 
   const lineId = typeof body?.lineId === "string" ? body.lineId : "";
-  const newName = body?.name === undefined ? null : cleanName(body.name);
-  if (newName !== null && (!newName || newName.length > NAME_MAX)) {
-    return no(`Give the department a name, up to ${NAME_MAX} letters.`, 400);
-  }
+  // Names come from the standard list. A rename here would make this
+  // store's "Tobacco" stop lining up with every other store's.
+  if (body?.name !== undefined) return no("Department names come from the standard list and aren't changed here.", 400);
+  const newName: string | null = null;
   const asked = body?.taxClass === undefined ? null : asTaxClass(body.taxClass);
   if (body?.taxClass !== undefined && !asked) return no("Pick a tax class.", 400);
   const more = extras(body);

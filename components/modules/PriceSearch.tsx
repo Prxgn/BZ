@@ -21,7 +21,7 @@ const BLANK = {
   name: "",
   upc: "",
   departmentId: "",
-  taxClass: "",
+  taxed: "",
   active: "yes",
   priceOp: "gt",
   price: "",
@@ -136,11 +136,10 @@ export function PriceSearch({
               </option>
             ))}
           </select>
-          <select value={f.taxClass} onChange={(e) => set("taxClass", e.target.value)}>
-            <option value="">Any tax class</option>
-            <option value="STANDARD">Standard</option>
-            <option value="FOOD">Food</option>
-            <option value="EXEMPT">Exempt</option>
+          <select value={f.taxed} onChange={(e) => set("taxed", e.target.value)}>
+            <option value="">Taxed or not</option>
+            <option value="yes">Taxed</option>
+            <option value="no">Not taxed</option>
           </select>
           <select value={f.active} onChange={(e) => set("active", e.target.value)}>
             <option value="yes">Selling</option>

@@ -36,6 +36,10 @@ export interface CrudConfig {
      one table — a register department number with a stray space in it —
      rather than another flag on this config for every one of them. */
   clean?: (fields: Record<string, unknown>) => Record<string, unknown>;
+  /* A rule the row has to satisfy that no single field can express: a
+     check needs its number, an EFT needs its date. Returns the sentence
+     to refuse with, or null. Runs after `clean`, on what will be written. */
+  refuse?: (fields: Record<string, unknown>) => string | null;
   orderBy?: Record<string, "asc" | "desc">;
   include?: Record<string, unknown>;
   // Extra where-clause built from query params (e.g. ?date=2026-09-07).
@@ -118,6 +122,8 @@ export function crudHandlers(cfg: CrudConfig) {
       const fields = coerce(body, cfg);
       const dateErr = futureDateError(fields);
       if (dateErr) return NextResponse.json({ error: dateErr }, { status: 400 });
+      const why = cfg.refuse?.(fields);
+      if (why) return NextResponse.json({ error: why }, { status: 400 });
 
       if (!(await refsAreOurs(fields, session.storeId))) {
         return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
@@ -159,6 +165,10 @@ export function crudHandlers(cfg: CrudConfig) {
       const fields = coerce(body, cfg);
       const dateErr = futureDateError(fields);
       if (dateErr) return NextResponse.json({ error: dateErr }, { status: 400 });
+      /* On a PATCH the body may carry only what changed, so the rule is
+         judged against the row as it will be, not against the fragment. */
+      const why = cfg.refuse?.({ ...(existing as Record<string, unknown>), ...fields });
+      if (why) return NextResponse.json({ error: why }, { status: 400 });
 
       if (!(await refsAreOurs(fields, session.storeId))) {
         return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });

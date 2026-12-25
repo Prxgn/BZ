@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isRouteDate, routeParam, writeRoute } from "@/lib/hashRoute";
 import { DayPicker } from "./DayPicker";
 import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./common";
 import { RecordBar, useRecordForm } from "../useRecordForm";
@@ -9,9 +10,24 @@ import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } fr
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 
+const TABS = ["sale", "purchase", "expense", "fuel"] as const;
+
 export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
-  const [tab, setTab] = useState("sale");
-  const [date, setDate] = useState(todayStr());
+  /* Picked up from the address bar, so a reload — or a phone that dropped
+     the tab — comes back to the same tab and the same day. This component
+     is never rendered on the server (the shell picks it after mount), so
+     reading the hash in the initialiser cannot mismatch anything. */
+  const [tab, setTab] = useState<string>(() => {
+    const t = routeParam("tab");
+    return t && (TABS as readonly string[]).includes(t) ? t : "sale";
+  });
+  const [date, setDate] = useState(() => {
+    const d = routeParam("date");
+    return isRouteDate(d) ? d : todayStr();
+  });
+  useEffect(() => {
+    writeRoute("daily", { tab, date });
+  }, [tab, date]);
 
   return (
     <>
@@ -77,8 +93,23 @@ function ExpensePanel({ date, onToast }: { date: string; onToast: (m: string) =>
             { value: "eft", label: "EFT" },
           ],
         },
-        { key: "reference", label: "Reference" },
+        {
+          key: "reference",
+          label: "Check # / reference",
+          hint: "Required when paid by check — it is what matches the bank statement",
+        },
+        { key: "eftDate", label: "EFT date", type: "date", hint: "Required when paid by EFT — the day it clears" },
       ]}
+      /* A check without its number and an EFT without its date are the
+         two things the bank screen cannot reconcile. The server refuses
+         them too; this says so before the save is tried. */
+      also={(v) =>
+        v.tender === "check" && !String(v.reference ?? "").trim()
+          ? "the check number"
+          : v.tender === "eft" && !v.eftDate
+            ? "the EFT date"
+            : null
+      }
       columns={[
         { key: "payee", label: "Paid to" },
         { key: "account", label: "Account", format: (r) => ((r.account as Row | null)?.name as string) ?? "—" },
@@ -196,7 +227,14 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       !f.vendorId && !f.invoiceNo && !f.dueDate && f.others.length === 0 &&
       Object.values(f.byDept).every((d) => !d.cost && !d.retail && !d.pct) &&
       Object.values(f.pay).every((v) => !v),
-    missing: (f) => (purchaseLines(f).some((l) => l.cost !== 0) ? (f.date ? null : "a date") : "a cost against a department"),
+    missing: (f) => {
+      if (!purchaseLines(f).some((l) => l.cost !== 0)) return "a cost against a department";
+      if (!f.date) return "a date";
+      // The same rule the server applies, said before the save is tried.
+      if (Number(f.pay.paidCheck) > 0 && !f.pay.checkNo.trim()) return "the check number";
+      if (Number(f.pay.paidEft) > 0 && !f.pay.eftDate) return "the EFT date";
+      return null;
+    },
     toBody: (f) => ({
       date: f.date,
       vendorId: f.vendorId,

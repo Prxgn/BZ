@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth/require";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { recordId } from "@/lib/recordId";
 import { ownedElsewhere, refusal } from "@/lib/modules/refusal";
+import { settlementProblem } from "@/lib/modules/settlement";
 
 // Purchases carry per-department cost/retail lines, so they don't fit the
 // generic CRUD factory — the lines have to be replaced atomically with the
@@ -107,6 +108,8 @@ async function save(request: Request) {
 
   const lines = cleanLines(body?.lines);
   const head = header(body);
+  const unsettled = settlementProblem(head);
+  if (unsettled) return NextResponse.json({ error: unsettled }, { status: 400 });
   if (!(await picksAreOurs(head.vendorId, lines, session.storeId))) {
     return NextResponse.json({ error: ownedElsewhere.error }, { status: ownedElsewhere.status });
   }

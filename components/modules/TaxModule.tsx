@@ -210,7 +210,7 @@ function Liability({ onToast }: { onToast: (m: string) => void }) {
                   {data.unmapped.join(", ")}. These are being taxed on the register&apos;s own taxable flag rather than a
                   tax class you chose.
                 </div>
-                <div className="finding-action">Add them under Setup › Departments and give each one a tax class.</div>
+                <div className="finding-action">Add them under Setup › Departments and mark each one taxed or not.</div>
               </div>
             </div>
           )}

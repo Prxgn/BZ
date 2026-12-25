@@ -650,7 +650,13 @@ model Expense {
   payee     String          @default("")
   amount    Float           @default(0)
   tender    String          @default("cash") // cash | check | card | eft
+  /** The check number when paid by check. A check without its number
+      cannot be matched to the bank statement, which is the whole reason
+      the tender is recorded. */
   reference String          @default("")
+  /** When an EFT clears — not the expense date. Required when the tender
+      is EFT, for the same reason the check needs its number. */
+  eftDate   String?
   notes     String          @default("")
   createdAt DateTime        @default(now())
 

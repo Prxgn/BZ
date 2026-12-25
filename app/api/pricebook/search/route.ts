@@ -34,7 +34,8 @@ export async function GET(request: Request) {
   const name = (q.get("name") ?? "").trim();
   const upc = (q.get("upc") ?? "").trim();
   const departmentId = (q.get("departmentId") ?? "").trim();
-  const taxClass = (q.get("taxClass") ?? "").trim();
+  // Taxed or not — the only distinction a store is asked to make.
+  const taxed = (q.get("taxed") ?? "").trim();
   const active = q.get("active");
 
   const where: Record<string, unknown> = { storeId: session.storeId };
@@ -53,7 +54,7 @@ export async function GET(request: Request) {
 
   /* A tax rate is a property of the department, not the item, so that
      filter reaches through the relation rather than duplicating it. */
-  if (taxClass) where.department = { is: { taxClass } };
+  if (taxed === "yes" || taxed === "no") where.department = { is: { taxable: taxed === "yes" } };
 
   let rows = await prisma.item.findMany({
     where,

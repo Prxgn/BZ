@@ -33,4 +33,5 @@ export const EXPECTED_MIGRATIONS: readonly string[] = [
   "20261223120000_sheet_departments",
   "20261223130000_department_code_and_groups",
   "20261223140000_register_counters",
+  "20261225090000_expense_eft_date",
 ];

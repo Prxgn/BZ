@@ -21,7 +21,7 @@ import {
   type SheetTax,
 } from "@/lib/modules/daySheet";
 import { FUEL_GRADES, gradeName } from "@/lib/modules/fuel";
-import { TAX_CLASSES, type TaxClass } from "@/lib/tax/rates";
+import { type TaxClass } from "@/lib/tax/rates";
 import { SheetDepartments, type ChangeDepartments, type SheetDepartment } from "./SheetDepartments";
 
 // Closing out a day.
@@ -1121,7 +1121,7 @@ function SalesTax({
               return (
                 <div className="field-row readonly" key={c}>
                   <label>
-                    {TAX_CLASSES.find((x) => x.value === c)?.label}
+                    {c === "STANDARD" ? "Taxed sales" : "Groceries"}
                     <span className="hint">{`${rate}% ${rules.inclusive ? "inside" : "on"} ${money(salesByClass[c])}`}</span>
                   </label>
                   <span className="row-value">{money(classTax(salesByClass[c], c, rules.rates, rules.inclusive).tax)}</span>
@@ -1239,9 +1239,9 @@ function Group({
             <div className="field-row" key={l.id}>
               <label>
                 <LineName line={l} />
-                {sec.id === "SALES" && l.taxClass !== "STANDARD" && (
-                  <span className="hint">{l.departmentId ? TAX_CLASSES.find((c) => c.value === l.taxClass)?.label : "Not taxed"}</span>
-                )}
+                {/* Only the exception is said. Most departments are taxed,
+                    and a hint on every row is a hint nobody reads. */}
+                {sec.id === "SALES" && !l.taxable && <span className="hint">Not taxed</span>}
               </label>
               {editing ? (
                 <span className="cs-lineactions">

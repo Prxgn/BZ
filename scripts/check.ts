@@ -25,6 +25,9 @@ import { sqlStatements } from "../lib/db/statements";
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
+import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
+import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
+import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -2249,10 +2252,12 @@ section("The close-out sheet");
     eq("the row itself is not draggable, so its boxes stay selectable", row > 0, true);
     eq("and the handle, which is, comes after it", grip > row, true);
   }
-  /* A phone fires no HTML5 drag events at all, and half of this app is
-     used on one. The arrows are not a nicety there, they are the feature. */
-  eq("and there are arrows, because a phone has no drag events",
-     /cs-nudge[\s\S]*?onMove\(index, index - 1\)/.test(deptUi), true);
+  /* The arrows are gone, on request: two tiny triangles per row were
+     clutter on the screen whose standing complaint is clutter. A phone
+     still fires no drag events, so the way to order a list from one is
+     the Order number in Setup — which is why that number has to WORK. */
+  eq("there are no up and down arrows on the rows", /cs-nudge|▲|▼/.test(deptUi), false);
+  eq("and the row points at the Order number for a phone", /Order number in Setup/.test(deptUi), true);
   /* Deliberately NOT on this screen: the class, the register number and
      the margin. They are definitions — set once and lived with — and
      having them here made the panel a wall of dropdowns above the only
@@ -2263,9 +2268,20 @@ section("The close-out sheet");
   eq("the tax class is shown on the row, not asked for", /cs-dept-class/.test(deptUi), true);
   eq("so there is no class dropdown left on the close-out", /ClassSelect/.test(deptUi), false);
   eq("and no register number to type here either", /cleanDepartmentCode/.test(deptUi), false);
-  const setupUi = readFileSync("components/modules/SetupModule.tsx", "utf8");
-  eq("Setup is where a class is picked", /key: "taxClass"/.test(setupUi), true);
-  eq("and where the register number is typed", /key: "code"/.test(setupUi), true);
+  const setupUi = readFileSync("components/modules/DepartmentCatalogPanel.tsx", "utf8");
+  eq("Setup is where taxed-or-not is set", /onSave\(\{ taxable: e\.target\.checked \}\)/.test(setupUi), true);
+  eq("and where the register number is typed", /onSave\(\{ code \}\)/.test(setupUi), true);
+  /* The Order box is a POSITION. As a raw sort key, typing 3 against a
+     list numbered 10, 20, 40 sent the row to the top, and typing 2 beside
+     another 2 did nothing anybody could see. */
+  eq("and where the Order number is typed, as a position", /onSave\(\{ position: n \}\)/.test(setupUi), true);
+  eq("the box shows where the row is, not a stored key", /position=\{i \+ 1\}/.test(setupUi), true);
+  {
+    const sr = readFileSync("app/api/setup/departments/route.ts", "utf8");
+    eq("the server moves it there and renumbers the lot 1, 2, 3", /sortOrder: i \+ 1/.test(sr) && /async function moveTo/.test(sr), true);
+    eq("under the store's lock, so two edits cannot interleave", /FOR UPDATE/.test(sr), true);
+    eq("and a raw sort key can no longer be sent", /fields: \[[^\]]*"sortOrder"/.test(sr), false);
+  }
 
   /* Setup lists departments, so a sheet line that was never made one
      could be given a class nowhere at all. Opening the editor brings them
@@ -2316,12 +2332,15 @@ section("The close-out sheet");
      that drift apart. */
   eq("the order is written where all three screens read it",
      /tx\.department\.update\(\{ where: \{ id: departmentId \}, data: \{ sortOrder: order \} \}\)/.test(deptRoute2), true);
-  eq("spaced out, so the next drag has somewhere to land", /\(i \+ 1\) \* 10/.test(deptRoute2), true);
+  /* 1, 2, 3 — the position in the list and nothing cleverer. Spaced by
+     ten, the Order box in Setup read 10, 20, 30 and looked like it meant
+     something else. */
+  eq("a dragged list is numbered 1, 2, 3", /const order = i \+ 1;/.test(deptRoute2), true);
   /* Numbering only the sheet's departments left every other one sitting
      at whatever it had — usually 0 — so one drag on Daily sent every
      department NOT on the close-out to the top of Purchases. */
   eq("and every other department is renumbered too, so Purchases does not scramble",
-     /notIn: onSheet[\s\S]*?\(lineIds\.length \+ i \+ 1\) \* 10/.test(deptRoute2), true);
+     /notIn: onSheet[\s\S]*?sortOrder: lineIds\.length \+ i \+ 1 \}/.test(deptRoute2), true);
   /* In the order every screen shows them, not the order Postgres can sort
      a text column in — the rest of the chart turning alphabetical is a
      second surprise on top of the one that fixes. */
@@ -5580,6 +5599,131 @@ section("Migration readiness");
   eq("the API answers 503, not 500", /status: 503/.test(guardSrc) && /status: 503/.test(loginSrc), true);
   eq("the page shows a screen that needs no client code to render",
      /NeedsDatabaseUpdate/.test(pageSrc) && !/"use client"/.test(readFileSync(join(findRoot(), "components/NeedsDatabaseUpdate.tsx"), "utf8")), true);
+}
+
+/* ---------------------------------------------------------
+   Five things asked for on 25 Dec.
+--------------------------------------------------------- */
+section("Reload keeps your place; departments are picked; checks have numbers");
+
+{
+  /* 1. A reload used to put everybody back on the lottery screen: module,
+     tab and day were React state and nothing else. On a phone that is not
+     only the reload button — the browser drops a background tab to save
+     memory, so glancing at a text lost the close-out being keyed. */
+  eq("a place is written into the address bar", formatRoute("daily", { tab: "purchase", date: "2026-12-25" }), "#daily?tab=purchase&date=2026-12-25");
+  eq("and read back the same", parseRoute("#daily?tab=purchase&date=2026-12-25"), { module: "daily", params: { tab: "purchase", date: "2026-12-25" } });
+  eq("a module alone is a place", parseRoute("#setup"), { module: "setup", params: {} });
+  eq("nothing in the bar is nowhere, not a crash", parseRoute(""), null);
+  // The hash is typeable, so it is input: nothing in it is trusted.
+  eq("a script in the bar is not a place", parseRoute("#<script>"), null);
+  eq("and a hostile value is dropped, not carried", parseRoute("#daily?tab=<img onerror=x>")?.params.tab, undefined);
+  eq("an empty parameter is left out rather than written as blank", formatRoute("daily", { tab: "sale", date: undefined }), "#daily?tab=sale");
+  eq("a real day is a day", isRouteDate("2026-12-25"), true);
+  eq("and a made-up one is not", [isRouteDate("tomorrow"), isRouteDate(undefined), isRouteDate("2026-13-45")], [false, false, false]);
+  const hr = readFileSync(join(findRoot(), "lib/hashRoute.ts"), "utf8");
+  /* replaceState, never pushState: the back button has to leave the app,
+     not walk back through every tab somebody tapped today. */
+  eq("the bar is replaced, never pushed onto", /replaceState/.test(hr) && !/pushState\(/.test(hr), true);
+  const shellSrc = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
+  eq("the shell comes back to the module in the bar", /readRoute\(\)/.test(shellSrc) && /writeRoute\(id\)/.test(shellSrc), true);
+  eq("only a module that exists", /MODULES\.some\(\(m\) => m\.id === r\.module\)/.test(shellSrc), true);
+  const dailySrc = readFileSync(join(findRoot(), "components/modules/DailyModule.tsx"), "utf8");
+  eq("Daily comes back to its tab and its day", /writeRoute\("daily", \{ tab, date \}\)/.test(dailySrc), true);
+  eq("and only to a tab it has", /TABS as readonly string\[\]\)\.includes\(t\)/.test(dailySrc), true);
+
+  /* 2 and 3. Departments: a fixed list, ticked, and taxed or not. */
+  const keys = DEPARTMENT_CATALOG.map((c) => c.key);
+  eq(`the standard list has no key twice (${keys.length})`, new Set(keys).size, keys.length);
+  /* Every name a department answers to — its own and the ones stores
+     already use — must lead to one department. Two entries claiming
+     "Paidout" would mean which one a store gets depends on list order. */
+  const claimed = new Map<string, string>();
+  const clashes: string[] = [];
+  for (const { name, key } of catalogNames()) {
+    const k = departmentKey(name);
+    const was = claimed.get(k);
+    if (was && was !== key) clashes.push(`${name} (${was} and ${key})`);
+    claimed.set(k, key);
+  }
+  eq(`no name or alias is claimed by two departments${clashes.length ? ": " + clashes.join(", ") : ""}`, clashes, []);
+  /* The names real stores already have on their charts must be found, or
+     every existing store's list shows up as "store's own". */
+  eq("the names stores already use are recognised",
+     ["Tobacco", "Fountain/Coffee", "Snacks", "Beverage", "Beer & Wine", "Food (non-taxable)", "Sandwich", "Wireless", "Incense", "Scratch Off", "Lottery Paidout"]
+       .map((n) => catalogFor(n) !== null), Array(11).fill(true));
+  eq("an old spelling finds the same department as the new one", catalogFor("Snacks and Chips")?.key, catalogFor("Snacks")?.key);
+  eq("every one is in a group the screen draws", DEPARTMENT_CATALOG.every((c) => (CATALOG_GROUPS as readonly string[]).includes(c.group)), true);
+  eq("and every group has something in it", CATALOG_GROUPS.every((g) => DEPARTMENT_CATALOG.some((c) => c.group === g)), true);
+  /* The defaults that would cost money if wrong. */
+  eq("fuel and lottery start out counted elsewhere, or the day reads over by the forecourt",
+     ["fuel", "lottery", "scratch"].map((k) => catalogByKey(k)?.countsToDay), [false, false, false]);
+  eq("the paidouts subtract", ["lottopaid", "scratchpaid", "otherpaid", "refunds"].map((k) => catalogByKey(k)?.negative), [true, true, true, true]);
+  eq("nothing else does", DEPARTMENT_CATALOG.filter((c) => c.negative).length, 4);
+  eq("a store's own spelling finds the standard one", [catalogFor("CIGARETTES")?.key, catalogFor("cigs")?.key], ["cigarettes", "cigarettes"]);
+  eq("a name the list does not have is nobody", catalogFor("Kratom"), null);
+  eq("and a key it does not have is nobody", catalogByKey("kratom"), null);
+
+  /* Taxed or not is the only question. The four classes stay in the
+     column — the tax engine reads them and a grocery-rate state still
+     needs FOOD — but the answer must not throw away a finer class that
+     already agrees with it. */
+  eq("ticked taxed is the standard rate", classFromTaxed({ taxable: true }).taxClass, "STANDARD");
+  eq("unticked is exempt", classFromTaxed({ taxable: false }).taxClass, "EXEMPT");
+  eq("a grocery department ticked taxed stays grocery", classFromTaxed({ taxable: true, taxClass: "FOOD" }).taxClass, "FOOD");
+  eq("fuel unticked stays fuel", classFromTaxed({ taxable: false, taxClass: "FUEL" }).taxClass, "FUEL");
+  eq("a taxed class unticked is no longer taxed", classFromTaxed({ taxable: false, taxClass: "STANDARD" }).taxClass, "EXEMPT");
+  eq("an edit that does not mention tax leaves it alone", classFromTaxed({ code: "104" }), { code: "104" });
+
+  const setupRoute = readFileSync(join(findRoot(), "app/api/setup/departments/route.ts"), "utf8");
+  const sheetDeptRoute = readFileSync(join(findRoot(), "app/api/daysheet/departments/route.ts"), "utf8");
+  /* No typed names, on either door. A fixed list with one side door
+     through the API is not a fixed list. */
+  eq("Setup cannot be sent a name", /fields: \[[^\]]*"name"/.test(setupRoute), false);
+  eq("Setup adds by the list's key", /catalogByKey\(body\?\.catalog\)/.test(setupRoute), true);
+  eq("the close-out adds by the list's key too", /catalogByKey\(body\?\.catalog\)/.test(sheetDeptRoute), true);
+  eq("and refuses a typed name", /Names aren't typed in any more/.test(sheetDeptRoute), true);
+  eq("and a rename", /aren't changed here/.test(sheetDeptRoute), true);
+  eq("both go through one function, so a new department starts the same from either",
+     /ensureCatalogDepartment\(/.test(setupRoute) && /ensureCatalogDepartment\(/.test(sheetDeptRoute), true);
+  const panel = readFileSync(join(findRoot(), "components/modules/DepartmentCatalogPanel.tsx"), "utf8");
+  eq("Setup has no box to type a department's name into", /placeholder="Tobacco"|label: "Name"/.test(panel), false);
+  eq("nobody is shown a tax class", /TAX_CLASSES|Grocery food|Motor fuel/.test(panel + readFileSync(join(findRoot(), "components/modules/SheetDepartments.tsx"), "utf8")), false);
+  /* 5. The Order number has to be seen to work on the screen it is typed
+     on: the store's departments are listed by it, lowest first. */
+  eq("Setup lists the store's departments in Order, top to bottom",
+     /depts\.filter\(\(d\) => d\.active\)\.sort\(compareDepartments\)/.test(panel), true);
+  eq("a lower Order number comes first, whatever the register number says",
+     orderDepartments([{ code: "1", name: "Fuel", sortOrder: 3 }, { code: "201", name: "Vape", sortOrder: 1 }, { code: "104", name: "Tobacco", sortOrder: 2 }]).map((d) => d.name),
+     ["Vape", "Tobacco", "Fuel"]);
+
+  /* 4. A check has a number and an EFT has a date. */
+  eq("a check with no number is refused", settlementProblem({ paidCheck: 50, checkNo: " ", paidEft: 0, eftDate: null }) !== null, true);
+  eq("with its number it is fine", settlementProblem({ paidCheck: 50, checkNo: "1042", paidEft: 0, eftDate: null }), null);
+  eq("an EFT with no date is refused", settlementProblem({ paidCheck: 0, checkNo: "", paidEft: 300, eftDate: null }) !== null, true);
+  eq("with its date it is fine", settlementProblem({ paidCheck: 0, checkNo: "", paidEft: 300, eftDate: "2026-12-28" }), null);
+  eq("cash and card ask for neither", settlementProblem({ paidCheck: 0, checkNo: "", paidEft: 0, eftDate: null }), null);
+  eq("an expense paid by check needs the number", expenseProblem({ tender: "check", reference: "" }) !== null, true);
+  eq("an expense paid by EFT needs the date", expenseProblem({ tender: "eft", eftDate: null }) !== null, true);
+  eq("an expense paid in cash needs neither", expenseProblem({ tender: "cash" }), null);
+  eq("and with them they pass", [expenseProblem({ tender: "check", reference: "2210" }), expenseProblem({ tender: "eft", eftDate: "2026-12-28" })], [null, null]);
+  const buyRoute = readFileSync(join(findRoot(), "app/api/daily/purchases/route.ts"), "utf8");
+  const expRoute = readFileSync(join(findRoot(), "app/api/daily/expenses/route.ts"), "utf8");
+  /* The server is the rule; the form only says it sooner. */
+  eq("the purchases server enforces it", /settlementProblem\(head\)/.test(buyRoute), true);
+  eq("the expenses server enforces it", /refuse: expenseProblem/.test(expRoute), true);
+  eq("the purchase form says so before the save", /"the check number"/.test(dailySrc) && /"the EFT date"/.test(dailySrc), true);
+  /* A route file may export only its handlers — an extra export is a
+     build error on the deploy, not here. */
+  for (const [name, src] of [["purchases", buyRoute], ["expenses", expRoute], ["setup departments", setupRoute]] as const) {
+    eq(`the ${name} route exports only handlers`, /export (async )?function (?!GET|POST|PATCH|DELETE|PUT)\w+|export const (?!\{)/.test(src), false);
+  }
+  const crudSrc2 = readFileSync(join(findRoot(), "lib/modules/crud.ts"), "utf8");
+  /* On a PATCH the body may carry only what changed. Judged against the
+     fragment, "tender: eft" with the date already on file would be
+     refused; judged against the row as it will be, it is not. */
+  eq("an edit is judged against the whole row, not the fragment sent",
+     /cfg\.refuse\?\.\(\{ \.\.\.\(existing as Record<string, unknown>\), \.\.\.fields \}\)/.test(crudSrc2), true);
 }
 
 /* ---------------------------------------------------------
