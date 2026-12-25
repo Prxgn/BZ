@@ -338,7 +338,7 @@ function Row({
   );
 }
 
-function Flag({
+export function Flag({
   on,
   label,
   title,

@@ -20,10 +20,12 @@ import {
   classTax,
   type FuelSale,
   type SheetTax,
+  lotteryCountedHere,
+  withLotteryCounted,
 } from "@/lib/modules/daySheet";
 import { FUEL_GRADES, gradeName } from "@/lib/modules/fuel";
 import { TAX_CLASSES, type TaxClass } from "@/lib/tax/rates";
-import { SheetDepartments, type ChangeDepartments, type SheetDepartment } from "./SheetDepartments";
+import { Flag, SheetDepartments, type ChangeDepartments, type SheetDepartment } from "./SheetDepartments";
 
 // Closing out a day.
 //
@@ -450,6 +452,8 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   // figure will not load gets done on paper instead.
   const lotteryTyped = sheet.lotteryOverride !== null && sheet.lotteryOverride !== undefined;
   const lotteryUsed = lotteryTyped ? Number(sheet.lotteryOverride) : lottery.total;
+  // False at a store that keeps its lottery money in a drawer of its own.
+  const lotteryHere = lotteryCountedHere(extras);
 
   // A sheet that types its tax on a line of its own is not taxed a second
   // time unless the store asks for it.
@@ -460,10 +464,11 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
     () =>
       daySheetTotals(shown, live, {
         lottery: lotteryUsed,
+        lotteryElsewhere: !lotteryHere,
         fuel: fuelSaleTotal(liveFuel),
         salesTax: taxSetupFor(extras, date, taxRules.rates, taxRules.inclusive, typedTax, Boolean(ownLine)),
       }),
-    [shown, live, lotteryUsed, liveFuel, extras, date, taxRules, typedTax, ownLine]
+    [shown, live, lotteryUsed, lotteryHere, liveFuel, extras, date, taxRules, typedTax, ownLine]
   );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
@@ -676,10 +681,19 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               already, and asking for the same figure twice is asking for the
               two to disagree. It sits on this side because the cash is in
               this drawer — left out, every day with lottery on it read over
-              by exactly the lottery total. */}
+              by exactly the lottery total.
+
+              Unless it is not in this drawer. A store with a lottery drawer
+              of its own counts that money apart, and the tenders typed here
+              never held it: there the figures stay on the sheet, dashed and
+              marked, and Total in goes without them. */}
           <div
-            className="cs-group"
-            title={lotteryTyped ? "Typed in — the Lottery screen is being ignored" : "Taken from the Lottery screen"}
+            className={`cs-group${lotteryHere ? "" : " cs-elsewhere"}`}
+            title={
+              !lotteryHere
+                ? "Kept in its own drawer — shown here, not added to Total in"
+                : lotteryTyped ? "Typed in — the Lottery screen is being ignored" : "Taken from the Lottery screen"
+            }
           >
             <div className="cs-grouphead">
               <span className="t">Lottery</span>
@@ -687,8 +701,27 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                   below is NOT the one the Lottery screen holds, which is
                   the difference between a reconciled day and a typed one. */}
               {lotteryTyped && <span className="cs-flagword">typed in</span>}
+              {!lotteryHere && <span className="cs-flagword">not added</span>}
               <span className="a">{money(lotteryUsed)}</span>
             </div>
+            {/* With the department switches, and worded as they are: this is
+                the same question asked of the one figure that has no
+                department line to ask it on. */}
+            {editing && (
+              <div className="cs-lotto-drawer">
+                <Flag
+                  on={lotteryHere}
+                  label="Lottery counts toward the day"
+                  title="Off for a store that keeps its lottery money in a separate drawer"
+                  onPick={(v) => void saveExtras(withLotteryCounted(extras, v))}
+                >
+                  Counted here
+                </Flag>
+                <span className="hint">
+                  Turn off if lottery money is kept in its own drawer. The figures stay on the sheet, out of Total in and the over or short.
+                </span>
+              </div>
+            )}
             <div className="field-row readonly">
               <label>Instant<span className="hint">net of prizes paid</span></label>
               <span className="row-value">{money(lottery.instant)}</span>
@@ -714,9 +747,12 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
                 Go back to the Lottery screen&apos;s figure
               </button>
             ) : (
-              lottery.total === 0 && (
+              lottery.total === 0 && lotteryHere && (
                 <p className="footer-note">Nothing from the Lottery screen yet — a typed figure still totals.</p>
               )
+            )}
+            {!lotteryHere && !editing && (
+              <p className="footer-note">Kept in its own drawer. Shown for the record, not added to Total in.</p>
             )}
           </div>
 

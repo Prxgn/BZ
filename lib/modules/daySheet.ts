@@ -60,8 +60,11 @@ export interface SheetTotals {
    */
   notCounted: number;
   otherIncome: number;
-  /** What the lottery took, from the Lottery module. Part of what came in. */
+  /** What the lottery took, from the Lottery module. */
   lottery: number;
+  /** How much of that is part of what came in: all of it, or none at a
+      store that keeps its lottery money in a drawer of its own. */
+  lotteryIn: number;
   /** What the pumps took. Part of what came in. */
   fuel: number;
   /** Where the takings ended up: tenders, deposits. */
@@ -128,6 +131,14 @@ export interface SheetExtras {
    * read as over by exactly the lottery total.
    */
   lottery?: number;
+  /**
+   * This store keeps its lottery money in a drawer of its own.
+   *
+   * The figure is still carried and shown, but it is no part of what came
+   * in: the tenders typed on this sheet were counted out of a drawer that
+   * never held it, and adding it put every day out by exactly the lottery.
+   */
+  lotteryElsewhere?: boolean;
   /** What the pumps took. On the came-in side for the same reason lottery
       is: the money is in the same drawer and the tenders already include
       it, so leaving it out reads as short by the whole forecourt. */
@@ -199,7 +210,34 @@ export function parseSheetExtras(raw: string | null | undefined): string[] {
 }
 
 export function isSheetExtra(x: unknown): x is string {
-  return x === "safe" || x === "change" || (typeof x === "string" && /^tax:(\d{4}-\d{2}-\d{2}|off)$/.test(x));
+  return (
+    x === "safe" || x === "change" || x === LOTTERY_ELSEWHERE ||
+    (typeof x === "string" && /^tax:(\d{4}-\d{2}-\d{2}|off)$/.test(x))
+  );
+}
+
+/* ---------------------------------------------------------
+   Lottery in a drawer of its own.
+
+   Written down only when it is off. Most stores ring lottery on the one
+   till, and a store that has never touched the switch must go on being
+   counted the way it always was.
+
+   No day attached, unlike sales tax. Which drawer the lottery money lives
+   in is how the shop is laid out, and it was laid out that way on the days
+   already closed too: those days were wrong by the lottery, and switching
+   this off is what puts them right.
+--------------------------------------------------------- */
+export const LOTTERY_ELSEWHERE = "lottery:off";
+
+/** Whether the lottery's takings are in the drawer this sheet reconciles. */
+export function lotteryCountedHere(extras: string[]): boolean {
+  return !extras.includes(LOTTERY_ELSEWHERE);
+}
+
+export function withLotteryCounted(extras: string[], here: boolean): string[] {
+  const rest = extras.filter((x) => x !== LOTTERY_ELSEWHERE);
+  return here ? rest : [...rest, LOTTERY_ELSEWHERE];
 }
 
 /**
@@ -358,7 +396,8 @@ export function daySheetTotals(
   const lottery = extras.lottery ?? 0;
   const fuel = extras.fuel ?? 0;
   const tax = extras.salesTax ? sheetTax(salesByClass, extras.salesTax) : null;
-  const cameIn = sales + otherIncome + lottery + fuel + (tax?.added ?? 0);
+  const lotteryIn = extras.lotteryElsewhere ? 0 : lottery;
+  const cameIn = sales + otherIncome + lotteryIn + fuel + (tax?.added ?? 0);
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
 
@@ -371,6 +410,7 @@ export function daySheetTotals(
     notCounted,
     otherIncome,
     lottery,
+    lotteryIn,
     fuel,
     accountedFor,
     paidOut,

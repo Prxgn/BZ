@@ -3135,6 +3135,10 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    figures are typed and kept; they are simply not in Total in. */
 .cs-elsewhere .cs-grouphead .a,.cs-elsewhere .field-row label{color:var(--ink-soft);}
 .cs-elsewhere{border-style:dashed;}
+/* The lottery's own "counted here", in the place the department switches
+   would be if the lottery had a department line. */
+.cs-lotto-drawer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0 6px;}
+.cs-lotto-drawer .hint{flex:1 1 220px;font-size:12px;color:var(--ink-soft);line-height:1.4;}
 
 @media (max-width:640px){
   /* 16px or an iPhone zooms the page in on every box. */

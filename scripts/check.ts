@@ -51,7 +51,7 @@ import {
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import {
-  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM,
+  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
 import { actingStore } from "../lib/auth/acting";
@@ -2109,6 +2109,50 @@ section("The close-out sheet");
   eq("off is remembered, or the store would be switched back on", withTaxFrom(from22, null), ["safe", "tax:off"]);
   eq("and reads back", parseSheetExtras('["safe","tax:off"]'), ["safe", "tax:off"]);
   eq("the same department spelled two ways is one", departmentKey("Non-Tax Sales"), departmentKey("non tax sales"));
+
+  /* A store that keeps its lottery money in a drawer of its own.
+
+     The lottery figure sat on the came-in side for every store, on the
+     reasoning that the tickets are rung on the same till. At a store with a
+     separate lottery drawer the cash and cards typed under "accounted for"
+     never held that money, so every day read out by exactly the lottery:
+     short on a day the lottery sold, over on a day it paid out more in
+     prizes than it took. */
+  {
+    const dept = line("SALES");
+    const till = line("MONEY_IN");
+    const day = { [dept.id]: 2000, [till.id]: 2000 };
+    const oneDrawer = daySheetTotals([dept, till], day, { lottery: -182 });
+    const twoDrawers = daySheetTotals([dept, till], day, { lottery: -182, lotteryElsewhere: true });
+    eq("in one drawer the lottery is part of what came in", oneDrawer.cameIn, 1818);
+    eq("so a day the lottery paid out more than it took reads over", oneDrawer.gap, 182);
+    eq("in a drawer of its own it is not part of Total in", twoDrawers.cameIn, 2000);
+    eq("and the day balances without it", twoDrawers.gap, 0);
+    eq("the figure is still there to show", twoDrawers.lottery, -182);
+    eq("and the sheet says how much of it was added", [oneDrawer.lotteryIn, twoDrawers.lotteryIn], [-182, 0]);
+    eq("a good lottery day no longer reads short either",
+       daySheetTotals([dept, till], day, { lottery: 640, lotteryElsewhere: true }).gap, 0);
+    eq("fuel is still counted, it has no drawer of its own",
+       daySheetTotals([dept, till], day, { lottery: 640, fuel: 300, lotteryElsewhere: true }).cameIn, 2300);
+
+    eq("every store counts its lottery here until it says otherwise", lotteryCountedHere([]), true);
+    eq("and whatever else it has switched on does not change that", lotteryCountedHere(["safe", "tax:2026-12-25"]), true);
+    eq("a store with a lottery drawer says so once", lotteryCountedHere(["safe", "lottery:off"]), false);
+    eq("turning it off keeps the rest of the sheet's switches", withLotteryCounted(["safe", "tax:off"], false), ["safe", "tax:off", "lottery:off"]);
+    eq("turning it off twice is still once", withLotteryCounted(["lottery:off"], false), ["lottery:off"]);
+    eq("and on again leaves no trace", withLotteryCounted(["safe", "lottery:off"], true), ["safe"]);
+    eq("the store setting keeps it", parseSheetExtras('["lottery:off","lottery:maybe"]'), ["lottery:off"]);
+
+    const read = (f: string) => readFileSync(join(findRoot(), f), "utf8");
+    const screen = read("components/modules/DaySheet.tsx");
+    const month = read("app/api/reports/summary/route.ts");
+    eq("the close-out asks the store's own setting", /lotteryElsewhere: !lotteryHere/.test(screen) && /lotteryHere = lotteryCountedHere\(extras\)/.test(screen), true);
+    eq("there is a switch for it where the departments are edited", /onPick=\{\(v\) => void saveExtras\(withLotteryCounted\(extras, v\)\)\}/.test(screen), true);
+    eq("the figures stay on the sheet either way", /lottery\.instant/.test(screen) && !/lotteryHere &&\s*\(?\s*<div\s+className="cs-group/.test(screen), true);
+    eq("and it is said to be left out, not silently dropped", /!lotteryHere && <span className="cs-flagword">not added<\/span>/.test(screen), true);
+    eq("the month's over and short is the day's", /lotteryHere = lotteryCountedHere\(extras\)/.test(month) && /\(lotteryHere \? lot : 0\)/.test(month), true);
+    eq("and the month says which kind of store it is", /lotteryCounted: lotteryHere/.test(month), true);
+  }
 
   /* Every screen that totals a close-out has to read its lines with their
      departments. One that reads the bare rows goes back to taxing milk. */
