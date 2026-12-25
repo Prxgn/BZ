@@ -10,6 +10,7 @@ import {
   billTotal,
   coinTotal,
   daySheetTotals,
+  ownTaxLine,
   taxCountedFrom,
   taxSetupFor,
   withTaxFrom,
@@ -114,6 +115,8 @@ interface TaxRules {
   rates: { standard: number; food: number };
   inclusive: boolean;
   configured: boolean;
+  /** The state the rate was taken from, where the store never picked one. */
+  assumedState?: string | null;
 }
 const NO_TAX: TaxRules = { rates: { standard: 0, food: 0 }, inclusive: false, configured: false };
 
@@ -448,16 +451,19 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
   const lotteryTyped = sheet.lotteryOverride !== null && sheet.lotteryOverride !== undefined;
   const lotteryUsed = lotteryTyped ? Number(sheet.lotteryOverride) : lottery.total;
 
-  const taxFrom = taxCountedFrom(extras);
+  // A sheet that types its tax on a line of its own is not taxed a second
+  // time unless the store asks for it.
+  const ownLine = useMemo(() => ownTaxLine(shown), [shown]);
+  const taxFrom = taxCountedFrom(extras, Boolean(ownLine));
   const typedTax = sheet.salesTaxOverride;
   const t = useMemo(
     () =>
       daySheetTotals(shown, live, {
         lottery: lotteryUsed,
         fuel: fuelSaleTotal(liveFuel),
-        salesTax: taxSetupFor(extras, date, taxRules.rates, taxRules.inclusive, typedTax),
+        salesTax: taxSetupFor(extras, date, taxRules.rates, taxRules.inclusive, typedTax, Boolean(ownLine)),
       }),
-    [shown, live, lotteryUsed, liveFuel, extras, date, taxRules, typedTax]
+    [shown, live, lotteryUsed, liveFuel, extras, date, taxRules, typedTax, ownLine]
   );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
@@ -658,7 +664,7 @@ export function DaySheet({ date, onToast }: { date: string; onToast: (msg: strin
               from={taxFrom}
               date={date}
               editing={editing}
-              ownLine={shown.find((l) => (l.section === "SALES" || l.section === "OTHER_INCOME") && /\btax(es)?\b/i.test(l.name) && !/\bnon\b/i.test(l.name))?.name}
+              ownLine={ownLine}
               typed={typedTax}
               onCountFrom={(from) => void saveExtras(withTaxFrom(extras, from))}
               onSave={(v) => saveField("salesTaxOverride", v)}
@@ -1149,6 +1155,12 @@ function SalesTax({
           {!rules.configured && (
             <p className="footer-note cs-warn">
               No tax rate set for this store. Pick its state under Tax › Rates &amp; setup.
+            </p>
+          )}
+          {rules.assumedState && (
+            <p className="footer-note">
+              Worked out at {rules.assumedState}&apos;s rate, because no tax state has been picked for this store. Check it,
+              and add any county rate, under Tax › Rates &amp; setup.
             </p>
           )}
           {rules.inclusive && (

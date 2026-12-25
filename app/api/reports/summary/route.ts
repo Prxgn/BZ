@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, ownTaxLine, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
 import { sheetLinesFor } from "@/lib/modules/sheetLines";
-import { resolveRates } from "@/lib/tax/rates";
+import { resolveRates, taxStateOr } from "@/lib/tax/rates";
 import { costPerGallonDelivered } from "@/lib/modules/fuel";
 
 // Monthly, Report, and Inventory are all the same question asked over
@@ -26,7 +26,7 @@ export async function GET(request: Request) {
   const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports, sheetLines, sheetEntries, sheets, sheetFuel] =
     await Promise.all([
     prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: {
-        commissionRate: true, sheetExtras: true,
+        commissionRate: true, sheetExtras: true, lotteryState: true,
         taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true,
       },
     }),
@@ -106,10 +106,13 @@ export async function GET(request: Request) {
   }
   const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
   const extras = parseSheetExtras(store.sheetExtras);
-  const rates = resolveRates(store);
+  const rates = resolveRates({ ...store, taxState: taxStateOr(store.taxState, store.lotteryState) });
+  // Decided the way the day's own screen decides it, or the month would
+  // total days the sheet never showed.
+  const ownLine = Boolean(ownTaxLine(sheetLines));
   const sheetTotals = (date: string, amounts: Record<string, number>) =>
     daySheetTotals(sheetLines, amounts, {
-      salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride),
+      salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride, ownLine),
     });
   const sheetByDate = new Map(
     [...amountsByDate.entries()].map(([date, amounts]) => [

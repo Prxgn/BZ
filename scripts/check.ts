@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
-import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib/tax/rates";
+import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
@@ -50,7 +50,7 @@ import {
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import {
-  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
+  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
 import { actingStore } from "../lib/auth/acting";
@@ -2028,7 +2028,31 @@ section("The close-out sheet");
   eq("the tax is part of what came in, so the day balances", dayTotals("2026-12-22").balanced, true);
   eq("the register's own figure wins once typed", dayTotals("2026-12-22", pa, false, 59.97).cameIn, 1309.97);
   eq("a day before the store turned it on is left as it was closed", dayTotals("2026-12-21").cameIn, 1250);
-  eq("and so is a store that never did", dayTotals("2026-12-22", pa, false, null, ["safe"]).tax, null);
+  /* Department sales come off the register before tax, so a store that had
+     not switched this on read Over by the tax every day. It is counted for
+     every store now, from one fixed day so nothing already closed moves. */
+  eq("a store that never chose counts it too, from the day every store began to",
+     dayTotals(TAX_FOR_ALL_FROM, pa, false, null, ["safe"]).tax?.worked, 60);
+  eq("and its days closed before that stay as they were closed", dayTotals("2026-12-24", pa, false, null, ["safe"]).tax, null);
+  eq("a store that turned it off stays off", dayTotals("2027-01-05", pa, false, null, ["safe", "tax:off"]).tax, null);
+  eq("a sheet that types its tax on a line of its own is not taxed twice",
+     taxSetupFor(["safe"], "2027-01-05", pa, false, null, true), null);
+  eq("unless that store has said to count it", taxSetupFor(from22, "2027-01-05", pa, false, null, true) !== null, true);
+  const named = (name: string, section = "SALES", active = true) => ({ ...line(section as "SALES"), name, active });
+  eq("a tax line is one the store types its tax on", ownTaxLine([named("Beer"), named("Sales Tax")]), "Sales Tax");
+  eq("non-tax sales is a department, not a tax line", ownTaxLine([named("Non-Tax Sales")]), undefined);
+  eq("a line the store took off the sheet is not one", ownTaxLine([named("Sales Tax", "SALES", false)]), undefined);
+  eq("nor is money set aside for the tax man", ownTaxLine([named("Tax payment", "PAYOUT")]), undefined);
+  eq("a store with no tax state is taxed where its lottery is", taxStateOr("", "PA"), "PA");
+  eq("the state it picked wins", taxStateOr("NJ", "PA"), "NJ");
+  eq("and a state this app has no rate for is no state", taxStateOr("", "OTHER"), "");
+  {
+    const read = (f: string) => readFileSync(join(findRoot(), f), "utf8");
+    eq("the month report decides it the way the day does",
+       /taxSetupFor\(.*ownLine\)/.test(read("app/api/reports/summary/route.ts")) && /taxSetupFor\(.*ownLine\)/.test(read("components/modules/DaySheet.tsx")), true);
+    eq("and both tax a store with no state where its lottery is",
+       ["app/api/reports/summary/route.ts", "app/api/daysheet/route.ts"].every((f) => /taxStateOr\(store\.taxState, store\.lotteryState\)/.test(read(f))), true);
+  }
   eq("tax already inside the sales is not added again", dayTotals("2026-12-22", pa, true).cameIn, 1250);
   eq("a refund takes its tax back with it",
      daySheetTotals([beer, { ...refunds, taxClass: "STANDARD" }], { [beer.id]: 100, [refunds.id]: 50 },
@@ -2038,7 +2062,8 @@ section("The close-out sheet");
   eq("and drops anything it could never turn off", parseSheetExtras('["safe","tax:soon","nonsense",3]'), ["safe"]);
   eq("nonsense is nothing rather than a crash", parseSheetExtras("{oops"), []);
   eq("turning it on again moves the day rather than adding one", withTaxFrom(from22, "2026-12-01"), ["safe", "tax:2026-12-01"]);
-  eq("and off leaves the rest alone", withTaxFrom(from22, null), ["safe"]);
+  eq("off is remembered, or the store would be switched back on", withTaxFrom(from22, null), ["safe", "tax:off"]);
+  eq("and reads back", parseSheetExtras('["safe","tax:off"]'), ["safe", "tax:off"]);
   eq("the same department spelled two ways is one", departmentKey("Non-Tax Sales"), departmentKey("non tax sales"));
 
   /* Every screen that totals a close-out has to read its lines with their

@@ -185,9 +185,9 @@ function sheetTax(sales: Record<TaxClass, number>, setup: SheetTaxSetup): SheetT
 /**
  * The optional parts of the sheet a store has turned on.
  *
- * Sales tax carries the day it was turned on ("tax:2026-12-23"). Days closed
- * before that balanced without it, some because the tax was typed on a line
- * of its own, and counting it on those would put every one of them out.
+ * Sales tax carries the day it is counted from ("tax:2026-12-23"). Days
+ * closed before that balanced without it, some because the tax was typed on
+ * a line of its own, and counting it on those would put every one of them out.
  */
 export function parseSheetExtras(raw: string | null | undefined): string[] {
   try {
@@ -199,16 +199,55 @@ export function parseSheetExtras(raw: string | null | undefined): string[] {
 }
 
 export function isSheetExtra(x: unknown): x is string {
-  return x === "safe" || x === "change" || (typeof x === "string" && /^tax:\d{4}-\d{2}-\d{2}$/.test(x));
+  return x === "safe" || x === "change" || (typeof x === "string" && /^tax:(\d{4}-\d{2}-\d{2}|off)$/.test(x));
 }
 
-export function taxCountedFrom(extras: string[]): string | null {
-  return extras.find((x) => x.startsWith("tax:"))?.slice(4) ?? null;
+/**
+ * The day sales tax began to be counted for every store that had not chosen.
+ *
+ * It used to be something a store switched on. Department sales are keyed off
+ * the register's report, which prints them before tax, so every store that
+ * had not found the switch read Over by the tax, every day. A fixed day
+ * rather than "always": a day already closed is not moved by this, and a
+ * store that wants earlier days counted too says from which one.
+ */
+export const TAX_FOR_ALL_FROM = "2026-12-25";
+
+/**
+ * The line a store types its sales tax on, if its sheet has one.
+ *
+ * Some stores key the register's tax figure as a line of its own. Working it
+ * out for them as well would count it twice, so those are left alone until
+ * the store says which of the two it wants.
+ */
+export function ownTaxLine(lines: { section: DaySheetSection; name: string; active: boolean }[]): string | undefined {
+  return lines.find(
+    (l) =>
+      l.active &&
+      (l.section === "SALES" || l.section === "OTHER_INCOME") &&
+      /\btax(es)?\b/i.test(l.name) &&
+      !/\bnon\b/i.test(l.name)
+  )?.name;
 }
 
-/** The list with sales tax counted from a day, or not at all. */
+/**
+ * The day a store's sales tax is counted from, or null if it isn't.
+ *
+ * What the store said wins, on or off. A store that has said nothing is
+ * counted from the day every store was, unless its sheet has a tax line of
+ * its own.
+ */
+export function taxCountedFrom(extras: string[], ownLine = false): string | null {
+  const said = extras.find((x) => x.startsWith("tax:"))?.slice(4);
+  if (said === "off") return null;
+  return said ?? (ownLine ? null : TAX_FOR_ALL_FROM);
+}
+
+/** The list with sales tax counted from a day, or switched off. Off is
+    written down rather than left out, or the store would be counted again
+    the next time the sheet opened. */
 export function withTaxFrom(extras: string[], from: string | null): string[] {
-  return [...extras.filter((x) => !x.startsWith("tax:")), ...(from ? [`tax:${from}`] : [])];
+  return [...extras.filter((x) => !x.startsWith("tax:")), `tax:${from ?? "off"}`];
 }
 
 /** How a store's tax is worked out on one day, or null if it isn't. */
@@ -217,9 +256,10 @@ export function taxSetupFor(
   date: string,
   rates: SheetTaxSetup["rates"],
   inclusive: boolean,
-  typed: number | null | undefined
+  typed: number | null | undefined,
+  ownLine = false
 ): SheetTaxSetup | null {
-  const from = taxCountedFrom(extras);
+  const from = taxCountedFrom(extras, ownLine);
   return from && date >= from ? { rates, inclusive, typed: typed ?? null } : null;
 }
 

@@ -129,6 +129,18 @@ function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
 }
 
+/**
+ * The state a store's sales tax is worked out for.
+ *
+ * The one it picked; failing that, the one its lottery is in, which is the
+ * state the store stands in. A store nobody had picked a state for was taxed
+ * at nothing, so its close-out showed a tax line of $0 and read Over.
+ */
+export function taxStateOr(taxState: string, lotteryState: string | null | undefined): string {
+  if (taxState) return taxState;
+  return lotteryState && STATE_TAX[lotteryState] ? lotteryState : "";
+}
+
 export function resolveRates(s: TaxSettings): ResolvedRates {
   const state = STATE_TAX[s.taxState] ?? null;
   const stateRate = s.stateRateOverride !== null && s.stateRateOverride >= 0 ? s.stateRateOverride : (state?.stateRate ?? 0);
