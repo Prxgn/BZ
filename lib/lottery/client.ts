@@ -1,7 +1,7 @@
 "use client";
 
 import type { BookFix } from "./correctGame";
-import type { BookStatus, GameCatalogEntry, LotteryData, LotteryStateCode, ReturnType } from "./types";
+import type { BookStatus, GameCatalogEntry, LotteryBook, LotteryData, LotteryStateCode, ReturnType } from "./types";
 
 /** The server answered, and the answer was no. Anything else never arrived. */
 export class ApiError extends Error {
@@ -120,6 +120,19 @@ export function deleteBook(bookNumber: string, reason: string, date: string) {
     method: "DELETE",
     body: JSON.stringify({ reason, date }),
   });
+}
+
+/** WB: activates a safe book and closes it as sold in one step. */
+export function sellWholeBook(bookNumber: string, date: string) {
+  return api<LotteryBook>(`/api/lottery/books/${encodeURIComponent(bookNumber)}/whole`, {
+    method: "POST",
+    body: JSON.stringify({ date }),
+  });
+}
+
+/** Takes a whole-book sale back; the book returns to the safe. */
+export function undoWholeBook(bookNumber: string) {
+  return api<LotteryBook>(`/api/lottery/books/${encodeURIComponent(bookNumber)}/whole`, { method: "DELETE" });
 }
 
 export function restoreBook(bookNumber: string) {

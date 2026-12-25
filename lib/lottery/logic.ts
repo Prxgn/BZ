@@ -7,6 +7,7 @@
 import type {
   LotteryData,
   LotteryBook,
+  BookStatus,
   DailyReportRow,
   GoneBook,
   SettlementWeekRow,
@@ -148,7 +149,10 @@ export function displayTiles(data: LotteryData, opts: DisplayOptions, date: stri
   const picked = opts.picked && opts.picked.length ? new Set(opts.picked) : null;
 
   return data.books
-    .filter((b) => wanted.has(b.status) || (!opts.hideSoldOut && b.status === "sold" && b.dateSoldOut === date))
+    // A whole book never had a box, so it is not a gap on the rack to show.
+    .filter(
+      (b) => wanted.has(b.status) || (!opts.hideSoldOut && b.status === "sold" && b.dateSoldOut === date && !isWholeBook(b))
+    )
     // A pick list narrows what the sources allow; it never widens it. A book
     // picked and then un-sourced must leave the screen, or turning vending
     // off would quietly leave yesterday's picks up there.
@@ -750,6 +754,68 @@ function goneButSellingOn(b: LotteryBook, on?: string): boolean {
 export function placeOf(b: LotteryBook): "counter" | "vending" | "safe" {
   if (b.vendingMachine !== null && b.vendingMachine !== undefined) return "vending";
   return b.dateActivated ? "counter" : "safe";
+}
+
+/**
+ * A book that went out the door in one piece.
+ *
+ * Somebody buys the whole pack, so it never sits in a box on the rack: it
+ * comes out of the safe, is activated and is sold out in the same breath.
+ * Nothing is stored to say so, because nothing needs to be — a book whose
+ * every ticket sold on the day it was activated, with no box and no
+ * machine, IS a whole book, however it was keyed in. Deriving it means the
+ * mark on the screen cannot disagree with the figures beside it.
+ */
+export function isWholeBook(
+  b: Pick<
+    LotteryBook,
+    "status" | "dateActivated" | "dateSoldOut" | "slot" | "vendingMachine" | "activationStart" | "ticketCount" | "readings"
+  >
+): boolean {
+  if (b.status !== "sold" || !b.dateActivated || b.dateSoldOut !== b.dateActivated) return false;
+  if (b.slot != null || b.vendingMachine != null) return false;
+  if ((b.activationStart || 0) !== 0) return false;
+  const days = Object.keys(b.readings);
+  return days.length === 1 && days[0] === b.dateSoldOut && b.readings[days[0]] === b.ticketCount;
+}
+
+/**
+ * Why this book cannot be sold whole on this day, or null if it can.
+ *
+ * Only out of the safe. A book already on the rack has a box and a count,
+ * and closing it is what Soldout on its own row is for — selling it "whole"
+ * would count tickets that were sold, and paid for, on earlier days a
+ * second time.
+ */
+export function wholeBookProblem(
+  b: Pick<LotteryBook, "status" | "dateReceived" | "ticketCount" | "readings">,
+  date: string
+): string | null {
+  if (b.status !== "safe") return "Only a book in the safe can be sold as a whole book.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "Pick the day it was sold.";
+  if (b.dateReceived && b.dateReceived > date) return `That book was not received until ${b.dateReceived}.`;
+  if (!b.ticketCount || b.ticketCount < 1) return "That book has no ticket count, so there is nothing to count as sold.";
+  // A book that went back to the safe after selling from the rack. Its
+  // earlier days are closed; a whole-book sale would have to pretend they
+  // never happened.
+  if (Object.keys(b.readings).length > 0) return "That book has already sold tickets from the counter, so it is not a whole book.";
+  return null;
+}
+
+/**
+ * Why a book standing where this one is cannot be marked sold out.
+ *
+ * A book in the safe has never been in front of a customer. Marking it sold
+ * out there closed a $600 pack without it ever appearing on the counter —
+ * which is exactly what somebody walking out with one would want the record
+ * to say. A whole book that really sold goes through WB on the Counter,
+ * which activates it on the way and leaves it on the day's counter list.
+ */
+export function soldOutProblem(status: BookStatus): string | null {
+  if (status === "safe") {
+    return "A book in the safe cannot be marked sold out. If the whole book was sold, use WB on the Counter.";
+  }
+  return null;
 }
 
 /** Kept for the screens that ask the question directly. */

@@ -413,6 +413,28 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     [guarded, data.books]
   );
 
+  // The server does the three writes together and answers with the book as
+  // it now stands, so the screen shows what was saved and not a guess at it.
+  const sellWholeBook = useCallback(
+    (bookNumber: string, date: string) =>
+      guarded(async () => {
+        const saved = await api.sellWholeBook(bookNumber, date);
+        updateBook(bookNumber, saved);
+        return true;
+      }),
+    [guarded, updateBook]
+  );
+
+  const undoWholeBook = useCallback(
+    (bookNumber: string) =>
+      guarded(async () => {
+        const saved = await api.undoWholeBook(bookNumber);
+        updateBook(bookNumber, saved);
+        return true;
+      }),
+    [guarded, updateBook]
+  );
+
   const toggleBookSettled = useCallback(
     (bookNumber: string, date: string) =>
       guarded(async () => {
@@ -587,6 +609,8 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     setBookSlot,
     moveToSafe,
     markSoldOut,
+    sellWholeBook,
+    undoWholeBook,
     toggleBookSettled,
     setBookFlag,
     removeBook,

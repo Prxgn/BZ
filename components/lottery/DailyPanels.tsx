@@ -8,6 +8,7 @@ import { ManagerPinPrompt } from "./Modals";
 import { EndBox } from "./EndBox";
 import { useScannerCapture } from "./useScannerCapture";
 import type { ScanResult } from "./CameraScanner";
+import { WholeBookModal } from "./WholeBook";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
 import {
@@ -44,6 +45,7 @@ import {
   dollarsFor,
   soldFor,
   startFor,
+  isWholeBook,
   readingOn,
   startsPriceBand,
   tierClass,
@@ -785,7 +787,14 @@ function TicketTableRows({
         return (
           <tr key={b.bookNumber} className={b.status === "sold" ? "row-soldout" : ""}>
             <td className="left slot-cell">
-              {onSlot ? (
+              {isWholeBook(b) ? (
+                // No box to type: it never sat in one. The mark stands where
+                // the box number would, so a whole book cannot be read as a
+                // book somebody forgot to place.
+                <span className="badge-wb" title="Whole book — sold in one go, never in a box">
+                  WB
+                </span>
+              ) : onSlot ? (
                 <input
                   className="slot-input"
                   data-autosave=""
@@ -1003,6 +1012,7 @@ export function CounterPanel({
 }) {
   const { data, selectedDate, actions, showToast, openBookActions } = useLottery();
   const [search, setSearch] = useState("");
+  const [wholeBook, setWholeBook] = useState(false);
   // Vending used to be a separate column. It's the same job on the same books
   // — count what's left — so it's a tab here instead, which also gives the
   // ticket table the width it was being cropped out of.
@@ -1187,6 +1197,7 @@ export function CounterPanel({
         onClose={() => setPendingScan(null)}
         onDone={showToast}
       />
+      <WholeBookModal open={wholeBook} onClose={() => setWholeBook(false)} />
       <h2 className="col-title">Selling</h2>
 
       {/* Here, where the counting is done. The only camera button used to be
@@ -1259,6 +1270,17 @@ export function CounterPanel({
           {searching && (
             <button className="btn btn-ghost btn-sm" onClick={() => setSearch("")}>
               Clear
+            </button>
+          )}
+          {/* On the Counter and nowhere else. A whole book is a sale, and
+              this is the list a sale has to end up in. */}
+          {view === "counter" && !searching && (
+            <button
+              className="btn btn-sm wb-btn"
+              title="Whole book — a full book sold in one go, straight from the safe"
+              onClick={() => setWholeBook(true)}
+            >
+              WB <span>Whole book</span>
             </button>
           )}
         </div>

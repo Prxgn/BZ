@@ -41,6 +41,7 @@ import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesToday
 import { displayTiles, displayPriceTiers, digitsOnly, fitColumns, rackSlots } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
+import { isWholeBook, soldOutProblem, wholeBookProblem } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
   lotteryMonthReport,
@@ -8970,6 +8971,96 @@ async function autosaveChecks() {
   eq("a price is saved by leaving it", /onBlur=\{settled\}/.test(read("components/modules/ScanPrice.tsx")), true);
   eq("an expense goes under the day on screen", /date=\{date\}/.test(read("components/modules/DailyModule.tsx").split("function ExpensePanel")[1].split("function ")[0]), true);
   eq("what the last visit could not send goes on the next", /useResumeRecords\(/.test(shell), true);
+}
+
+/* ---------------------------------------------------------
+   WB — a whole book sold in one go
+--------------------------------------------------------- */
+section("Whole books");
+
+{
+  const D = "2026-12-20";
+  const bk = (over: Record<string, unknown>) =>
+    ({
+      id: "b", bookNumber: "0500001", gameNumber: "1763", packNumber: "0500001", gameName: "Whole",
+      price: 20, ticketCount: 30, totalValue: 600, status: "safe", vendingMachine: null, slot: null,
+      dateReceived: "2026-12-10", dateActivated: null, dateSoldOut: null, dateReturned: null,
+      activationStart: 0, returnValue: null, returnType: null, settled: false, dateSettled: null,
+      flagged: false, lastReconciledDate: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+  const world = (books: LotteryBook[]) =>
+    ({ commissionRate: 0.05, books, reportsByDate: {}, settlements: [], settlementWeeks: {}, games: {} }) as unknown as LotteryData;
+
+  // What the WB route leaves behind.
+  const whole = bk({ status: "sold", dateActivated: D, dateSoldOut: D, readings: { [D]: 30 } });
+  const onRack = bk({ bookNumber: "0500002", status: "counter", dateActivated: "2026-12-12", slot: 1, readings: { "2026-12-19": 4 } });
+  const inSafe = bk({ bookNumber: "0500003" });
+
+  // The theft this exists to close: sold out, straight from the safe, with
+  // the book never having appeared on a counter.
+  eq("a book in the safe cannot be marked sold out", typeof soldOutProblem("safe"), "string");
+  eq("and the refusal says what to do instead", /WB/.test(soldOutProblem("safe") ?? ""), true);
+  eq("a book on the counter still can", soldOutProblem("counter"), null);
+  eq("so can one in a machine", soldOutProblem("vending"), null);
+  eq("and a free book", soldOutProblem("free"), null);
+
+  eq("a safe book can be sold whole", wholeBookProblem(inSafe, D), null);
+  eq("a book on the rack cannot", typeof wholeBookProblem(bk({ status: "counter", dateActivated: "2026-12-12" }), D), "string");
+  eq("nor before it was received", typeof wholeBookProblem(inSafe, "2026-12-09"), "string");
+  eq("nor one that already sold tickets and went back",
+     typeof wholeBookProblem(bk({ readings: { "2026-12-15": 6 } }), D), "string");
+  eq("nor one with no tickets to count", typeof wholeBookProblem(bk({ ticketCount: 0 }), D), "string");
+  eq("nor on a day that is not a day", typeof wholeBookProblem(inSafe, ""), "string");
+
+  eq("a whole book is recognised by what it is", isWholeBook(whole), true);
+  eq("a book sold out over two days is not one",
+     isWholeBook(bk({ status: "sold", dateActivated: "2026-12-19", dateSoldOut: D, readings: { "2026-12-19": 12, [D]: 30 } })), false);
+  eq("nor one that sat in a box", isWholeBook(bk({ status: "sold", dateActivated: D, dateSoldOut: D, slot: 4, readings: { [D]: 30 } })), false);
+  eq("nor one out of a machine",
+     isWholeBook(bk({ status: "sold", dateActivated: D, dateSoldOut: D, vendingMachine: 1, readings: { [D]: 30 } })), false);
+  eq("nor a book still in the safe", isWholeBook(inSafe), false);
+
+  // It is activated in the process: it stands on the counter's list for its
+  // day, not the safe's, and every ticket in it is that day's sales.
+  const data = world([whole, onRack, inSafe]);
+  eq("it shows on the counter the day it sold", counterBooks(data, D).map((b) => b.bookNumber), ["0500001", "0500002"]);
+  eq("and not in the safe that day", safeBooks(data, D).map((b) => b.bookNumber), ["0500003"]);
+  eq("it was still in the safe the day before", safeBooks(data, "2026-12-19").map((b) => b.bookNumber).includes("0500001"), true);
+  eq("the whole book is that day's sales", dollarsFor(whole, D), 600);
+  eq("and they reach the day's total", instantSalesTodayTotal(data, D), 600);
+  eq("it is gone from the counter the next day", counterBooks(data, "2026-12-21").map((b) => b.bookNumber), ["0500002"]);
+
+  // Not mixed up with the boxes.
+  eq("it holds no box against the rack", nextFreeSlot(data.books), 2);
+  eq("and is not a gap on the board",
+     displayTiles(data, { includeVending: false, hideSoldOut: false }, D).map((t) => t.bookNumber), ["0500002"]);
+
+  const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const src = (f: string) => strip(readFileSync(join(findRoot(), f), "utf8"));
+  const patchRoute = src("app/api/lottery/books/[bookNumber]/route.ts");
+  const wholeRoute = src("app/api/lottery/books/[bookNumber]/whole/route.ts");
+  const menu = src("components/lottery/Modals.tsx");
+  const counter = src("components/lottery/DailyPanels.tsx");
+  const picker = src("components/lottery/WholeBook.tsx");
+
+  eq("the server refuses sold-out from the safe, whatever the screen offers",
+     /data\.status === "SOLD"[\s\S]{0,200}soldOutProblem\(book\.status[\s\S]{0,160}status: 409/.test(patchRoute) &&
+       patchRoute.indexOf("soldOutProblem(") < patchRoute.indexOf("prisma.book.update("), true);
+  eq("the book menu offers Soldout only where the rule allows it",
+     /soldOutProblem\(book\.status\) === null\) \{\s*actionsList\.push\(\{\s*label: "Soldout"/.test(menu), true);
+  eq("a whole-book sale is one step, or none of it",
+     /wholeBookProblem\(/.test(wholeRoute) && /prisma\.\$transaction\(\[\s*prisma\.reading\.upsert[\s\S]*prisma\.book\.update/.test(wholeRoute), true);
+  eq("it activates the book on the way", /status: "SOLD",\s*dateActivated: date,\s*dateSoldOut: date/.test(wholeRoute), true);
+  eq("and keeps no box number", /slot: null/.test(wholeRoute), true);
+  eq("it reads the book's full count", /endCount: book\.ticketCount/.test(wholeRoute), true);
+  eq("only this store's book", (wholeRoute.match(/storeId_bookNumber: \{ storeId: session\.storeId, bookNumber \}/g) ?? []).length, 2);
+  eq("undo is only for a whole-book sale", /if \(!isWholeBook\(serializeBook\(book\)\)\)/.test(wholeRoute), true);
+  eq("WB is on the Counter", /view === "counter" && !searching && \(\s*<button[\s\S]{0,260}setWholeBook\(true\)/.test(counter), true);
+  eq("it picks from the safe", /safeBooks\(data\)\.filter\(\(b\) => wholeBookProblem\(b, selectedDate\) === null\)/.test(picker), true);
+  eq("the amount is read back before it is counted", /Sell whole book — \$\{lottoMoney\(book\.totalValue\)\}/.test(picker), true);
+  eq("the row is marked WB where the box would be",
+     /slot-cell">\s*\{isWholeBook\(b\) \? \(\s*<span className="badge-wb"/.test(counter), true);
+  eq("a whole book goes back by undoing the sale", /label: "Undo whole book"/.test(menu) && /if \(!whole && \(/.test(menu), true);
 }
 
 function finish() {
