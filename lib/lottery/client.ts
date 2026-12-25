@@ -1,7 +1,7 @@
 "use client";
 
 import type { BookFix } from "./correctGame";
-import type { BookStatus, GameCatalogEntry, LotteryData, LotteryStateCode, ReturnType } from "./types";
+import type { BookStatus, GameCatalogEntry, LotteryBook, LotteryData, LotteryStateCode, ReturnType } from "./types";
 
 /** The server answered, and the answer was no. Anything else never arrived. */
 export class ApiError extends Error {
@@ -120,6 +120,40 @@ export function deleteBook(bookNumber: string, reason: string, date: string) {
     method: "DELETE",
     body: JSON.stringify({ reason, date }),
   });
+}
+
+/** What a pasted list would add, before anything is added. */
+export interface ImportPreview {
+  ready: { bookNumber: string; gameNumber: string; gameName: string; price: number; ticketCount: number; totalValue: number }[];
+  skipped: { line: number; bookNumber: string; reason: string }[];
+  total: number;
+  date: string;
+}
+
+/** Reads a pasted list and answers with the plan. Writes nothing. Owner only. */
+export function previewImport(text: string, date: string) {
+  return api<ImportPreview>("/api/lottery/import", { method: "POST", body: JSON.stringify({ text, date }) });
+}
+
+/** Carries the same list out: every book into the safe, or none. Owner only. */
+export function importSafeList(text: string, date: string) {
+  return api<{ books: LotteryBook[]; games: GameCatalogEntry[]; total: number }>("/api/lottery/import", {
+    method: "POST",
+    body: JSON.stringify({ text, date, commit: true }),
+  });
+}
+
+/** WB: activates a safe book and closes it as sold in one step. */
+export function sellWholeBook(bookNumber: string, date: string) {
+  return api<LotteryBook>(`/api/lottery/books/${encodeURIComponent(bookNumber)}/whole`, {
+    method: "POST",
+    body: JSON.stringify({ date }),
+  });
+}
+
+/** Takes a whole-book sale back; the book returns to the safe. */
+export function undoWholeBook(bookNumber: string) {
+  return api<LotteryBook>(`/api/lottery/books/${encodeURIComponent(bookNumber)}/whole`, { method: "DELETE" });
 }
 
 export function restoreBook(bookNumber: string) {

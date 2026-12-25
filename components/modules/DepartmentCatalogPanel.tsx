@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCollection, type Row } from "./common";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogFor, type CatalogDepartment } from "@/lib/modules/departmentCatalog";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments } from "@/lib/modules/departments";
@@ -43,9 +43,35 @@ const asDept = (r: Row): Dept => ({
   active: r.active !== false,
 });
 
-export function DepartmentCatalogPanel({ onToast }: { onToast: (m: string) => void }) {
+export function DepartmentCatalogPanel({ onToast, onChanged }: { onToast: (m: string) => void; onChanged?: () => void }) {
   const { rows, loading, reload } = useCollection("/api/setup/departments", onToast);
   const [busy, setBusy] = useState(false);
+  /* The row being dragged and the row it is over, by position. Held here
+     rather than read from the drag event, which Safari will not hand over
+     during dragover. */
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+
+  /* One list. A store set up before this had two — departments "in Setup"
+     and departments "on Daily" — and they could disagree. Opening this
+     screen brings them together, once: lines from before departments
+     existed become departments, and every department gets its line. Both
+     calls are idempotent and neither moves a figure. */
+  const joined = useRef(false);
+  useEffect(() => {
+    if (joined.current) return;
+    joined.current = true;
+    void (async () => {
+      const post = (url: string, body: unknown) =>
+        fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      await post("/api/daysheet/departments", { adopt: true });
+      await post("/api/setup/departments", { sync: true });
+      await reload();
+      onChanged?.();
+    })();
+    // Once per mount. reload and onChanged are new functions each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const depts = useMemo(() => rows.map(asDept), [rows]);
   // What the store has, by the name the list would give it.
@@ -76,6 +102,7 @@ export function DepartmentCatalogPanel({ onToast }: { onToast: (m: string) => vo
       if (!res.ok) onToast(d.error || "Couldn't save that");
       else if (said) onToast(said);
       await reload();
+      onChanged?.();
     } catch {
       onToast("No connection, so that didn't save. Try again.");
     } finally {
@@ -109,7 +136,46 @@ export function DepartmentCatalogPanel({ onToast }: { onToast: (m: string) => vo
               <h4 className="cat-groupname">This store&apos;s departments — in order</h4>
               {mine.length === 0 && <p className="helper-inline">None yet. Tick what this store sells from the list below.</p>}
               {mine.map((d, i) => (
-                <div className="cat-row on" key={d.id}>
+                <div
+                  className={`cat-row on${dragging === i ? " dragging" : ""}${over === i && dragging !== null && dragging !== i ? " over" : ""}`}
+                  key={d.id}
+                  /* Only the handle starts a drag. A draggable row is full
+                     of boxes that then cannot have their text selected. */
+                  draggable={false}
+                  onDragOver={(e) => {
+                    if (dragging === null) return;
+                    e.preventDefault();
+                    setOver(i);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    /* The same call the Order box makes: this row, to that
+                       place. One way of ordering, two ways of asking. */
+                    if (dragging !== null && dragging !== i) void send("PATCH", { id: mine[dragging].id, position: i + 1 });
+                    setDragging(null);
+                    setOver(null);
+                  }}
+                >
+                  <span
+                    className="cs-grip"
+                    draggable
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`Drag ${d.name} to reorder`}
+                    title="Drag to reorder, or type its place in the Order box"
+                    onDragStart={(e) => {
+                      // Firefox starts no drag at all without something on it.
+                      e.dataTransfer.setData("text/plain", d.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      setDragging(i);
+                    }}
+                    onDragEnd={() => {
+                      setDragging(null);
+                      setOver(null);
+                    }}
+                  >
+                    ⠿
+                  </span>
                   <label className="cat-pick">
                     <input
                       type="checkbox"

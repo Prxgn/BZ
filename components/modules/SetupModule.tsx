@@ -3,16 +3,17 @@
 import { useEffect, useState } from "react";
 import { routeParam, writeRoute } from "@/lib/hashRoute";
 import { CrudPanel, useCollection } from "./common";
+import { DepartmentsPanel } from "./DepartmentsPanel";
 import { StorePanel } from "./StorePanel";
 import { ScannerPanel } from "./ScannerPanel";
 import { StaffPanel } from "./StaffPanel";
 import { LayoutPanel } from "./LayoutPanel";
-import { DepartmentCatalogPanel } from "./DepartmentCatalogPanel";
 import { FuelSetupPanel } from "./FuelSetupPanel";
 
-export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
-  // Which Setup tab, kept in the address bar so a reload keeps it.
-  const [tab, setTab] = useState(() => routeParam("tab") ?? "store");
+export function SetupModule({ onToast, start }: { onToast: (m: string) => void; start?: string }) {
+  /* Daily sends people straight to Departments; otherwise wherever the
+     address bar says they were, so a reload keeps the tab; otherwise Store. */
+  const [tab, setTab] = useState(() => start ?? routeParam("tab") ?? "store");
   useEffect(() => {
     writeRoute("setup", { tab });
   }, [tab]);
@@ -62,7 +63,10 @@ export function SetupModule({ onToast }: { onToast: (m: string) => void }) {
 
       {tab === "scanner" && <ScannerPanel onToast={onToast} />}
 
-      {tab === "departments" && <DepartmentCatalogPanel onToast={onToast} />}
+      {/* The whole of what the Daily close-out is made of, and the only
+          place it is changed. Daily used to carry an editing mode of its
+          own for half of this. */}
+      {tab === "departments" && <DepartmentsPanel onToast={onToast} onChanged={departments.reload} />}
 
       {tab === "fuel" && <FuelSetupPanel onToast={onToast} />}
 

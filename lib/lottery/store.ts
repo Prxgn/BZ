@@ -413,6 +413,50 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     [guarded, data.books]
   );
 
+  const previewImport = useCallback(
+    (text: string, date: string) => guarded(() => api.previewImport(text, date)),
+    [guarded]
+  );
+
+  // The books come back as the server filed them, so the safe on screen is
+  // the safe that was saved — names from the catalog and all.
+  const importSafeList = useCallback(
+    (text: string, date: string) =>
+      guarded(async () => {
+        const res = await api.importSafeList(text, date);
+        const added = new Set(res.books.map((b) => b.bookNumber));
+        setData((d) => ({
+          ...d,
+          books: [...d.books.filter((b) => !added.has(b.bookNumber)), ...res.books],
+          games: Object.fromEntries(res.games.map((g) => [g.gameNumber, g])),
+        }));
+        return { count: res.books.length, total: res.total };
+      }),
+    [guarded]
+  );
+
+  // The server does the three writes together and answers with the book as
+  // it now stands, so the screen shows what was saved and not a guess at it.
+  const sellWholeBook = useCallback(
+    (bookNumber: string, date: string) =>
+      guarded(async () => {
+        const saved = await api.sellWholeBook(bookNumber, date);
+        updateBook(bookNumber, saved);
+        return true;
+      }),
+    [guarded, updateBook]
+  );
+
+  const undoWholeBook = useCallback(
+    (bookNumber: string) =>
+      guarded(async () => {
+        const saved = await api.undoWholeBook(bookNumber);
+        updateBook(bookNumber, saved);
+        return true;
+      }),
+    [guarded, updateBook]
+  );
+
   const toggleBookSettled = useCallback(
     (bookNumber: string, date: string) =>
       guarded(async () => {
@@ -587,6 +631,10 @@ export function useLotteryStore(initial: LotteryData, onError: (msg: string) => 
     setBookSlot,
     moveToSafe,
     markSoldOut,
+    previewImport,
+    importSafeList,
+    sellWholeBook,
+    undoWholeBook,
     toggleBookSettled,
     setBookFlag,
     removeBook,

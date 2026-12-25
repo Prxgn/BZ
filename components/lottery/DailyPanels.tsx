@@ -8,6 +8,8 @@ import { ManagerPinPrompt } from "./Modals";
 import { EndBox } from "./EndBox";
 import { useScannerCapture } from "./useScannerCapture";
 import type { ScanResult } from "./CameraScanner";
+import { WholeBookModal } from "./WholeBook";
+import { ImportListModal } from "./ImportList";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
 import { looksLikeRetailBarcode, profileForDigits } from "@/lib/lottery/scan/profiles";
 import {
@@ -44,6 +46,7 @@ import {
   dollarsFor,
   soldFor,
   startFor,
+  isWholeBook,
   readingOn,
   startsPriceBand,
   tierClass,
@@ -785,7 +788,14 @@ function TicketTableRows({
         return (
           <tr key={b.bookNumber} className={b.status === "sold" ? "row-soldout" : ""}>
             <td className="left slot-cell">
-              {onSlot ? (
+              {isWholeBook(b) ? (
+                // No box to type: it never sat in one. The mark stands where
+                // the box number would, so a whole book cannot be read as a
+                // book somebody forgot to place.
+                <span className="badge-wb" title="Whole book — sold in one go, never in a box">
+                  WB
+                </span>
+              ) : onSlot ? (
                 <input
                   className="slot-input"
                   data-autosave=""
@@ -1003,6 +1013,7 @@ export function CounterPanel({
 }) {
   const { data, selectedDate, actions, showToast, openBookActions } = useLottery();
   const [search, setSearch] = useState("");
+  const [wholeBook, setWholeBook] = useState(false);
   // Vending used to be a separate column. It's the same job on the same books
   // — count what's left — so it's a tab here instead, which also gives the
   // ticket table the width it was being cropped out of.
@@ -1187,6 +1198,7 @@ export function CounterPanel({
         onClose={() => setPendingScan(null)}
         onDone={showToast}
       />
+      <WholeBookModal open={wholeBook} onClose={() => setWholeBook(false)} />
       <h2 className="col-title">Selling</h2>
 
       {/* Here, where the counting is done. The only camera button used to be
@@ -1259,6 +1271,17 @@ export function CounterPanel({
           {searching && (
             <button className="btn btn-ghost btn-sm" onClick={() => setSearch("")}>
               Clear
+            </button>
+          )}
+          {/* On the Counter and nowhere else. A whole book is a sale, and
+              this is the list a sale has to end up in. */}
+          {view === "counter" && !searching && (
+            <button
+              className="btn btn-sm wb-btn"
+              title="Whole book — a full book sold in one go, straight from the safe"
+              onClick={() => setWholeBook(true)}
+            >
+              WB <span>Whole book</span>
             </button>
           )}
         </div>
@@ -1339,11 +1362,13 @@ export function CounterPanel({
 }
 
 export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: boolean; onReceive: () => void; onActivate: () => void; slot?: Slot }) {
-  const { data, selectedDate, openBookActions } = useLottery();
+  const { data, selectedDate, openBookActions, role } = useLottery();
+  const [pasting, setPasting] = useState(false);
   const safe = safeBooks(data, selectedDate);
 
   return (
     <section {...slotProps(slot, active, "panel-receive")}>
+      <ImportListModal open={pasting} onClose={() => setPasting(false)} />
       <h2 className="col-title">Safe &amp; Receive</h2>
       <details className="helper-note">
         <summary title="What this panel is for">&#9432;</summary>
@@ -1372,6 +1397,17 @@ export function ReceivePanel({ active, onReceive, onActivate, slot }: { active: 
           <button className="btn btn-gold btn-sm" onClick={onActivate}>
             + Activate
           </button>
+          {/* The owner's, like the route behind it: one press here sets a
+              whole safe's worth of stock. */}
+          {role === "OWNER" && (
+            <button
+              className="btn btn-ghost btn-sm"
+              title="Bring a safe over from another app by pasting its list"
+              onClick={() => setPasting(true)}
+            >
+              Paste a list
+            </button>
+          )}
         </div>
         <div className="card-body tight">
           <div className="table-scroll">

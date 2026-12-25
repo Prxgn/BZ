@@ -12,7 +12,7 @@ import { FuelDeliveryPanel } from "./FuelDelivery";
 
 const TABS = ["sale", "purchase", "expense", "fuel"] as const;
 
-export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
+export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void; onSetup?: () => void }) {
   /* Picked up from the address bar, so a reload — or a phone that dropped
      the tab — comes back to the same tab and the same day. This component
      is never rendered on the server (the shell picks it after mount), so
@@ -47,7 +47,7 @@ export function DailyModule({ onToast }: { onToast: (m: string) => void }) {
         <DayPicker date={date} onChange={setDate} />
       </div>
 
-      {tab === "sale" && <DaySheet date={date} onToast={onToast} />}
+      {tab === "sale" && <DaySheet date={date} onToast={onToast} onSetup={onSetup} />}
       {tab === "purchase" && <Purchases date={date} onToast={onToast} />}
       {tab === "expense" && (
         <ExpensePanel date={date} onToast={onToast} />

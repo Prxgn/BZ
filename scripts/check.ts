@@ -5,11 +5,12 @@
 // Run with:  npx tsx scripts/check.ts
 // Exits non-zero on failure so it can gate a deploy.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
-import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn } from "../lib/tax/rates";
+import { SKIP_SECONDS, arrowSkip, seekTarget, type ArrowContext } from "../lib/demo/skip";
+import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
@@ -43,6 +44,7 @@ import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesToday
 import { displayTiles, displayPriceTiers, digitsOnly, fitColumns, rackSlots } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
+import { isWholeBook, soldOutProblem, wholeBookProblem } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
   lotteryMonthReport,
@@ -52,8 +54,9 @@ import {
   instantNetForDate,
 } from "../lib/lottery/logic";
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
+import { departmentChange, marginChanged, marginPercent, marginShare, taxBadge, type DepartmentDraft } from "../lib/modules/departmentSetup";
 import {
-  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey,
+  billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
 import { actingStore } from "../lib/auth/acting";
@@ -65,6 +68,7 @@ import { isImportedDay, moneyFromInput, startsPriceBand } from "../lib/lottery/l
 import { goneBooks, goneMark, goneOnDate } from "../lib/lottery/logic";
 import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/managerPin";
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
+import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -1172,12 +1176,101 @@ section("Day sheet");
 
   // Naming is the feature. If the sheet cannot be renamed and extended it is
   // just somebody else's sheet with different numbers in it.
-  eq("lines can be added", /\/api\/daysheet\/lines[\s\S]{0,400}method: "POST"/.test(ui), true);
-  eq("lines can be renamed", /renameLine/.test(ui), true);
-  eq("lines can be removed", /removeLine/.test(ui), true);
+  // It is done in Setup, and only there: see "One place to change the sheet".
+  const sheetSetup = decomment(readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8"));
+  eq("lines can be added", /send\("\/api\/daysheet\/lines", json\("POST"/.test(sheetSetup), true);
+  eq("lines can be renamed", /renameLine/.test(sheetSetup), true);
+  eq("lines can be removed", /removeLine/.test(sheetSetup), true);
   // Removing hides rather than deletes: a line carries every amount ever
   // entered against it, so deleting one takes a slice out of every past day.
-  eq("removing a line keeps its history", /active: false/.test(ui), true);
+  eq("removing a line keeps its history", /active: false/.test(sheetSetup), true);
+
+  /* -----------------------------------------------------
+     One place to change the sheet.
+
+     Daily had an "Edit departments" mode: rename, remove, drag, the tax
+     and lottery switches, all one tap from the boxes a day is keyed into.
+     Setup had a second list for the class, the number and the margin. So
+     where a department was changed depended on which part of it, and the
+     owner asked for it to be Setup and Setup alone.
+  ----------------------------------------------------- */
+  eq("Daily has no editing mode", /setEditing|editing\b/.test(ui), false);
+  eq("it changes no line", /\/api\/daysheet\/lines/.test(ui), false);
+  eq("and no department", /\/api\/daysheet\/departments/.test(ui), false);
+  eq("nor any of the store's switches", /sheetExtras|\/api\/store/.test(ui), false);
+  eq("it has no rename or remove to press", />\s*(Rename|Remove|\+ Add a line|Edit departments)\s*</.test(ui), false);
+  eq("it says where the sheet is changed instead", /onSetup/.test(ui) && /Setup › Departments/.test(ui), true);
+  {
+    const shell = decomment(readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8"));
+    const setupScreen = decomment(readFileSync(join(findRoot(), "components/modules/SetupModule.tsx"), "utf8"));
+    eq("and that button lands on Departments, not on whatever Setup was last on",
+       /setSetupStart\("departments"\)/.test(shell) && /useState\(\(\) => start \?\? routeParam\("tab"\) \?\? "store"\)/.test(setupScreen), true);
+    eq("Setup's Departments is the one panel, not a second list beside it",
+       /tab === "departments" && <DepartmentsPanel/.test(setupScreen) && !/endpoint="\/api\/setup\/departments"/.test(setupScreen), true);
+  }
+  {
+    /* The departments part is the standard list, ticked — a typed name, a
+       four-way tax class and up and down arrows were here and were asked
+       out. Taxed or not, and Order as a position. */
+    const cat = readFileSync(join(findRoot(), "components/modules/DepartmentCatalogPanel.tsx"), "utf8");
+    const setupDepts = readFileSync(join(findRoot(), "app/api/setup/departments/route.ts"), "utf8");
+    eq("Setup defines a department", ["No.", "Taxed", "Margin %", "Counted here", "Paidout", "Order"].every((w) => cat.includes(w)), true);
+    eq("the screen that holds the switches draws that list", /<DepartmentCatalogPanel/.test(sheetSetup), true);
+    /* On the chart is on the close-out: one list, not two that disagree. */
+    eq("ticking one puts it on the close-out and unticking takes it off",
+       /putOnSheet\(/.test(setupDepts) && /takeOffSheet\(/.test(setupDepts), true);
+    eq("a store whose two lists had drifted is brought back to one, on a POST", /body\?\.sync === true/.test(setupDepts) && /sync: true/.test(cat), true);
+  }
+  eq("and holds the switches Daily used to", /withLotteryCounted\(extras, e\.target\.checked\)/.test(sheetSetup) && /withTaxFrom\(extras, day\)/.test(sheetSetup) && /withTaxFrom\(extras, null\)/.test(sheetSetup), true);
+  eq("the safe and the coin tray among them", /"safe", "Safe"/.test(sheetSetup) && /"change", "Change"/.test(sheetSetup), true);
+  /* Taking the old editor's styles out left one closing brace behind. Every
+     check passed and every page of the app answered 500, because the whole
+     stylesheet is one file and it no longer parsed. */
+  {
+    const sheetCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    let depth = 0, low = 0;
+    for (const ch of sheetCss) {
+      if (ch === "{") depth++;
+      else if (ch === "}") low = Math.min(low, --depth);
+    }
+    eq("the stylesheet closes every block it opens", depth, 0);
+    eq("and closes none it never opened", low, 0);
+  }
+
+  /* An edit sends what changed and nothing else. The close-out's route
+     reads a name it is sent as a rename and a class as a re-tax of every
+     day closed against the department. */
+  {
+    const was: DepartmentDraft = { code: "104", name: "Tobacco", taxClass: "STANDARD", margin: "30", counts: true, negative: false };
+    eq("ticking one box sends one thing", departmentChange(was, { ...was, counts: false }), { countsToDay: false });
+    eq("saving untouched sends nothing", departmentChange(was, { ...was }), {});
+    eq("a space typed after the name is not a rename", departmentChange(was, { ...was, name: "Tobacco " }), {});
+    eq("a new class is sent as one", departmentChange(was, { ...was, taxClass: "EXEMPT" }), { taxClass: "EXEMPT" });
+    eq("everything at once is everything",
+       departmentChange(was, { code: "105", name: "Cigars", taxClass: "FOOD", margin: "30", counts: false, negative: true }),
+       { name: "Cigars", taxClass: "FOOD", code: "105", countsToDay: false, negative: true });
+    eq("the margin is not the close-out's to carry", "margin" in departmentChange(was, { ...was, margin: "40" }), false);
+    eq("so it is noticed on its own", marginChanged(was, { ...was, margin: "40" }), true);
+    eq("and 30 retyped as 30.0 is no change", marginChanged(was, { ...was, margin: "30.0" }), false);
+
+    /* Stored as a share of the selling price and typed as a percentage. A
+       box that wanted 0.30 got 30 typed into it. */
+    eq("a stored margin reads as a percentage", marginPercent(0.3), "30");
+    eq("to the cent", marginPercent(0.2875), "28.75");
+    eq("none reads as blank", [marginPercent(0), marginPercent(null), marginPercent(undefined)], ["", "", ""]);
+    eq("a typed percentage is stored as a share", marginShare("30"), 0.3);
+    eq("with or without the sign", marginShare(" 28.75% "), 0.2875);
+    eq("blank is no margin", marginShare(""), 0);
+    eq("a hundred is not a margin", marginShare("100"), null);
+    eq("nor is a word", marginShare("lots"), null);
+    eq("nor less than nothing", marginShare("-5"), null);
+    eq("there and back is the same number", marginShare(marginPercent(0.3333)), 0.3333);
+
+    eq("a taxed department says so", taxBadge("STANDARD").label, "Tax");
+    eq("an exempt one says non-tax, as the register does", taxBadge("EXEMPT").label, "Non-tax");
+    eq("food and fuel are their own", [taxBadge("FOOD").tone, taxBadge("FUEL").tone], ["food", "fuel"]);
+    eq("a class nobody has heard of is read as taxed, not as free", taxBadge("???").tone, "tax");
+  }
 
   // A GET must not change anything. The session cookie is SameSite=Lax,
   // which withholds itself from a cross-site POST but still travels on a
@@ -1211,9 +1304,52 @@ section("Sign-in demo");
   // The file the video is expected at, and the comment telling someone where
   // to put it, have to agree — a mismatch is silent, because a missing video
   // looks exactly like a video that has not been added yet.
-  const used = /src="([^"]+\.gif)"/.exec(src);
+  const used = /src="([^"]+\.mp4)"/.exec(src);
   eq("the panel points at a clip file", used !== null, true);
   eq("and the instructions name that same path", used ? src.includes(`public${used[1]}`) : false, true);
+
+  /* The clip is a seven minute guide with a narrator, not a silent loop. It
+     sits on the page every person signs in at, many of them on a phone at a
+     counter, so it must cost them nothing and say nothing until asked. */
+  const tag = /<video[\s\S]*?>/.exec(src)?.[0] ?? "";
+  const still = /poster="([^"]+)"/.exec(tag);
+  const inPublic = (f: string) => join(findRoot(), "public", f);
+  eq("it is a video somebody can pause, seek and make full screen", /\bcontrols\b/.test(tag), true);
+  eq("it never starts talking by itself", /autoPlay|\bloop\b/.test(tag), false);
+  eq("and nobody downloads it who did not press play", /preload="none"/.test(tag), true);
+  eq("it plays in place on a phone rather than taking the screen", /\bplaysInline\b/.test(tag), true);
+  eq("until then it shows a still", still !== null, true);
+  eq("the clip is in the build", used ? existsSync(inPublic(used[1])) : false, true);
+  eq("and so is its still", still ? existsSync(inPublic(still[1])) : false, true);
+  eq("the clip is small enough to start promptly on a phone", used && existsSync(inPublic(used[1])) ? statSync(inPublic(used[1])).size < 25 * 1024 * 1024 : false, true);
+  eq("the still is one a sign-in page can afford", still && existsSync(inPublic(still[1])) ? statSync(inPublic(still[1])).size < 300 * 1024 : false, true);
+
+  /* A guide is watched by somebody doing the thing it describes, who misses
+     a step and wants the last sentence again. The browser's own bar has no
+     button for that. */
+  eq("a skip moves five seconds", SKIP_SECONDS, 5);
+  eq("forward", seekTarget(60, 5, 443), 65);
+  eq("and back", seekTarget(60, -5, 443), 55);
+  eq("back from the first seconds stops at the start", seekTarget(3, -5, 443), 0);
+  eq("forward from the last seconds stops at the end", seekTarget(441, 5, 443), 443);
+  eq("a clip whose length is not known yet can still be stepped", seekTarget(10, 5, NaN), 15);
+  const at = (over: Partial<ArrowContext> = {}): ArrowContext => ({ typing: false, inPlayer: false, playing: true, modified: false, ...over });
+  eq("the right arrow goes forward while it plays", arrowSkip("ArrowRight", at()), 5);
+  eq("the left arrow goes back", arrowSkip("ArrowLeft", at()), -5);
+  eq("paused, the arrows still work with focus on the player", arrowSkip("ArrowLeft", at({ playing: false, inPlayer: true })), -5);
+  eq("paused and somewhere else on the page, they are the page's", arrowSkip("ArrowRight", at({ playing: false })), 0);
+  eq("an arrow in the username box moves the caret, never the clip", arrowSkip("ArrowLeft", at({ typing: true })), 0);
+  eq("even with the clip playing beside it", arrowSkip("ArrowRight", at({ typing: true, inPlayer: true })), 0);
+  eq("a browser shortcut on the arrows is left alone", arrowSkip("ArrowLeft", at({ modified: true })), 0);
+  eq("other keys are not its business", arrowSkip("ArrowUp", at()), 0);
+  eq("the player has a button back and a button forward", (src.match(/className="demo-skip /g) ?? []).length, 2);
+  eq("which move by the same amount as the keys", /skip\(-SKIP_SECONDS\)/.test(src) && /skip\(SKIP_SECONDS\)/.test(src), true);
+  eq("each says what it does to someone who cannot see it", (src.match(/aria-label=\{`(Back|Forward) \$\{SKIP_SECONDS\} seconds`\}/g) ?? []).length, 2);
+  eq("the keys are decided in one tested place", /arrowSkip\(e\.key,/.test(src), true);
+  // Chrome moves a focused video ten seconds on an arrow by itself. Unless
+  // the press is taken on the way down and stopped, one press moved fifteen.
+  eq("and a browser's own step on the same key is stopped",
+     /e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*skip\(by\)/.test(src) && /addEventListener\("keydown", onKey, true\)/.test(src), true);
 
   // A prospective customer must never be shown scaffolding. Anything the
   // panel RENDERS is read by someone deciding whether to buy this.
@@ -2031,7 +2167,31 @@ section("The close-out sheet");
   eq("the tax is part of what came in, so the day balances", dayTotals("2026-12-22").balanced, true);
   eq("the register's own figure wins once typed", dayTotals("2026-12-22", pa, false, 59.97).cameIn, 1309.97);
   eq("a day before the store turned it on is left as it was closed", dayTotals("2026-12-21").cameIn, 1250);
-  eq("and so is a store that never did", dayTotals("2026-12-22", pa, false, null, ["safe"]).tax, null);
+  /* Department sales come off the register before tax, so a store that had
+     not switched this on read Over by the tax every day. It is counted for
+     every store now, from one fixed day so nothing already closed moves. */
+  eq("a store that never chose counts it too, from the day every store began to",
+     dayTotals(TAX_FOR_ALL_FROM, pa, false, null, ["safe"]).tax?.worked, 60);
+  eq("and its days closed before that stay as they were closed", dayTotals("2026-12-24", pa, false, null, ["safe"]).tax, null);
+  eq("a store that turned it off stays off", dayTotals("2027-01-05", pa, false, null, ["safe", "tax:off"]).tax, null);
+  eq("a sheet that types its tax on a line of its own is not taxed twice",
+     taxSetupFor(["safe"], "2027-01-05", pa, false, null, true), null);
+  eq("unless that store has said to count it", taxSetupFor(from22, "2027-01-05", pa, false, null, true) !== null, true);
+  const named = (name: string, section = "SALES", active = true) => ({ ...line(section as "SALES"), name, active });
+  eq("a tax line is one the store types its tax on", ownTaxLine([named("Beer"), named("Sales Tax")]), "Sales Tax");
+  eq("non-tax sales is a department, not a tax line", ownTaxLine([named("Non-Tax Sales")]), undefined);
+  eq("a line the store took off the sheet is not one", ownTaxLine([named("Sales Tax", "SALES", false)]), undefined);
+  eq("nor is money set aside for the tax man", ownTaxLine([named("Tax payment", "PAYOUT")]), undefined);
+  eq("a store with no tax state is taxed where its lottery is", taxStateOr("", "PA"), "PA");
+  eq("the state it picked wins", taxStateOr("NJ", "PA"), "NJ");
+  eq("and a state this app has no rate for is no state", taxStateOr("", "OTHER"), "");
+  {
+    const read = (f: string) => readFileSync(join(findRoot(), f), "utf8");
+    eq("the month report decides it the way the day does",
+       /taxSetupFor\(.*ownLine\)/.test(read("app/api/reports/summary/route.ts")) && /taxSetupFor\(.*ownLine\)/.test(read("components/modules/DaySheet.tsx")), true);
+    eq("and both tax a store with no state where its lottery is",
+       ["app/api/reports/summary/route.ts", "app/api/daysheet/route.ts"].every((f) => /taxStateOr\(store\.taxState, store\.lotteryState\)/.test(read(f))), true);
+  }
   eq("tax already inside the sales is not added again", dayTotals("2026-12-22", pa, true).cameIn, 1250);
   eq("a refund takes its tax back with it",
      daySheetTotals([beer, { ...refunds, taxClass: "STANDARD" }], { [beer.id]: 100, [refunds.id]: 50 },
@@ -2041,8 +2201,54 @@ section("The close-out sheet");
   eq("and drops anything it could never turn off", parseSheetExtras('["safe","tax:soon","nonsense",3]'), ["safe"]);
   eq("nonsense is nothing rather than a crash", parseSheetExtras("{oops"), []);
   eq("turning it on again moves the day rather than adding one", withTaxFrom(from22, "2026-12-01"), ["safe", "tax:2026-12-01"]);
-  eq("and off leaves the rest alone", withTaxFrom(from22, null), ["safe"]);
+  eq("off is remembered, or the store would be switched back on", withTaxFrom(from22, null), ["safe", "tax:off"]);
+  eq("and reads back", parseSheetExtras('["safe","tax:off"]'), ["safe", "tax:off"]);
   eq("the same department spelled two ways is one", departmentKey("Non-Tax Sales"), departmentKey("non tax sales"));
+
+  /* A store that keeps its lottery money in a drawer of its own.
+
+     The lottery figure sat on the came-in side for every store, on the
+     reasoning that the tickets are rung on the same till. At a store with a
+     separate lottery drawer the cash and cards typed under "accounted for"
+     never held that money, so every day read out by exactly the lottery:
+     short on a day the lottery sold, over on a day it paid out more in
+     prizes than it took. */
+  {
+    const dept = line("SALES");
+    const till = line("MONEY_IN");
+    const day = { [dept.id]: 2000, [till.id]: 2000 };
+    const oneDrawer = daySheetTotals([dept, till], day, { lottery: -182 });
+    const twoDrawers = daySheetTotals([dept, till], day, { lottery: -182, lotteryElsewhere: true });
+    eq("in one drawer the lottery is part of what came in", oneDrawer.cameIn, 1818);
+    eq("so a day the lottery paid out more than it took reads over", oneDrawer.gap, 182);
+    eq("in a drawer of its own it is not part of Total in", twoDrawers.cameIn, 2000);
+    eq("and the day balances without it", twoDrawers.gap, 0);
+    eq("the figure is still there to show", twoDrawers.lottery, -182);
+    eq("and the sheet says how much of it was added", [oneDrawer.lotteryIn, twoDrawers.lotteryIn], [-182, 0]);
+    eq("a good lottery day no longer reads short either",
+       daySheetTotals([dept, till], day, { lottery: 640, lotteryElsewhere: true }).gap, 0);
+    eq("fuel is still counted, it has no drawer of its own",
+       daySheetTotals([dept, till], day, { lottery: 640, fuel: 300, lotteryElsewhere: true }).cameIn, 2300);
+
+    eq("every store counts its lottery here until it says otherwise", lotteryCountedHere([]), true);
+    eq("and whatever else it has switched on does not change that", lotteryCountedHere(["safe", "tax:2026-12-25"]), true);
+    eq("a store with a lottery drawer says so once", lotteryCountedHere(["safe", "lottery:off"]), false);
+    eq("turning it off keeps the rest of the sheet's switches", withLotteryCounted(["safe", "tax:off"], false), ["safe", "tax:off", "lottery:off"]);
+    eq("turning it off twice is still once", withLotteryCounted(["lottery:off"], false), ["lottery:off"]);
+    eq("and on again leaves no trace", withLotteryCounted(["safe", "lottery:off"], true), ["safe"]);
+    eq("the store setting keeps it", parseSheetExtras('["lottery:off","lottery:maybe"]'), ["lottery:off"]);
+
+    const read = (f: string) => readFileSync(join(findRoot(), f), "utf8");
+    const screen = read("components/modules/DaySheet.tsx");
+    const month = read("app/api/reports/summary/route.ts");
+    eq("the close-out asks the store's own setting", /lotteryElsewhere: !lotteryHere/.test(screen) && /lotteryHere = lotteryCountedHere\(extras\)/.test(screen), true);
+    eq("there is a switch for it where the departments are edited",
+       /onSave\(withLotteryCounted\(extras, e\.target\.checked\)\)/.test(read("components/modules/DepartmentsPanel.tsx")), true);
+    eq("the figures stay on the sheet either way", /lottery\.instant/.test(screen) && !/lotteryHere &&\s*\(?\s*<div\s+className="cs-group/.test(screen), true);
+    eq("and it is said to be left out, not silently dropped", /!lotteryHere && <span className="cs-flagword">not added<\/span>/.test(screen), true);
+    eq("the month's over and short is the day's", /lotteryHere = lotteryCountedHere\(extras\)/.test(month) && /\(lotteryHere \? lot : 0\)/.test(month), true);
+    eq("and the month says which kind of store it is", /lotteryCounted: lotteryHere/.test(month), true);
+  }
 
   /* Every screen that totals a close-out has to read its lines with their
      departments. One that reads the bare rows goes back to taxing milk. */
@@ -2237,7 +2443,7 @@ section("The close-out sheet");
      There was no way to. The number decided, Setup's Sort order field was
      ignored for anything that had one, and the list could not be moved.
   ----------------------------------------------------- */
-  const deptUi = readFileSync("components/modules/SheetDepartments.tsx", "utf8");
+  const deptUi = readFileSync("components/modules/DepartmentCatalogPanel.tsx", "utf8");
   eq("a department can be dragged into place", /draggable\b/.test(deptUi), true);
   /* Only the handle drags. A draggable row is full of text boxes that
      then cannot have a word selected in them — the browser picks up the
@@ -2257,7 +2463,7 @@ section("The close-out sheet");
      still fires no drag events, so the way to order a list from one is
      the Order number in Setup — which is why that number has to WORK. */
   eq("there are no up and down arrows on the rows", /cs-nudge|▲|▼/.test(deptUi), false);
-  eq("and the row points at the Order number for a phone", /Order number in Setup/.test(deptUi), true);
+  eq("and the Order box is there for a phone, where nothing drags", /type its place in the Order box/.test(deptUi), true);
   /* Deliberately NOT on this screen: the class, the register number and
      the margin. They are definitions — set once and lived with — and
      having them here made the panel a wall of dropdowns above the only
@@ -2265,9 +2471,7 @@ section("The close-out sheet");
      every day already closed against that department, which is not
      something to do by brushing a select on the screen where the day is
      keyed. */
-  eq("the tax class is shown on the row, not asked for", /cs-dept-class/.test(deptUi), true);
-  eq("so there is no class dropdown left on the close-out", /ClassSelect/.test(deptUi), false);
-  eq("and no register number to type here either", /cleanDepartmentCode/.test(deptUi), false);
+  eq("there is no class dropdown anywhere a department is set up", /ClassSelect|<select/.test(deptUi), false);
   const setupUi = readFileSync("components/modules/DepartmentCatalogPanel.tsx", "utf8");
   eq("Setup is where taxed-or-not is set", /onSave\(\{ taxable: e\.target\.checked \}\)/.test(setupUi), true);
   eq("and where the register number is typed", /onSave\(\{ code \}\)/.test(setupUi), true);
@@ -2320,7 +2524,9 @@ section("The close-out sheet");
   /* The whole list is sent, not "move this one up". A drag is a dozen
      small moves and a dropped one leaves the order silently wrong on one
      device and not the other. */
-  eq("the new order is sent whole", /order: next\.map\(\(l\) => l\.id\)/.test(deptUi), true);
+  /* A drag and the Order box are one call: this row, to that place. Two
+     ways of asking and one way of ordering, so they cannot disagree. */
+  eq("a drag says which row and where it was dropped", /position: i \+ 1 \}\)/.test(deptUi) && /onSave\(\{ position: n \}\)/.test(deptUi), true);
   eq("the server takes a whole list", /Array\.isArray\(body\?\.order\)/.test(deptRoute2), true);
   eq("and refuses one that is missing a line, has a duplicate, or names a stranger",
      /seen\.size !== lineIds\.length \|\| lineIds\.some\(\(id\) => !known\.has\(id\)\) \|\| seen\.size !== lines\.length/.test(deptRoute2), true);
@@ -5688,7 +5894,7 @@ section("Reload keeps your place; departments are picked; checks have numbers");
      /ensureCatalogDepartment\(/.test(setupRoute) && /ensureCatalogDepartment\(/.test(sheetDeptRoute), true);
   const panel = readFileSync(join(findRoot(), "components/modules/DepartmentCatalogPanel.tsx"), "utf8");
   eq("Setup has no box to type a department's name into", /placeholder="Tobacco"|label: "Name"/.test(panel), false);
-  eq("nobody is shown a tax class", /TAX_CLASSES|Grocery food|Motor fuel/.test(panel + readFileSync(join(findRoot(), "components/modules/SheetDepartments.tsx"), "utf8")), false);
+  eq("nobody is shown a tax class", /TAX_CLASSES|Grocery food|Motor fuel/.test(panel + readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8")), false);
   /* 5. The Order number has to be seen to work on the screen it is typed
      on: the store's departments are listed by it, lowest first. */
   eq("Setup lists the store's departments in Order, top to bottom",
@@ -6848,7 +7054,8 @@ section("Fitting the close-out on a screen");
   eq("the safe is shown only if asked for", /\{extras\.includes\("safe"\) && \(/.test(sheet), true);
   eq("and so is the coin tray", /\{extras\.includes\("change"\) && \(/.test(sheet), true);
   eq("off unless the store turns them on", JSON.stringify(parseSheetExtras(null)), "[]");
-  eq("turned on where the sheet's own lines are changed", /cs-optional/.test(sheet), true);
+  eq("turned on where the sheet's own lines are changed",
+     /extras\.includes\(id\)/.test(readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8")), true);
   // An unknown id would be a card nothing can ever draw a button for, so
   // it could never be turned off again.
   eq("only cards this app knows about can be stored",
@@ -8923,6 +9130,187 @@ async function autosaveChecks() {
   eq("a price is saved by leaving it", /onBlur=\{settled\}/.test(read("components/modules/ScanPrice.tsx")), true);
   eq("an expense goes under the day on screen", /date=\{date\}/.test(read("components/modules/DailyModule.tsx").split("function ExpensePanel")[1].split("function ")[0]), true);
   eq("what the last visit could not send goes on the next", /useResumeRecords\(/.test(shell), true);
+}
+
+/* ---------------------------------------------------------
+   WB — a whole book sold in one go
+--------------------------------------------------------- */
+section("Whole books");
+
+{
+  const D = "2026-12-20";
+  const bk = (over: Record<string, unknown>) =>
+    ({
+      id: "b", bookNumber: "0500001", gameNumber: "1763", packNumber: "0500001", gameName: "Whole",
+      price: 20, ticketCount: 30, totalValue: 600, status: "safe", vendingMachine: null, slot: null,
+      dateReceived: "2026-12-10", dateActivated: null, dateSoldOut: null, dateReturned: null,
+      activationStart: 0, returnValue: null, returnType: null, settled: false, dateSettled: null,
+      flagged: false, lastReconciledDate: null, readings: {}, ...over,
+    }) as unknown as LotteryBook;
+  const world = (books: LotteryBook[]) =>
+    ({ commissionRate: 0.05, books, reportsByDate: {}, settlements: [], settlementWeeks: {}, games: {} }) as unknown as LotteryData;
+
+  // What the WB route leaves behind.
+  const whole = bk({ status: "sold", dateActivated: D, dateSoldOut: D, readings: { [D]: 30 } });
+  const onRack = bk({ bookNumber: "0500002", status: "counter", dateActivated: "2026-12-12", slot: 1, readings: { "2026-12-19": 4 } });
+  const inSafe = bk({ bookNumber: "0500003" });
+
+  // The theft this exists to close: sold out, straight from the safe, with
+  // the book never having appeared on a counter.
+  eq("a book in the safe cannot be marked sold out", typeof soldOutProblem("safe"), "string");
+  eq("and the refusal says what to do instead", /WB/.test(soldOutProblem("safe") ?? ""), true);
+  eq("a book on the counter still can", soldOutProblem("counter"), null);
+  eq("so can one in a machine", soldOutProblem("vending"), null);
+  eq("and a free book", soldOutProblem("free"), null);
+
+  eq("a safe book can be sold whole", wholeBookProblem(inSafe, D), null);
+  eq("a book on the rack cannot", typeof wholeBookProblem(bk({ status: "counter", dateActivated: "2026-12-12" }), D), "string");
+  eq("nor before it was received", typeof wholeBookProblem(inSafe, "2026-12-09"), "string");
+  eq("nor one that already sold tickets and went back",
+     typeof wholeBookProblem(bk({ readings: { "2026-12-15": 6 } }), D), "string");
+  eq("nor one with no tickets to count", typeof wholeBookProblem(bk({ ticketCount: 0 }), D), "string");
+  eq("nor on a day that is not a day", typeof wholeBookProblem(inSafe, ""), "string");
+
+  eq("a whole book is recognised by what it is", isWholeBook(whole), true);
+  eq("a book sold out over two days is not one",
+     isWholeBook(bk({ status: "sold", dateActivated: "2026-12-19", dateSoldOut: D, readings: { "2026-12-19": 12, [D]: 30 } })), false);
+  eq("nor one that sat in a box", isWholeBook(bk({ status: "sold", dateActivated: D, dateSoldOut: D, slot: 4, readings: { [D]: 30 } })), false);
+  eq("nor one out of a machine",
+     isWholeBook(bk({ status: "sold", dateActivated: D, dateSoldOut: D, vendingMachine: 1, readings: { [D]: 30 } })), false);
+  eq("nor a book still in the safe", isWholeBook(inSafe), false);
+
+  // It is activated in the process: it stands on the counter's list for its
+  // day, not the safe's, and every ticket in it is that day's sales.
+  const data = world([whole, onRack, inSafe]);
+  eq("it shows on the counter the day it sold", counterBooks(data, D).map((b) => b.bookNumber), ["0500001", "0500002"]);
+  eq("and not in the safe that day", safeBooks(data, D).map((b) => b.bookNumber), ["0500003"]);
+  eq("it was still in the safe the day before", safeBooks(data, "2026-12-19").map((b) => b.bookNumber).includes("0500001"), true);
+  eq("the whole book is that day's sales", dollarsFor(whole, D), 600);
+  eq("and they reach the day's total", instantSalesTodayTotal(data, D), 600);
+  eq("it is gone from the counter the next day", counterBooks(data, "2026-12-21").map((b) => b.bookNumber), ["0500002"]);
+
+  // Not mixed up with the boxes.
+  eq("it holds no box against the rack", nextFreeSlot(data.books), 2);
+  eq("and is not a gap on the board",
+     displayTiles(data, { includeVending: false, hideSoldOut: false }, D).map((t) => t.bookNumber), ["0500002"]);
+
+  const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const src = (f: string) => strip(readFileSync(join(findRoot(), f), "utf8"));
+  const patchRoute = src("app/api/lottery/books/[bookNumber]/route.ts");
+  const wholeRoute = src("app/api/lottery/books/[bookNumber]/whole/route.ts");
+  const menu = src("components/lottery/Modals.tsx");
+  const counter = src("components/lottery/DailyPanels.tsx");
+  const picker = src("components/lottery/WholeBook.tsx");
+
+  eq("the server refuses sold-out from the safe, whatever the screen offers",
+     /data\.status === "SOLD"[\s\S]{0,200}soldOutProblem\(book\.status[\s\S]{0,160}status: 409/.test(patchRoute) &&
+       patchRoute.indexOf("soldOutProblem(") < patchRoute.indexOf("prisma.book.update("), true);
+  eq("the book menu offers Soldout only where the rule allows it",
+     /soldOutProblem\(book\.status\) === null\) \{\s*actionsList\.push\(\{\s*label: "Soldout"/.test(menu), true);
+  eq("a whole-book sale is one step, or none of it",
+     /wholeBookProblem\(/.test(wholeRoute) && /prisma\.\$transaction\(\[\s*prisma\.reading\.upsert[\s\S]*prisma\.book\.update/.test(wholeRoute), true);
+  eq("it activates the book on the way", /status: "SOLD",\s*dateActivated: date,\s*dateSoldOut: date/.test(wholeRoute), true);
+  eq("and keeps no box number", /slot: null/.test(wholeRoute), true);
+  eq("it reads the book's full count", /endCount: book\.ticketCount/.test(wholeRoute), true);
+  eq("only this store's book", (wholeRoute.match(/storeId_bookNumber: \{ storeId: session\.storeId, bookNumber \}/g) ?? []).length, 2);
+  eq("undo is only for a whole-book sale", /if \(!isWholeBook\(serializeBook\(book\)\)\)/.test(wholeRoute), true);
+  eq("WB is on the Counter", /view === "counter" && !searching && \(\s*<button[\s\S]{0,260}setWholeBook\(true\)/.test(counter), true);
+  eq("it picks from the safe", /safeBooks\(data\)\.filter\(\(b\) => wholeBookProblem\(b, selectedDate\) === null\)/.test(picker), true);
+  eq("the amount is read back before it is counted", /Sell whole book — \$\{lottoMoney\(book\.totalValue\)\}/.test(picker), true);
+  eq("the row is marked WB where the box would be",
+     /slot-cell">\s*\{isWholeBook\(b\) \? \(\s*<span className="badge-wb"/.test(counter), true);
+  eq("a whole book goes back by undoing the sale", /label: "Undo whole book"/.test(menu) && /if \(!whole && \(/.test(menu), true);
+}
+
+/* ---------------------------------------------------------
+   Paste a list — a safe brought over from another app
+--------------------------------------------------------- */
+section("Paste a list");
+
+{
+  const D = "2026-12-20";
+  // What copying a safe list off the old app's screen actually gives: the
+  // book on one line, its money on the next, a blank between.
+  const copied = " \n1539-0849643\n $20 $600\n \n1555-1390860\n $50 $1,500\n \n1605-0202216\n $3 $300\n \n1583-0168317\n $1 $300";
+  const found = readCopiedList(copied);
+  eq("every book in a copied list is found", found.length, 4);
+  eq("game and pack are told apart", [found[0]?.gameNumber, found[0]?.packNumber], ["1539", "0849643"]);
+  eq("a value with a comma in it is one number", found[1]?.value, 1500);
+
+  // Out of a browser's inspector the breaks are spelled out, and the list is
+  // in there twice — once as innerText and once as outerText.
+  const spelled = copied.replace(/\n/g, "\\n");
+  const inspector = `9. childElementCount: 4\n10. childNodes: NodeList(9) [text, li#5490323.book.insafe.inact]\n35. innerText: "${spelled}"\n54. outerText: "${spelled}"`;
+  eq("spelled-out line breaks read the same", readCopiedList(inspector).length, 4);
+  eq("a list that is in there twice is one list", readCopiedList(copied + "\n" + copied).length, 4);
+  eq("an id on the page is not a book", readCopiedList("li#5490323.book.insafe 2026-12-20 $20 $600").length, 0);
+  eq("nothing to read is nothing found", readCopiedList("hello").length, 0);
+
+  // Copied the ordinary way, off the old app's own safe screen, every book
+  // has the day it was received between its number and its money. The first
+  // version read such a list as no books at all.
+  const screen2 = "*  \n1539-0849643\n11/20/26\n$20\n$600\n* 1555-1390860\n12/4/26\n$50\n$1,500\n* 1636-0007348\n6/25/26\n$1\n$300\n\n$2,400Total";
+  const dated = readCopiedList(screen2);
+  eq("a received date between a book and its money is stepped over", dated.length, 3);
+  eq("the money after it is still that book's", dated.map((b) => [b.price, b.value]), [[20, 600], [50, 1500], [1, 300]]);
+  eq("a date written the other way round is stepped over too", readCopiedList("1539-0849643 2026-11-20 $20 $600").length, 1);
+  eq("the total line at the foot is not a book", dated.some((b) => b.value === 2400), false);
+  eq("the books are filed on the day asked for, not the list's own",
+     planPaste(screen2, [], {}, D).ready.map((b) => b.dateReceived), [D, D, D]);
+  eq("something else between them is not a book", readCopiedList("1539-0849643 sold out $20 $600").length, 0);
+
+  const plan = planPaste(inspector, [], {}, D);
+  eq("each becomes a book for the safe", plan.ready.map((b) => b.status), ["safe", "safe", "safe", "safe"]);
+  eq("filed under its pack number, as a scanned book is", plan.ready[0]?.bookNumber, "0849643");
+  eq("the ticket count is the value over the price", plan.ready.map((b) => b.ticketCount), [30, 30, 100, 300]);
+  eq("so the value on file is the value on the old screen",
+     plan.ready.reduce((s, b) => s + b.price * b.ticketCount, 0), 600 + 1500 + 300 + 300);
+  eq("received on the day given", plan.ready.every((b) => b.dateReceived === D), true);
+  eq("none is activated or read", plan.ready.every((b) => b.dateActivated === null && b.endReading === null && b.slot === null), true);
+  eq("with no day, nothing is ready", planPaste(copied, [], {}, "").ready.length, 0);
+
+  // Pasting the same list twice must not double the safe.
+  const again = planPaste(copied, plan.ready.map((b) => ({ bookNumber: b.bookNumber, gameNumber: b.gameNumber })), {}, D);
+  eq("a book already on file is left as it is", [again.ready.length, again.skipped.length], [0, 4]);
+  eq("and says so", /already on file/.test(again.skipped[0]?.reason ?? ""), true);
+
+  // Packs are numbered per game.
+  const clash = planPaste("1601-0849643\n $10 $600", [{ bookNumber: "0849643", gameNumber: "1539" }], {}, D);
+  eq("the same pack under another game is another book", clash.ready.map((b) => b.bookNumber), ["1601-0849643"]);
+  eq("its barcode still carries the bare pack", clash.ready[0] ? packNumberOf(clash.ready[0]) : "", "0849643");
+  eq("and a second paste of it is still recognised",
+     planPaste("1601-0849643\n $10 $600", [{ bookNumber: "0849643", gameNumber: "1539" }, { bookNumber: "1601-0849643", gameNumber: "1601" }], {}, D).ready.length, 0);
+
+  // The catalog decides a game's price; a list does not get to redefine it.
+  const wrong = planPaste(copied, [], { "1539": 10 }, D);
+  eq("a price that disagrees with the catalog is refused", wrong.ready.some((b) => b.gameNumber === "1539"), false);
+  eq("the rest still go in", wrong.ready.length, 3);
+  eq("a value that is not a whole number of tickets is refused",
+     planPaste("1539-0849643\n $20 $610", [], {}, D).skipped.length, 1);
+
+  // A real file still goes the way it always did.
+  const file = planPaste("Book #,Game #,Price,Tickets\n0849643,1539,20,30", [], {}, D);
+  eq("a file with a header row is read as a file", [file.headers.length, file.ready.length], [4, 1]);
+
+  const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const src = (f: string) => strip(readFileSync(join(findRoot(), f), "utf8"));
+  const route = src("app/api/lottery/import/route.ts");
+  const safePanel = src("components/lottery/DailyPanels.tsx");
+  const screen = src("components/lottery/ImportList.tsx");
+
+  eq("bringing a safe in is the owner's", /await requireOwner\(request\)/.test(route) && !/requireSession/.test(route), true);
+  eq("checking the list writes nothing",
+     route.indexOf("if (!commit)") > -1 && route.indexOf("if (!commit)") < route.indexOf("prisma.$transaction("), true);
+  eq("only this store's books and games", (route.match(/where: \{ storeId[,} ]/g) ?? []).length >= 4, true);
+  eq("every book goes in for this store, in the safe", /data: books\.map\(\(b\) => \(\{ \.\.\.b, storeId, status: "SAFE"/.test(route), true);
+  eq("all of them or none", /prisma\.\$transaction\(\[\s*prisma\.book\.createMany/.test(route), true);
+  eq("a game on file is not rewritten", /gameByNumber\.has\(b\.gameNumber\)/.test(route) && !/game\.(update|upsert)/.test(route), true);
+  eq("a day that has not happened is refused", /isTooFarAhead\(date\)/.test(route), true);
+  eq("the button is the owner's too", /role === "OWNER" && \(\s*<button[\s\S]{0,200}setPasting\(true\)/.test(safePanel), true);
+  eq("the count and the total are read before anything is added",
+     /Add \$\{plan\.ready\.length\}[\s\S]{0,80}to the Safe — \$\{lottoMoney\(plan\.total\)\}/.test(screen), true);
+  eq("a changed list has to be checked again",
+     /setText\(e\.target\.value\);\s*setPlan\(null\);/.test(screen) && /setDate\(e\.target\.value\);\s*setPlan\(null\);/.test(screen), true);
 }
 
 function finish() {

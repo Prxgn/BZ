@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, lotteryCountedHere, ownTaxLine, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
 import { sheetLinesFor } from "@/lib/modules/sheetLines";
-import { resolveRates } from "@/lib/tax/rates";
+import { resolveRates, taxStateOr } from "@/lib/tax/rates";
 import { costPerGallonDelivered } from "@/lib/modules/fuel";
 
 // Monthly, Report, and Inventory are all the same question asked over
@@ -26,7 +26,7 @@ export async function GET(request: Request) {
   const [store, sales, purchases, expenses, fuel, posDays, books, lottoReports, sheetLines, sheetEntries, sheets, sheetFuel] =
     await Promise.all([
     prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: {
-        commissionRate: true, sheetExtras: true,
+        commissionRate: true, sheetExtras: true, lotteryState: true,
         taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true,
       },
     }),
@@ -106,10 +106,16 @@ export async function GET(request: Request) {
   }
   const sheetMetaByDate = new Map(sheets.map((x) => [x.date, x]));
   const extras = parseSheetExtras(store.sheetExtras);
-  const rates = resolveRates(store);
+  const rates = resolveRates({ ...store, taxState: taxStateOr(store.taxState, store.lotteryState) });
+  // Decided the way the day's own screen decides it, or the month would
+  // total days the sheet never showed.
+  const ownLine = Boolean(ownTaxLine(sheetLines));
+  // A store that keeps its lottery money in a drawer of its own: the figure
+  // is still the month's, but no day's over and short may include it.
+  const lotteryHere = lotteryCountedHere(extras);
   const sheetTotals = (date: string, amounts: Record<string, number>) =>
     daySheetTotals(sheetLines, amounts, {
-      salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride),
+      salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride, ownLine),
     });
   const sheetByDate = new Map(
     [...amountsByDate.entries()].map(([date, amounts]) => [
@@ -160,28 +166,30 @@ export async function GET(request: Request) {
     const t = sheetByDate.get(date) ?? sheetTotals(date, {});
     const meta = sheetMetaByDate.get(date);
     const lotto = lottoByDate.get(date);
+    // A typed lottery figure wins here for the same reason it wins on the
+    // sheet: somebody looked at it. A day that read one way on the
+    // close-out and another on the month would be worse than either.
+    const lot = meta?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0);
     const drawer = checkDrawer(checkDays, date);
     return {
       date,
       sales: t.sales,
       salesTax: t.tax?.added ?? 0,
       otherIncome: t.otherIncome,
-      // A typed lottery figure wins here for the same reason it wins on the
-      // sheet: somebody looked at it. A day that read one way on the
-      // close-out and another on the month would be worse than either.
-      lottery: sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0),
+      lottery: lot,
+      lotteryCounted: lotteryHere,
       fuel: sheetFuelByDate.get(date) ?? 0,
       accountedFor: t.accountedFor,
       paidOut: t.paidOut,
-      // The gap as the sheet itself states it, including the lottery that
-      // screen counts on the came-in side.
+      // The gap as the sheet itself states it, including the lottery where
+      // that screen counts it on the came-in side.
       gap:
         t.accountedFor +
         t.paidOut -
         (t.sales +
           (t.tax?.added ?? 0) +
           t.otherIncome +
-          (sheetMetaByDate.get(date)?.lotteryOverride ?? (lotto?.instant ?? 0) + (lotto?.online ?? 0)) +
+          (lotteryHere ? lot : 0) +
           (sheetFuelByDate.get(date) ?? 0)),
       safe: meta ? billTotal(meta as unknown as Record<string, number>) : 0,
       change: meta ? coinTotal(meta as unknown as Record<string, number>) : 0,

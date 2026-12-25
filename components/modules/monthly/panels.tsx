@@ -9,6 +9,9 @@ export interface MoneyDay {
   salesTax: number;
   otherIncome: number;
   lottery: number;
+  /** False at a store that keeps its lottery money in a drawer of its own:
+      the figure is shown, and is no part of the day's over and short. */
+  lotteryCounted?: boolean;
   fuel: number;
   accountedFor: number;
   paidOut: number;
@@ -63,11 +66,16 @@ export function MoneyPanel({ d }: { d: Summary }) {
   // else is a day somebody should look at again.
   const off = rows.filter((r) => Math.abs(r.gap) >= 0.005);
   const last = rows[rows.length - 1];
+  // What came into the drawer the close-out reconciles. At a store with a
+  // lottery drawer of its own that leaves the lottery out, or "came in" less
+  // "accounted for" would not be the over and short shown beside them.
+  const ownDrawer = rows.some((r) => r.lotteryCounted === false);
+  const tookIn = (r: MoneyDay) => r.sales + r.salesTax + r.otherIncome + (r.lotteryCounted === false ? 0 : r.lottery) + r.fuel;
 
   return (
     <>
       <div className="tiles">
-        <Tile label="Came in" value={money(t((r) => r.sales + r.salesTax + r.otherIncome + r.lottery + r.fuel))} hero sub={`${rows.length} days closed`} />
+        <Tile label="Came in" value={money(t(tookIn))} hero sub={ownDrawer ? `${rows.length} days closed · lottery in its own drawer` : `${rows.length} days closed`} />
         <Tile label="Accounted for" value={money(t((r) => r.accountedFor))} />
         <Tile label="Paid out" value={money(t((r) => r.paidOut))} />
         <Tile
@@ -112,7 +120,9 @@ export function MoneyPanel({ d }: { d: Summary }) {
                   <th>Date</th>
                   <th>Sales</th>
                   <th>Sales tax</th>
-                  <th>Lottery</th>
+                  <th title={ownDrawer ? "Kept in its own drawer — not part of Over / short" : undefined}>
+                    Lottery{ownDrawer ? " (own drawer)" : ""}
+                  </th>
                   <th>Fuel</th>
                   <th>Other</th>
                   <th>Accounted</th>

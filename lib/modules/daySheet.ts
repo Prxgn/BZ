@@ -60,8 +60,11 @@ export interface SheetTotals {
    */
   notCounted: number;
   otherIncome: number;
-  /** What the lottery took, from the Lottery module. Part of what came in. */
+  /** What the lottery took, from the Lottery module. */
   lottery: number;
+  /** How much of that is part of what came in: all of it, or none at a
+      store that keeps its lottery money in a drawer of its own. */
+  lotteryIn: number;
   /** What the pumps took. Part of what came in. */
   fuel: number;
   /** Where the takings ended up: tenders, deposits. */
@@ -128,6 +131,14 @@ export interface SheetExtras {
    * read as over by exactly the lottery total.
    */
   lottery?: number;
+  /**
+   * This store keeps its lottery money in a drawer of its own.
+   *
+   * The figure is still carried and shown, but it is no part of what came
+   * in: the tenders typed on this sheet were counted out of a drawer that
+   * never held it, and adding it put every day out by exactly the lottery.
+   */
+  lotteryElsewhere?: boolean;
   /** What the pumps took. On the came-in side for the same reason lottery
       is: the money is in the same drawer and the tenders already include
       it, so leaving it out reads as short by the whole forecourt. */
@@ -185,9 +196,9 @@ function sheetTax(sales: Record<TaxClass, number>, setup: SheetTaxSetup): SheetT
 /**
  * The optional parts of the sheet a store has turned on.
  *
- * Sales tax carries the day it was turned on ("tax:2026-12-23"). Days closed
- * before that balanced without it, some because the tax was typed on a line
- * of its own, and counting it on those would put every one of them out.
+ * Sales tax carries the day it is counted from ("tax:2026-12-23"). Days
+ * closed before that balanced without it, some because the tax was typed on
+ * a line of its own, and counting it on those would put every one of them out.
  */
 export function parseSheetExtras(raw: string | null | undefined): string[] {
   try {
@@ -199,16 +210,82 @@ export function parseSheetExtras(raw: string | null | undefined): string[] {
 }
 
 export function isSheetExtra(x: unknown): x is string {
-  return x === "safe" || x === "change" || (typeof x === "string" && /^tax:\d{4}-\d{2}-\d{2}$/.test(x));
+  return (
+    x === "safe" || x === "change" || x === LOTTERY_ELSEWHERE ||
+    (typeof x === "string" && /^tax:(\d{4}-\d{2}-\d{2}|off)$/.test(x))
+  );
 }
 
-export function taxCountedFrom(extras: string[]): string | null {
-  return extras.find((x) => x.startsWith("tax:"))?.slice(4) ?? null;
+/* ---------------------------------------------------------
+   Lottery in a drawer of its own.
+
+   Written down only when it is off. Most stores ring lottery on the one
+   till, and a store that has never touched the switch must go on being
+   counted the way it always was.
+
+   No day attached, unlike sales tax. Which drawer the lottery money lives
+   in is how the shop is laid out, and it was laid out that way on the days
+   already closed too: those days were wrong by the lottery, and switching
+   this off is what puts them right.
+--------------------------------------------------------- */
+export const LOTTERY_ELSEWHERE = "lottery:off";
+
+/** Whether the lottery's takings are in the drawer this sheet reconciles. */
+export function lotteryCountedHere(extras: string[]): boolean {
+  return !extras.includes(LOTTERY_ELSEWHERE);
 }
 
-/** The list with sales tax counted from a day, or not at all. */
+export function withLotteryCounted(extras: string[], here: boolean): string[] {
+  const rest = extras.filter((x) => x !== LOTTERY_ELSEWHERE);
+  return here ? rest : [...rest, LOTTERY_ELSEWHERE];
+}
+
+/**
+ * The day sales tax began to be counted for every store that had not chosen.
+ *
+ * It used to be something a store switched on. Department sales are keyed off
+ * the register's report, which prints them before tax, so every store that
+ * had not found the switch read Over by the tax, every day. A fixed day
+ * rather than "always": a day already closed is not moved by this, and a
+ * store that wants earlier days counted too says from which one.
+ */
+export const TAX_FOR_ALL_FROM = "2026-12-25";
+
+/**
+ * The line a store types its sales tax on, if its sheet has one.
+ *
+ * Some stores key the register's tax figure as a line of its own. Working it
+ * out for them as well would count it twice, so those are left alone until
+ * the store says which of the two it wants.
+ */
+export function ownTaxLine(lines: { section: DaySheetSection; name: string; active: boolean }[]): string | undefined {
+  return lines.find(
+    (l) =>
+      l.active &&
+      (l.section === "SALES" || l.section === "OTHER_INCOME") &&
+      /\btax(es)?\b/i.test(l.name) &&
+      !/\bnon\b/i.test(l.name)
+  )?.name;
+}
+
+/**
+ * The day a store's sales tax is counted from, or null if it isn't.
+ *
+ * What the store said wins, on or off. A store that has said nothing is
+ * counted from the day every store was, unless its sheet has a tax line of
+ * its own.
+ */
+export function taxCountedFrom(extras: string[], ownLine = false): string | null {
+  const said = extras.find((x) => x.startsWith("tax:"))?.slice(4);
+  if (said === "off") return null;
+  return said ?? (ownLine ? null : TAX_FOR_ALL_FROM);
+}
+
+/** The list with sales tax counted from a day, or switched off. Off is
+    written down rather than left out, or the store would be counted again
+    the next time the sheet opened. */
 export function withTaxFrom(extras: string[], from: string | null): string[] {
-  return [...extras.filter((x) => !x.startsWith("tax:")), ...(from ? [`tax:${from}`] : [])];
+  return [...extras.filter((x) => !x.startsWith("tax:")), `tax:${from ?? "off"}`];
 }
 
 /** How a store's tax is worked out on one day, or null if it isn't. */
@@ -217,9 +294,10 @@ export function taxSetupFor(
   date: string,
   rates: SheetTaxSetup["rates"],
   inclusive: boolean,
-  typed: number | null | undefined
+  typed: number | null | undefined,
+  ownLine = false
 ): SheetTaxSetup | null {
-  const from = taxCountedFrom(extras);
+  const from = taxCountedFrom(extras, ownLine);
   return from && date >= from ? { rates, inclusive, typed: typed ?? null } : null;
 }
 
@@ -318,7 +396,8 @@ export function daySheetTotals(
   const lottery = extras.lottery ?? 0;
   const fuel = extras.fuel ?? 0;
   const tax = extras.salesTax ? sheetTax(salesByClass, extras.salesTax) : null;
-  const cameIn = sales + otherIncome + lottery + fuel + (tax?.added ?? 0);
+  const lotteryIn = extras.lotteryElsewhere ? 0 : lottery;
+  const cameIn = sales + otherIncome + lotteryIn + fuel + (tax?.added ?? 0);
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
 
@@ -331,6 +410,7 @@ export function daySheetTotals(
     notCounted,
     otherIncome,
     lottery,
+    lotteryIn,
     fuel,
     accountedFor,
     paidOut,

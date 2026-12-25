@@ -290,3 +290,160 @@ export function planImport(
 
   return { columns, headers, ready, skipped, missing };
 }
+
+/* ---------------------------------------------------------
+   A list copied off a screen
+--------------------------------------------------------- */
+
+/** A book already on file, as far as an import needs to know it. */
+export interface KnownBook {
+  bookNumber: string;
+  gameNumber: string;
+}
+
+export interface CopiedBook {
+  gameNumber: string;
+  packNumber: string;
+  price: number;
+  value: number;
+}
+
+/**
+ * Every book in a list that was copied rather than exported.
+ *
+ * The other apps do not all have an export. What a store owner can always
+ * do is select the safe list on the old screen and copy it — and what
+ * arrives is not a table. It is each book on a line of its own and its
+ * money on the next:
+ *
+ *     1539-0849643
+ *      $20 $600
+ *
+ * sometimes with the line breaks still spelled out as a backslash and an
+ * "n", because it came out of a browser's inspector, and sometimes with the
+ * whole list in there twice. So this does not look for rows. It looks for
+ * the one shape that is unmistakable — game, dash, pack, then a price and a
+ * book value — wherever it falls, and takes each book once.
+ *
+ * The ticket count is not on the screen, but it does not need to be: a
+ * book's value is its price times its tickets, and both of those are.
+ */
+export function readCopiedList(text: string): CopiedBook[] {
+  // Spelled-out breaks become real ones first, or the "n" would sit between
+  // a pack number and its price and the pair would never be seen together.
+  const clean = String(text ?? "").replace(/\\[nrt]/g, " ");
+  const found = new Map<string, CopiedBook>();
+  /* A date may sit between the book and its money. Copied from the old
+     app's own safe screen, rather than out of the inspector, every book
+     carries the day it was received on a line of its own:
+
+         1539-0849643
+         11/20/26
+         $20
+         $600
+
+     The first version did not allow for it, and a list copied the ordinary
+     way read as no books at all. The date is stepped over, not used: the
+     books are being filed as the safe stood on one day, and that day is
+     asked for on the screen. */
+  const date = String.raw`(?:\s*(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}))?`;
+  const money = String.raw`\$\s*([\d,]+(?:\.\d+)?)`;
+  const shape = new RegExp(String.raw`(?<![\d-])(\d{3,5})-(\d{5,9})(?![\d-])${date}\s*${money}\s+${money}`, "g");
+  for (const m of clean.matchAll(shape)) {
+    const key = `${m[1]}-${m[2]}`;
+    if (found.has(key)) continue;
+    found.set(key, {
+      gameNumber: m[1],
+      packNumber: m[2],
+      price: Number(m[3].replace(/,/g, "")),
+      value: Number(m[4].replace(/,/g, "")),
+    });
+  }
+  return [...found.values()];
+}
+
+/** The same game, whether or not somebody typed its leading zeros. */
+function sameGameNumber(a: string, b: string): boolean {
+  const bare = (s: string) => s.trim().replace(/^0+(?=\d)/, "");
+  return bare(a) === bare(b);
+}
+
+/**
+ * Plan an import from whatever was pasted.
+ *
+ * A file with a header row goes through planImport as it always did. A
+ * list copied off a screen has no header to match, so it is read by shape
+ * and comes out as the same kind of plan — the screen that shows the plan
+ * and the route that carries it out do not need to know which it was.
+ *
+ * Everything from a copied list lands in the safe: it is a list of the
+ * safe, and it carries no end numbers to place a book anywhere else.
+ */
+export function planPaste(
+  text: string,
+  existing: KnownBook[],
+  games: Record<string, number> = {},
+  date = ""
+): ImportPlan {
+  const asFile = planImport(text, existing.map((b) => b.bookNumber), games, date);
+  // A real file wins when it reads as one. A copied list has no header, so
+  // planImport comes back naming the columns it could not find.
+  if (asFile.headers.length > 0 && asFile.missing.length === 0) return asFile;
+
+  const copied = readCopiedList(text);
+  if (copied.length === 0) return asFile;
+
+  const ready: DraftBook[] = [];
+  const skipped: SkippedRow[] = [];
+  // Packs are numbered per game, so the same pack number under two games is
+  // ordinary. A book number is unique across the store, so the second one
+  // carries its game in front — the same rule a scanned book is filed by.
+  const taken = new Map<string, string>();
+  for (const b of existing) taken.set(b.bookNumber.trim(), b.gameNumber);
+
+  copied.forEach((c, i) => {
+    const label = `${c.gameNumber}-${c.packNumber}`;
+    const note = (reason: string) => skipped.push({ line: i + 1, bookNumber: label, reason });
+
+    if (!date) return note("no received date given");
+    if (!Number.isInteger(c.price) || c.price < 1) return note(`price of ${c.price} is not a whole dollar`);
+    const ticketCount = c.value / c.price;
+    if (!Number.isInteger(ticketCount) || ticketCount < 1) {
+      return note(`a $${c.value} book of $${c.price} tickets is not a whole number of tickets`);
+    }
+    // The catalog decides a game's price, here as everywhere else.
+    const known = games[c.gameNumber];
+    if (known !== undefined && known > 0 && known !== c.price) {
+      return note(`game ${c.gameNumber} is $${known} on file, this list says $${c.price}`);
+    }
+
+    const holder = taken.get(c.packNumber);
+    if (taken.has(label) || (holder !== undefined && (holder === "" || sameGameNumber(holder, c.gameNumber)))) {
+      return note("already on file — left as it is");
+    }
+    const bookNumber = holder !== undefined ? label : c.packNumber;
+    taken.set(bookNumber, c.gameNumber);
+
+    ready.push({
+      bookNumber,
+      gameNumber: c.gameNumber,
+      gameName: "",
+      price: c.price,
+      ticketCount,
+      dateReceived: date,
+      dateActivated: null,
+      status: "safe",
+      slot: null,
+      endReading: null,
+    });
+  });
+
+  return { columns: {}, headers: [], ready, skipped, missing: [] };
+}
+
+/** The pack number a ticket's barcode will carry for this book, if it can be told. */
+export function packNumberOf(b: Pick<DraftBook, "bookNumber" | "gameNumber">): string {
+  if (/^\d+$/.test(b.bookNumber)) return b.bookNumber;
+  const tail = b.gameNumber && b.bookNumber.startsWith(`${b.gameNumber}-`) ? b.bookNumber.slice(b.gameNumber.length + 1) : "";
+  return /^\d+$/.test(tail) ? tail : "";
+}

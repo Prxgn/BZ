@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { serializeBook, serializeRemovedBook, toUpperReturnType, toUpperStatus } from "@/lib/lottery/serialize";
+import { soldOutProblem } from "@/lib/lottery/logic";
 import type { BookStatus, ReturnType } from "@/lib/lottery/types";
 
 const STRING_FIELDS = ["dateActivated", "dateSoldOut", "dateReturned", "dateSettled", "lastReconciledDate", "gameNumber", "packNumber"] as const;
@@ -36,6 +37,13 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/lottery/bo
 
   const data: Record<string, string | number | boolean | null> = {};
   if (typeof patch.status === "string") data.status = toUpperStatus(patch.status as BookStatus);
+  // Refused here and not only by leaving the button off the menu: this
+  // route takes whatever status it is sent, and "sold out, straight from
+  // the safe" is the one move that makes a missing book look accounted for.
+  if (data.status === "SOLD") {
+    const refused = soldOutProblem(book.status.toLowerCase() as BookStatus);
+    if (refused) return NextResponse.json({ error: refused }, { status: 409 });
+  }
   if ("returnType" in patch) data.returnType = toUpperReturnType(patch.returnType as ReturnType | null);
   for (const key of STRING_FIELDS) {
     if (key in patch) data[key] = patch[key] === null ? null : String(patch[key]);

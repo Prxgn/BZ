@@ -5,7 +5,7 @@ import { refusal } from "@/lib/modules/refusal";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { BILLS, COINS, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
-import { resolveRates } from "@/lib/tax/rates";
+import { STATE_TAX, resolveRates, taxStateOr } from "@/lib/tax/rates";
 import { FUEL_GRADES } from "@/lib/modules/fuel";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
 
@@ -103,10 +103,13 @@ async function openDay(request: Request, storeId: string) {
     departmentsFor(storeId),
     prisma.store.findUniqueOrThrow({
       where: { id: storeId },
-      select: { sheetExtras: true, taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
+      select: { sheetExtras: true, lotteryState: true, taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
     }),
   ]);
-  const rates = resolveRates(store);
+  // A store nobody picked a tax state for is taxed where its lottery is, and
+  // told so, rather than shown a tax line of nothing.
+  const taxState = taxStateOr(store.taxState, store.lotteryState);
+  const rates = resolveRates({ ...store, taxState });
 
   const amounts: Record<string, number> = {};
   for (const e of entries) amounts[e.lineId] = e.amount;
@@ -127,7 +130,8 @@ async function openDay(request: Request, storeId: string) {
     tax: {
       rates: { standard: rates.standard, food: rates.food },
       inclusive: store.taxIncludedInSales,
-      configured: Boolean(store.taxState) || rates.standard > 0,
+      configured: Boolean(taxState) || rates.standard > 0,
+      assumedState: store.taxState ? null : (STATE_TAX[taxState]?.name ?? null),
     },
     checks: checkDrawer(checkDays, date),
     fuel,

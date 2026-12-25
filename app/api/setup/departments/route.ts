@@ -4,7 +4,7 @@ import { requireSession } from "@/lib/auth/require";
 import { crudHandlers } from "@/lib/modules/crud";
 import { cleanDepartmentCode, orderDepartments } from "@/lib/modules/departments";
 import { catalogByKey, classFromTaxed } from "@/lib/modules/departmentCatalog";
-import { ensureCatalogDepartment } from "@/lib/modules/departmentStore";
+import { ensureCatalogDepartment, putOnSheet, syncChartToSheet, takeOffSheet } from "@/lib/modules/departmentStore";
 
 const h = crudHandlers({
   model: "department",
@@ -58,7 +58,21 @@ export async function PATCH(request: Request) {
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
     return NextResponse.json({ row });
   }
-  return h.PATCH(request);
+  const res = await h.PATCH(request);
+  /* On the chart is on the close-out. Ticking or unticking a department
+     moves its line with it, so there is one list and not two that can
+     disagree. Only after the factory has proved the row is this store's. */
+  if (res.ok && typeof body?.active === "boolean" && typeof body.id === "string") {
+    const { session } = await requireSession(request);
+    if (session) {
+      const dept = await prisma.department.findFirst({ where: { id: body.id, storeId: session.storeId } });
+      if (dept) {
+        if (body.active) await putOnSheet(prisma, session.storeId, dept);
+        else await takeOffSheet(prisma, session.storeId, dept.id);
+      }
+    }
+  }
+  return res;
 }
 
 /** Add a department from the standard list. Not a typed name. */
@@ -66,11 +80,32 @@ export async function POST(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const storeId = session.storeId;
+
+  /* A store whose chart and close-out drifted apart, brought back to one
+     list. Asked for by the Departments screen when it opens; a POST
+     because it writes, idempotent because it will be asked again. */
+  if (body?.sync === true) {
+    const added = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`;
+      return syncChartToSheet(tx, storeId);
+    });
+    return NextResponse.json({ added });
+  }
+
   const entry = catalogByKey(body?.catalog);
   if (!entry) {
     return NextResponse.json({ error: "Pick a department from the list. Names aren't typed in any more." }, { status: 400 });
   }
-  const { id } = await ensureCatalogDepartment(prisma, session.storeId, entry);
+  // On the chart and on the close-out in one go, under the store's lock so
+  // two taps cannot make two.
+  const id = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`;
+    const made = await ensureCatalogDepartment(tx, storeId, entry);
+    const dept = await tx.department.findUniqueOrThrow({ where: { id: made.id } });
+    await putOnSheet(tx, storeId, dept);
+    return made.id;
+  });
   const row = await prisma.department.findUnique({ where: { id } });
   return NextResponse.json({ row });
 }
@@ -103,7 +138,7 @@ export async function DELETE(request: Request) {
   });
   if (line?.active) {
     return NextResponse.json(
-      { error: `${line.department?.name} is on the Daily close-out. Remove it there first, under Edit departments.` },
+      { error: `${line.department?.name} is on the Daily close-out. Take it off the close-out first.` },
       { status: 409 }
     );
   }

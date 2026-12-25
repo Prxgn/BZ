@@ -8,7 +8,7 @@ import { bookNumberForScan, resolveTicketScan, sameGame } from "@/lib/lottery/sc
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
-import { bookLabel, digitsOnly, fmtDate, lottoMoney, safeBooks, tierClass } from "@/lib/lottery/logic";
+import { bookLabel, digitsOnly, fmtDate, isWholeBook, lottoMoney, safeBooks, soldOutProblem, tierClass } from "@/lib/lottery/logic";
 import { localToday } from "@/lib/lottery/dates";
 import type { LotteryStateCode } from "@/lib/lottery/types";
 
@@ -651,7 +651,29 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
       },
     });
   }
-  if (book.status === "counter" || book.status === "vending" || book.status === "free" || book.status === "sold") {
+  /* A whole book goes back by undoing the sale, not by Move to Safe —
+     that would stand it in the safe still activated and still counted as
+     sold, which is a book in two places at once. */
+  const whole = isWholeBook(book);
+  if (whole) {
+    actionsList.push({
+      label: "Undo whole book",
+      icon: "&#8617;",
+      run: () => {
+        confirm(
+          `Undo the whole-book sale of ${book.bookNumber}?`,
+          `It goes back to the safe, not activated, and ${lottoMoney(book.totalValue)} comes off instant sales for ${fmtDate(book.dateSoldOut || selectedDate)}.`,
+          async () => {
+            const ok = await actions.undoWholeBook(book.bookNumber);
+            if (!ok) return;
+            showToast(`${book.bookNumber} is back in the Safe`);
+            onClose();
+          }
+        );
+      },
+    });
+  }
+  if (!whole && (book.status === "counter" || book.status === "vending" || book.status === "free" || book.status === "sold")) {
     actionsList.push({
       label: "Move to Safe",
       icon: "&#128188;",
@@ -675,7 +697,11 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
       },
     });
   }
-  if (book.status === "safe" || book.status === "counter" || book.status === "vending" || book.status === "free") {
+  /* Not from the safe. Sold out there closed a pack that had never been on
+     the counter, which is the record a stolen book would be given. A whole
+     book that sold goes through WB on the Counter. The server refuses it
+     too; soldOutProblem is the one rule both read. */
+  if (book.status !== "sold" && book.status !== "returned" && soldOutProblem(book.status) === null) {
     actionsList.push({
       label: "Soldout",
       icon: "&#128683;",
@@ -784,7 +810,11 @@ export function BookActionsSheet({ bookNumber, onClose }: { bookNumber: string |
         </div>
         {book.dateReceived && <div className="ba-date">received on {book.dateReceived}</div>}
         {book.dateActivated && <div className="ba-date">activated on {book.dateActivated}</div>}
-        {book.dateSoldOut && <div className="ba-date">sold out on {book.dateSoldOut}</div>}
+        {book.dateSoldOut && (
+          <div className="ba-date">
+            {whole ? "sold as a whole book on" : "sold out on"} {book.dateSoldOut}
+          </div>
+        )}
         {book.dateReturned && <div className="ba-date">returned on {book.dateReturned}</div>}
       </div>
       <div className="ba-actions">
