@@ -2813,7 +2813,27 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   border-radius:var(--radius);overflow:hidden;
   background:var(--green);border:1px solid var(--line);
 }
+.demo-frame{position:relative;}
 .demo-clip{width:100%;height:100%;display:block;object-fit:cover;background:var(--green);}
+/* Back and forward a few seconds, over the picture. Mid-height, so they sit
+   clear of the browser's own bar along the bottom, and faint until the
+   pointer is on the player so they do not cover what the guide is showing.
+   A phone has no pointer to bring them up with, so there they stay visible. */
+.demo-skip{
+  position:absolute;top:50%;transform:translateY(-50%);
+  display:inline-flex;align-items:center;gap:5px;
+  height:36px;padding:0 11px;border:0;border-radius:18px;
+  background:rgba(16,26,44,0.72);color:#fff;
+  font-size:12px;font-weight:700;letter-spacing:0.2px;cursor:pointer;
+  opacity:0;transition:opacity 0.15s;
+}
+.demo-skip span{font-size:9px;letter-spacing:-2px;}
+.demo-skip-back{left:10px;}
+.demo-skip-on{right:10px;}
+.demo-frame:hover .demo-skip,.demo-frame:focus-within .demo-skip{opacity:0.92;}
+.demo-skip:hover{background:rgba(16,26,44,0.92);}
+.demo-skip:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+@media (hover:none){.demo-skip{opacity:0.8;}}
 .demo-placeholder{
   width:100%;height:100%;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;

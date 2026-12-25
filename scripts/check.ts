@@ -5,10 +5,11 @@
 // Run with:  npx tsx scripts/check.ts
 // Exits non-zero on failure so it can gate a deploy.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
+import { SKIP_SECONDS, arrowSkip, seekTarget, type ArrowContext } from "../lib/demo/skip";
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
@@ -1208,9 +1209,52 @@ section("Sign-in demo");
   // The file the video is expected at, and the comment telling someone where
   // to put it, have to agree — a mismatch is silent, because a missing video
   // looks exactly like a video that has not been added yet.
-  const used = /src="([^"]+\.gif)"/.exec(src);
+  const used = /src="([^"]+\.mp4)"/.exec(src);
   eq("the panel points at a clip file", used !== null, true);
   eq("and the instructions name that same path", used ? src.includes(`public${used[1]}`) : false, true);
+
+  /* The clip is a seven minute guide with a narrator, not a silent loop. It
+     sits on the page every person signs in at, many of them on a phone at a
+     counter, so it must cost them nothing and say nothing until asked. */
+  const tag = /<video[\s\S]*?>/.exec(src)?.[0] ?? "";
+  const still = /poster="([^"]+)"/.exec(tag);
+  const inPublic = (f: string) => join(findRoot(), "public", f);
+  eq("it is a video somebody can pause, seek and make full screen", /\bcontrols\b/.test(tag), true);
+  eq("it never starts talking by itself", /autoPlay|\bloop\b/.test(tag), false);
+  eq("and nobody downloads it who did not press play", /preload="none"/.test(tag), true);
+  eq("it plays in place on a phone rather than taking the screen", /\bplaysInline\b/.test(tag), true);
+  eq("until then it shows a still", still !== null, true);
+  eq("the clip is in the build", used ? existsSync(inPublic(used[1])) : false, true);
+  eq("and so is its still", still ? existsSync(inPublic(still[1])) : false, true);
+  eq("the clip is small enough to start promptly on a phone", used && existsSync(inPublic(used[1])) ? statSync(inPublic(used[1])).size < 25 * 1024 * 1024 : false, true);
+  eq("the still is one a sign-in page can afford", still && existsSync(inPublic(still[1])) ? statSync(inPublic(still[1])).size < 300 * 1024 : false, true);
+
+  /* A guide is watched by somebody doing the thing it describes, who misses
+     a step and wants the last sentence again. The browser's own bar has no
+     button for that. */
+  eq("a skip moves five seconds", SKIP_SECONDS, 5);
+  eq("forward", seekTarget(60, 5, 443), 65);
+  eq("and back", seekTarget(60, -5, 443), 55);
+  eq("back from the first seconds stops at the start", seekTarget(3, -5, 443), 0);
+  eq("forward from the last seconds stops at the end", seekTarget(441, 5, 443), 443);
+  eq("a clip whose length is not known yet can still be stepped", seekTarget(10, 5, NaN), 15);
+  const at = (over: Partial<ArrowContext> = {}): ArrowContext => ({ typing: false, inPlayer: false, playing: true, modified: false, ...over });
+  eq("the right arrow goes forward while it plays", arrowSkip("ArrowRight", at()), 5);
+  eq("the left arrow goes back", arrowSkip("ArrowLeft", at()), -5);
+  eq("paused, the arrows still work with focus on the player", arrowSkip("ArrowLeft", at({ playing: false, inPlayer: true })), -5);
+  eq("paused and somewhere else on the page, they are the page's", arrowSkip("ArrowRight", at({ playing: false })), 0);
+  eq("an arrow in the username box moves the caret, never the clip", arrowSkip("ArrowLeft", at({ typing: true })), 0);
+  eq("even with the clip playing beside it", arrowSkip("ArrowRight", at({ typing: true, inPlayer: true })), 0);
+  eq("a browser shortcut on the arrows is left alone", arrowSkip("ArrowLeft", at({ modified: true })), 0);
+  eq("other keys are not its business", arrowSkip("ArrowUp", at()), 0);
+  eq("the player has a button back and a button forward", (src.match(/className="demo-skip /g) ?? []).length, 2);
+  eq("which move by the same amount as the keys", /skip\(-SKIP_SECONDS\)/.test(src) && /skip\(SKIP_SECONDS\)/.test(src), true);
+  eq("each says what it does to someone who cannot see it", (src.match(/aria-label=\{`(Back|Forward) \$\{SKIP_SECONDS\} seconds`\}/g) ?? []).length, 2);
+  eq("the keys are decided in one tested place", /arrowSkip\(e\.key,/.test(src), true);
+  // Chrome moves a focused video ten seconds on an arrow by itself. Unless
+  // the press is taken on the way down and stopped, one press moved fifteen.
+  eq("and a browser's own step on the same key is stopped",
+     /e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*skip\(by\)/.test(src) && /addEventListener\("keydown", onKey, true\)/.test(src), true);
 
   // A prospective customer must never be shown scaffolding. Anything the
   // panel RENDERS is read by someone deciding whether to buy this.

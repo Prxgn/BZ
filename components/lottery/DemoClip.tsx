@@ -1,50 +1,115 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SKIP_SECONDS, arrowSkip, seekTarget } from "@/lib/demo/skip";
 
-// A short looping clip beside the sign-in box, for someone seeing the app
-// for the first time.
+// The guide video beside the sign-in box, for someone seeing the app for the
+// first time, and for an employee who wants to be shown the nightly count
+// again.
 //
-// TO ADD THE CLIP: drop the file at public/demo.gif and it appears here on
-// the next deploy — nothing else to change. Until that file exists the panel
-// falls back to the card below, which says nothing about missing files: a
-// prospective customer should never be shown scaffolding.
+// TO CHANGE THE CLIP: replace public/demo.mp4, and public/demo-poster.jpg,
+// the still shown until somebody presses play. Nothing else to change.
 //
-// A GIF plays on its own and cannot be paused, so keep it short and keep it
-// calm — no flashing, no hard cuts. Worth knowing before recording: GIF has
-// no real compression for screen video, so a clip that would be a 2 MB MP4
-// can easily land at 30 MB, and every visitor downloads all of it before the
-// sign-in screen settles. Under about 5 MB is the thing to aim at.
+// It is several minutes long and it has a narrator, which decides three
+// things about the tag below. It never starts by itself: a voice out of a
+// phone on a shop counter is not a welcome. Nothing of it is fetched until
+// play is pressed (preload="none"): every person who signs in loads this
+// page, most of them will never watch, and none of them should pay for it.
+// And it is an MP4 behind the browser's own controls rather than the looping
+// GIF this panel was first built for, which could not be paused, had no
+// sound, and at this length would have been hundreds of megabytes.
+//
+// The browser's controls have no "back a few seconds", and a guide is watched
+// by somebody doing the thing it describes, who misses a step and wants the
+// last sentence again. Hence the two skip buttons over the picture and the
+// arrow keys.
 
 export function DemoClip() {
   const [showing, setShowing] = useState(true);
+  // The skip buttons stay off the still: before play there is nothing to
+  // skip, and they would sit on top of the title.
+  const [started, setStarted] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+
+  const skip = useCallback((by: number) => {
+    const v = video.current;
+    if (!v) return;
+    v.currentTime = seekTarget(v.currentTime, by, v.duration);
+  }, []);
+
+  useEffect(() => {
+    if (!started) return;
+    /* On the window rather than the player, so the arrows work while the
+       clip plays and focus is wherever the last click left it. Which presses
+       are the clip's to take is decided in arrowSkip. */
+    const onKey = (e: KeyboardEvent) => {
+      const v = video.current;
+      if (!v) return;
+      const on = e.target instanceof HTMLElement ? e.target : null;
+      const by = arrowSkip(e.key, {
+        typing: Boolean(on?.closest("input, textarea, select, [contenteditable='true']")),
+        inPlayer: Boolean(on && frame.current?.contains(on)),
+        playing: !v.paused && !v.ended,
+        modified: e.ctrlKey || e.altKey || e.metaKey || e.shiftKey,
+      });
+      if (!by) return;
+      /* A browser steps a focused video by an amount of its own on these
+         keys: Chrome by ten seconds, others by other amounts. Heard on the
+         way down (capture) and stopped here, the press never reaches the
+         player's own handling, so one press is this app's five seconds and
+         nothing more. Heard on the way back up, both happened. */
+      e.preventDefault();
+      e.stopPropagation();
+      skip(by);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [started, skip]);
 
   return (
     <aside className="demo-panel">
-      <div className="demo-frame">
+      <div className="demo-frame" ref={frame}>
         {showing ? (
-          // A plain <img>, deliberately. The rule below suggests next/image,
-          // which re-encodes what it serves — fine for a photograph, fatal
-          // for an animated GIF, which has to arrive exactly as authored or
-          // it stops moving.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            className="demo-clip"
-            src="/demo.gif"
-            // onError alone is not enough. The tag is server-rendered, so the
-            // browser has usually already tried and failed to load it before
-            // React hydrates and attaches a handler — the event fires into
-            // nothing and a broken-image icon sits on the front door. This
-            // ref runs when React takes the element and asks it directly
-            // whether the load already failed.
-            ref={(el) => {
-              if (el && el.complete && el.naturalWidth === 0) setShowing(false);
-            }}
-            alt="A ticket being scanned onto the counter, end readings entered, and the day closed"
-            // Fires when the file is missing. Swapping to the still panel
-            // keeps a broken-image icon off the front door of the product.
-            onError={() => setShowing(false)}
-          />
+          <>
+            <video
+              ref={video}
+              className="demo-clip"
+              controls
+              playsInline
+              preload="none"
+              poster="/demo-poster.jpg"
+              aria-label="A guide to the lottery side of Ticket Ledger: setting up, the nightly count, and the office"
+              onPlay={() => setStarted(true)}
+              // Fires when the file is missing or will not play. The still
+              // panel keeps a broken player off the front door of the product.
+              onError={() => setShowing(false)}
+            >
+              <source src="/demo.mp4" type="video/mp4" onError={() => setShowing(false)} />
+            </video>
+            {started && (
+              <>
+                <button
+                  type="button"
+                  className="demo-skip demo-skip-back"
+                  onClick={() => skip(-SKIP_SECONDS)}
+                  aria-label={`Back ${SKIP_SECONDS} seconds`}
+                  title={`Back ${SKIP_SECONDS} seconds (left arrow)`}
+                >
+                  <span aria-hidden="true">&#9664;&#9664;</span> {SKIP_SECONDS}s
+                </button>
+                <button
+                  type="button"
+                  className="demo-skip demo-skip-on"
+                  onClick={() => skip(SKIP_SECONDS)}
+                  aria-label={`Forward ${SKIP_SECONDS} seconds`}
+                  title={`Forward ${SKIP_SECONDS} seconds (right arrow)`}
+                >
+                  {SKIP_SECONDS}s <span aria-hidden="true">&#9654;&#9654;</span>
+                </button>
+              </>
+            )}
+          </>
         ) : (
           <div className="demo-placeholder">
             <span className="demo-mark" aria-hidden="true">&#9654;</span>
