@@ -9,6 +9,7 @@ import { DaySheet } from "./DaySheet";
 import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
+import { RegisterFigures } from "./RegisterFigures";
 
 const TABS = ["sale", "purchase", "expense", "fuel"] as const;
 
@@ -28,6 +29,8 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
   useEffect(() => {
     writeRoute("daily", { tab, date });
   }, [tab, date]);
+  /** Bumped when the register's figures are brought onto the close-out. */
+  const [filled, setFilled] = useState(0);
 
   return (
     <>
@@ -47,7 +50,16 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
         <DayPicker date={date} onChange={setDate} />
       </div>
 
-      {tab === "sale" && <DaySheet date={date} onToast={onToast} onSetup={onSetup} />}
+      {tab === "sale" && (
+        <>
+          {/* The register's figures for this day, if it rang any. The sheet
+              is re-read after they are brought over, by giving it a new key:
+              it holds its own copy of the day and would otherwise go on
+              showing what it had. */}
+          <RegisterFigures date={date} onToast={onToast} onApplied={() => setFilled((n) => n + 1)} />
+          <DaySheet key={`${date}-${filled}`} date={date} onToast={onToast} onSetup={onSetup} />
+        </>
+      )}
       {tab === "purchase" && <Purchases date={date} onToast={onToast} />}
       {tab === "expense" && (
         <ExpensePanel date={date} onToast={onToast} />

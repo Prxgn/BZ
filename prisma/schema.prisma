@@ -179,6 +179,9 @@ model Store {
   oauthGrants     PosOauthGrant[]
   tasks           Task[]
   threads         Thread[]
+
+  registerSales  RegisterSale[]
+  registerEvents RegisterEvent[]
 }
 
 model User {
@@ -1474,4 +1477,106 @@ model DaySheet {
 
   @@unique([storeId, date])
   @@index([storeId])
+}
+
+/**
+ * ---------------------------------------------------------
+ * THE REGISTER — sales rung in the app itself.
+ *
+ * Until this, the app only heard about sales second-hand: keyed off a
+ * terminal report or imported from another register. A RegisterSale is a
+ * sale as it happens. The close-out can then be filled from these rather
+ * than typed, which is the point of having both in one app.
+ * ---------------------------------------------------------
+ */
+model RegisterSale {
+  id      String @id
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  /// The business day, as every other dated row in this schema keeps it.
+  date   String
+  /// Receipt number, counted per store per day from 1.
+  number Int
+
+  userId  String?
+  /// The login that rang it, kept as text so the receipt still names
+  /// somebody after their account is removed.
+  cashier String  @default("")
+
+  subtotal Float @default(0)
+  tax      Float @default(0)
+  total    Float @default(0)
+
+  /// DONE | VOID. A void is kept, never deleted: a register that can
+  /// forget a sale is a register somebody can steal from.
+  status     String    @default("DONE")
+  ageChecked Boolean   @default(false)
+  voidedAt   DateTime?
+  voidedBy   String    @default("")
+  createdAt  DateTime  @default(now())
+
+  lines   RegisterSaleLine[]
+  tenders RegisterTender[]
+
+  @@unique([storeId, date, number])
+  @@index([storeId, date])
+}
+
+model RegisterSaleLine {
+  id      String       @id @default(cuid())
+  saleId  String
+  sale    RegisterSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  storeId String
+
+  /// Plain ids, not relations: a line must survive its department or item
+  /// being removed from the chart, and read the same on a receipt after.
+  departmentId String?
+  itemId       String?
+  description  String  @default("")
+  upc          String  @default("")
+
+  qty       Float  @default(1)
+  unitPrice Float  @default(0)
+  /// Signed: a paidout or a refund line is negative.
+  amount    Float  @default(0)
+  /// What it was taxed as at the moment it was rung. Copied, so changing a
+  /// department later does not re-tax a sale already made.
+  taxClass  String @default("STANDARD")
+
+  @@index([saleId])
+  @@index([storeId, departmentId])
+}
+
+model RegisterTender {
+  id      String       @id @default(cuid())
+  saleId  String
+  sale    RegisterSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  storeId String
+
+  /// cash | card | ebt | check
+  kind     String
+  /// What this tender paid toward the sale.
+  amount   Float  @default(0)
+  /// What was handed over. More than `amount` only for cash; the
+  /// difference is the change.
+  tendered Float  @default(0)
+
+  @@index([saleId])
+}
+
+/// Things a register does that are not sales: opening the drawer with no
+/// sale. Counted on the close-out as an audit figure.
+model RegisterEvent {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date    String
+  /// NO_SALE
+  kind    String
+  userId  String?
+  cashier String @default("")
+  createdAt DateTime @default(now())
+
+  @@index([storeId, date])
 }

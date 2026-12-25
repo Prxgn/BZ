@@ -35,6 +35,13 @@ const CLERK_ALLOWED: RegExp[] = [
   // conversation, editing anything about a task other than its status —
   // check the role themselves rather than relying on the path.
   /^\/api\/inbox(\/|$)/,
+
+  // The register. Ringing sales is what a clerk is on shift to do. What a
+  // clerk may NOT do alone inside it is checked there, not here: a void
+  // needs the manager PIN, and putting the day onto the close-out is
+  // owner-only (requireOwner), because a path rule cannot tell a sale
+  // from a void.
+  /^\/api\/register\//,
 ];
 
 /** Paths a clerk may READ but never WRITE. */
@@ -66,7 +73,7 @@ export function canAccess(role: Role, pathname: string, method: string): boolean
  * Modules a CLERK sees unlocked in the sidebar. Everything else renders as a
  * blurred preview — visible enough to know it exists, unreadable.
  */
-export const CLERK_MODULES = new Set(["inbox", "lottery", "account"]);
+export const CLERK_MODULES = new Set(["inbox", "register", "lottery", "account"]);
 
 export function canSeeModule(role: Role, moduleId: string): boolean {
   return role === "OWNER" || CLERK_MODULES.has(moduleId);

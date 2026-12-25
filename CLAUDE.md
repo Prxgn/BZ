@@ -105,6 +105,23 @@ then push `main`.**
 errors at runtime with a message that does not mention the client being
 stale, and it will cost you twenty minutes.
 
+## The register
+
+`/register` is a till: sales rung in the app, stored in `RegisterSale` and
+its lines and tenders. `lib/register/cart.ts` is the arithmetic, in whole
+cents, shared by the screen and the server — it must never import anything
+that reaches the database. `lib/register/server.ts` is the only place a
+sale is priced for storage: what a line is taxed as and which way it goes
+come from the store's department, never from the browser.
+
+Tax is rounded once per tax class, not per line, the way the close-out
+does it; per-line rounding drifts a cent every few dozen sales. A sale
+carries an id chosen by the till, so a retry is the same sale. A void is
+kept, never deleted, and needs an owner or the manager PIN.
+
+The close-out is filled from the register only when somebody presses the
+button (`applyToCloseOut`), never on a read and never on its own.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

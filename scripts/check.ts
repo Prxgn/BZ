@@ -29,6 +29,7 @@ import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
+import { bornOnOrBefore, cartTotals, changeCents, dueCents, fmt, lineCents, padCents, quickCash, settle, tenderProblem, toCents, toDollars, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -1368,8 +1369,9 @@ section("Sign-in demo");
   // sees, so the shape of it is worth pinning.
   const clerkOpen = MODULES.filter((m) => canSeeModule("CLERK", m.id));
   const clerkLocked = MODULES.filter((m) => !canSeeModule("CLERK", m.id));
-  eq("an employee keeps Inbox, Lottery and Account", clerkOpen.map((m) => m.id).sort().join(","), "account,inbox,lottery");
-  eq("and everything else is locked", clerkLocked.length, MODULES.length - 3);
+  // The register joined them: ringing sales is what a clerk is on shift for.
+  eq("an employee keeps Inbox, Register, Lottery and Account", clerkOpen.map((m) => m.id).sort().join(","), "account,inbox,lottery,register");
+  eq("and everything else is locked", clerkLocked.length, MODULES.length - 4);
   eq("an owner still sees all of it", MODULES.every((m) => canSeeModule("OWNER", m.id)), true);
 
   // Locked means SHOWN and unavailable, never absent. A clerk who can see
@@ -9326,3 +9328,155 @@ autosaveChecks().then(finish, (e) => {
   console.error(e);
   process.exit(1);
 });
+
+/* ---------------------------------------------------------
+   The register.
+
+   Sales rung in the app itself. Until now every figure here was typed off
+   somebody else's report; this is the app taking money, so the arithmetic
+   is held to a register's standard: whole cents, tax rounded once per
+   class, and nothing the browser says about a total is believed.
+--------------------------------------------------------- */
+section("The register");
+
+{
+  const L = (over: Partial<CartLine> = {}): CartLine => ({
+    key: "k", description: "x", departmentId: "d", itemId: null, upc: "", qty: 1, unitCents: 100,
+    taxClass: "STANDARD", negative: false, restricted: false, ...over,
+  });
+  const PA = { standard: 6, food: 0 };
+
+  /* Whole cents. 0.1 + 0.2 is 0.30000000000000004 as dollars, and on a
+     register that becomes a penny on a receipt somebody is holding. */
+  eq("19.99 is 1999 cents, not 1998", toCents(19.99), 1999);
+  eq("and comes back as 19.99", toDollars(1999), 19.99);
+  eq("three at $0.10 is thirty cents exactly", lineCents(L({ qty: 3, unitCents: 10 })), 30);
+  eq("a weighed item rounds to the cent once", lineCents(L({ qty: 0.333, unitCents: 599 })), 199);
+  eq("a paidout comes off the sale", lineCents(L({ unitCents: 2000, negative: true })), -2000);
+
+  const sale = [L({ unitCents: 925 }), L({ unitCents: 199, taxClass: "EXEMPT" }), L({ qty: 2, unitCents: 150 })];
+  const t = cartTotals(sale, PA, false);
+  eq("the subtotal is every line", t.subtotalCents, 925 + 199 + 300);
+  eq("tax is charged on what is taxed and nothing else", t.taxCents, Math.round((1225 * 6) / 100));
+  eq("and the total is the two together", t.totalCents, t.subtotalCents + t.taxCents);
+  /* Rounded once per class, not per line. Ten lines at $0.99 and 6% are
+     $0.59 of tax together; rounded line by line they are $0.60, and the
+     drawer is a cent out against the register's own report every time. */
+  const ten = Array.from({ length: 10 }, () => L({ unitCents: 99 }));
+  eq("tax is rounded once for the sale, not once per line", cartTotals(ten, PA, false).taxCents, 59);
+  eq("which is not what rounding each line gives", ten.reduce((s) => s + Math.round((99 * 6) / 100), 0), 60);
+  eq("food is taxed at the food rate", cartTotals([L({ unitCents: 1000, taxClass: "FOOD" })], { standard: 7, food: 4 }, false).taxCents, 40);
+  eq("fuel and exempt are never taxed", cartTotals([L({ taxClass: "FUEL" }), L({ taxClass: "EXEMPT" })], PA, false).taxCents, 0);
+  /* A store whose shelf prices already include the tax: it is reported
+     and NOT added to what the customer pays. */
+  const inc = cartTotals([L({ unitCents: 1060 })], PA, true);
+  eq("tax inside the price is backed out for the report", inc.taxCents, 60);
+  eq("and not charged a second time", inc.totalCents, 1060);
+  eq("a refund takes its tax back with it", cartTotals([L({ unitCents: 1000 }), L({ unitCents: 400, negative: true })], PA, false).taxCents, 36);
+  eq("an empty sale comes to nothing", cartTotals([], PA, false), { subtotalCents: 0, taxCents: 0, totalCents: 0 });
+
+  /* Paying. */
+  eq("twenty for $12.40 is $7.60 change", changeCents(1240, [{ kind: "cash", cents: 2000 }]), 760);
+  eq("exact money is no change", changeCents(1240, [{ kind: "cash", cents: 1240 }]), 0);
+  eq("part paid still owes the rest", dueCents(1240, [{ kind: "card", cents: 1000 }]), 240);
+  eq("overpaid owes nothing, not a negative", dueCents(1240, [{ kind: "cash", cents: 2000 }]), 0);
+  eq("not enough is refused", tenderProblem(1240, [{ kind: "cash", cents: 1000 }]) !== null, true);
+  eq("enough is fine", tenderProblem(1240, [{ kind: "cash", cents: 2000 }]), null);
+  /* Only cash makes change. A card for more than the sale would be cash
+     handed over the counter out of a card. */
+  eq("a card for more than the sale is refused", tenderProblem(1240, [{ kind: "card", cents: 2000 }]) !== null, true);
+  eq("and so is EBT or a check", [tenderProblem(500, [{ kind: "ebt", cents: 600 }]), tenderProblem(500, [{ kind: "check", cents: 600 }])].every((x) => x !== null), true);
+  eq("a split is fine when the cash covers the rest", tenderProblem(1240, [{ kind: "card", cents: 1000 }, { kind: "cash", cents: 500 }]), null);
+  eq("a tender of nothing is refused", tenderProblem(100, [{ kind: "cash", cents: 0 }]) !== null, true);
+  /* What the drawer and the close-out count is what each tender PAID, not
+     what was handed over: twenty for a $12.40 sale is $12.40 of cash. */
+  eq("cash counts for what it paid, not what was handed over",
+     settle(1240, [{ kind: "cash", cents: 2000 }]), [{ kind: "cash", amountCents: 1240, tenderedCents: 2000 }]);
+  eq("on a split the card pays its face and the cash pays the rest",
+     settle(1240, [{ kind: "cash", cents: 500 }, { kind: "card", cents: 1000 }]).map((x) => [x.kind, x.amountCents]),
+     [["card", 1000], ["cash", 240]]);
+  eq("what the tenders paid always adds up to the sale",
+     settle(1240, [{ kind: "card", cents: 1000 }, { kind: "cash", cents: 2000 }]).reduce((s, x) => s + x.amountCents, 0), 1240);
+
+  /* The buttons worth having: exact, then the next note up. */
+  eq("$12.40 offers exact, $13, $15, $20, $50", quickCash(1240), [1240, 1300, 1500, 2000, 5000]);
+  eq("an even $20 does not offer $20 three times", quickCash(2000), [2000, 5000, 10000]);
+  eq("nothing owed offers nothing", quickCash(0), []);
+  eq("never more than five", quickCash(1234).length <= 5, true);
+  eq("and never less than is owed", quickCash(1234).every((c) => c >= 1234), true);
+
+  /* The pad, the way a till takes a price: 1 2 5 is $1.25. */
+  eq("1 2 5 is $1.25", [padCents("125"), fmt(padCents("125"))], [125, "$1.25"]);
+  eq("nothing typed is nothing", padCents(""), 0);
+  eq("a stray character is ignored", padCents("1a2"), 12);
+  eq("it cannot be run up past a sane price", padCents("99999999999") <= 9_999_999, true);
+  eq("money reads as money", [fmt(0), fmt(5), fmt(123456), fmt(-2000)], ["$0.00", "$0.05", "$1,234.56", "-$20.00"]);
+  eq("old enough today is born on or before this day that many years ago",
+     bornOnOrBefore(new Date(2026, 11, 25), 21), "Dec 25, 2005");
+
+  /* The server half. */
+  const srv = readFileSync(join(findRoot(), "lib/register/server.ts"), "utf8");
+  const cart = readFileSync(join(findRoot(), "lib/register/cart.ts"), "utf8");
+  /* The screen and the server price a sale with one piece of code, so the
+     total a cashier reads out is the total that is stored. */
+  eq("the cart arithmetic reaches no database, so the screen can use it", /from "@\/lib\/prisma"|node:/.test(cart), false);
+  eq("the server prices the sale itself", /cartTotals\(lines, store\.rates, store\.inclusive\)/.test(srv), true);
+  /* What a thing is taxed as, and which way it goes, are the store's
+     settings. Taken from the browser they could be edited with the
+     developer tools: ring tobacco as exempt, or a paidout as a sale. */
+  /* Judged on the loop that reads what the browser sent, and nothing
+     after it: once a line has been built from the store's own settings it
+     is the server's, and reading ITS class is the point. */
+  const reads = srv.slice(srv.indexOf("for (const [i, l] of rawLines.entries())"), srv.indexOf("if (lines.some((l) => l.restricted)"));
+  eq("the loop over what the browser sent was found", reads.length > 400, true);
+  eq("what a line is taxed as comes from the department, not the browser", /taxClass: \(\(dept \? asTaxClass\(dept\.taxClass\)/.test(reads) && !/l\.taxClass/.test(reads), true);
+  eq("and so does which way it goes", /negative: Boolean\(dept\?\.negative\)/.test(reads) && !/l\.negative/.test(reads), true);
+  eq("a total sent by the browser is never read", /body\??\.(total|subtotal|tax)\b/.test(srv), false);
+  eq("a department from another store is not found", /if \(departmentId && !dept\) return refuse/.test(srv), true);
+  eq("nor an item", /items\.length !== itemIds\.length/.test(srv), true);
+  /* Named before it is sent, so a retry after a dropped connection is the
+     same sale. Without this a bad wifi day rings every sale twice. */
+  eq("the same sale sent twice is one sale", /const existing = await prisma\.registerSale\.findUnique\(\{ where: \{ id \}/.test(srv), true);
+  eq("but somebody else's sale id is not 'already saved'", /existing\.storeId !== storeId\) return refuse\("Not found", 404\)/.test(srv), true);
+  eq("receipt numbers are handed out one at a time per store", /FOR UPDATE[\s\S]{0,200}_max: \{ number: true \}/.test(srv), true);
+  eq("tobacco, alcohol and lottery are refused without an ID check", /ageChecked !== true/.test(srv), true);
+  eq("the age comes from the department's place on the standard list", /c\.group === "Tobacco" \|\| c\.group === "Beer, wine and liquor"/.test(srv), true);
+
+  /* Voids. Ring it, take the cash, void it: a register that lets whoever
+     is on it un-ring a sale can be emptied honestly. */
+  const voidRoute = readFileSync(join(findRoot(), "app/api/register/sales/[id]/void/route.ts"), "utf8");
+  eq("a void is kept, never deleted", /status: "VOID"/.test(voidRoute) && !/registerSale\.delete/.test(voidRoute), true);
+  eq("a clerk needs the manager PIN to void", /session\.role !== "OWNER"[\s\S]{0,200}checkManagerPin/.test(voidRoute), true);
+  eq("and only this store's sale", /findFirst\(\{ where: \{ id, storeId: session\.storeId \}/.test(voidRoute), true);
+  eq("a voided sale is in no money figure", /const done = sales\.filter\(\(s\) => s\.status === "DONE"\)/.test(srv), true);
+
+  /* Who may do what. A path rule cannot tell a sale from a void, so the
+     two things a clerk may not do alone are checked inside. */
+  eq("a clerk may ring sales", canAccess("CLERK", "/api/register/sales", "POST"), true);
+  eq("and look up a barcode", canAccess("CLERK", "/api/register/lookup", "GET"), true);
+  const dayRoute = readFileSync(join(findRoot(), "app/api/register/day/route.ts"), "utf8");
+  eq("but putting the day on the close-out is the owner's", /export async function POST[\s\S]{0,160}requireOwner\(request\)/.test(dayRoute), true);
+  eq("a clerk still cannot read the price book or the close-out", [canAccess("CLERK", "/api/pricebook/search", "GET"), canAccess("CLERK", "/api/daysheet", "GET")], [false, false]);
+
+  /* The close-out. Only ever when asked, and only what the register knows. */
+  eq("the close-out is filled in when somebody presses the button, never on a read",
+     /applyToCloseOut/.test(dayRoute) && !/export async function GET[\s\S]*applyToCloseOut[\s\S]*export async function POST/.test(dayRoute), true);
+  eq("a paidout goes onto the sheet the way the sheet keeps it", /line\.department\?\.negative \? -d\.cents : d\.cents/.test(srv), true);
+  eq("a tender with no line of its own is said, not dropped or invented", /skipped\.push\(label\)/.test(srv), true);
+  eq("fuel and lottery are not touched", /fuel|lotteryOverride/i.test(srv.slice(srv.indexOf("export async function applyToCloseOut"))) , false);
+
+  /* The screen. */
+  const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
+  /* No change is shown for a sale the books do not have: money must not
+     leave the drawer on the strength of a request that failed. */
+  eq("a sale that did not save stays on the screen", /setUnsaved\(paid\)/.test(reg) && /the sale is NOT saved yet/.test(reg), true);
+  eq("and goes again under the same id", /id: saleId/.test(reg) && /setSaleId\(newRecordId\(\)\)/.test(reg), true);
+  eq("a scanner lands in the barcode box without a keyboard popping up", /inputMode="none"/.test(reg), true);
+  eq("the ID check comes before the line goes on, not at the end", /if \(l\.minAge > 0 && !ageOk\) return setAgePrompt\(l\)/.test(reg), true);
+  const regCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const keyRule = /\n\.reg-key\{[^}]*\}/.exec(regCss)?.[0] ?? "";
+  eq("a key is big enough for a finger", Number(/min-height:(\d+)px/.exec(keyRule)?.[1] ?? 0) >= 48, true);
+  eq("the receipt is printed and never shown", /\.reg-receipt\{display:none;\}/.test(regCss) && /@media print\{[\s\S]*\.reg-receipt\{display:block/.test(regCss), true);
+  const regPage = readFileSync(join(findRoot(), "app/register/page.tsx"), "utf8");
+  eq("the register page is held to the same rules as the rest", /databaseReady\(\)/.test(regPage) && /actingStore\(/.test(regPage), true);
+}

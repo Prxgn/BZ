@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { readRoute, writeRoute } from "@/lib/hashRoute";
 import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
@@ -134,17 +135,23 @@ export function AppShell({
      the lint rule this file already has a baseline of. */
   useEffect(() => {
     const r = readRoute();
-    if (!r || !MODULES.some((m) => m.id === r.module)) return;
+    if (!r || r.module === "register" || !MODULES.some((m) => m.id === r.module)) return;
     queueMicrotask(() => setSelected(r.module));
   }, []);
 
+  const router = useRouter();
   /* Choosing a module writes it down, so a reload comes back to it. The
      module's own tab and day are written by the module (Daily, Setup)
      after this, into the same hash. */
   const pick = useCallback((id: string) => {
+    // The register is its own full-screen page, not a panel in this shell.
+    if (id === "register") {
+      router.push("/register");
+      return;
+    }
     setSelected(id);
     writeRoute(id);
-  }, []);
+  }, [router]);
   const [layout, setLayout] = useState<LayoutMode>("sidebar");
   const [panels, setPanels] = useState<PanelMode>("columns");
   const current = MODULES.find((m) => m.id === selected) ?? MODULES[0];

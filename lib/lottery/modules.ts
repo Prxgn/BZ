@@ -32,6 +32,14 @@ export const MODULES: ModuleDef[] = [
     label: "Inbox",
     group: "today",
   },
+  // Opens the register full-screen at /register rather than as a panel in
+  // here: a till is used standing up, by touch, with a customer waiting,
+  // and it has no use for a sidebar.
+  {
+    id: "register",
+    label: "Register",
+    group: "today",
+  },
   {
     id: "daily",
     label: "Daily",
