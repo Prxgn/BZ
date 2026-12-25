@@ -34,6 +34,10 @@ export interface CartLine {
   negative: boolean;
   /** Tobacco, alcohol, lottery: the sale needs an ID check. */
   restricted: boolean;
+  /** Taken off this line, in cents. Never more than the line came to. */
+  discountCents?: number;
+  /** A return: money going back to the customer for this line. */
+  refund?: boolean;
 }
 
 export interface Rates {
@@ -46,6 +50,8 @@ export interface Totals {
   subtotalCents: number;
   taxCents: number;
   totalCents: number;
+  /** Everything taken off in discounts. Already inside the subtotal. */
+  discountCents: number;
 }
 
 export type TenderKind = "cash" | "card" | "ebt" | "check";
@@ -68,11 +74,26 @@ export function toCents(dollars: unknown): number {
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }
 
-/** One line, signed. Quantity can be fractional (a weighed item), so the
-    product is rounded to the cent here and nowhere later. */
-export function lineCents(l: Pick<CartLine, "qty" | "unitCents" | "negative">): number {
-  const v = Math.round(l.qty * l.unitCents);
-  return l.negative ? -v : v;
+/** What a line comes to before any discount, unsigned. Quantity can be
+    fractional (a weighed item), so the product is rounded to the cent
+    here and nowhere later. */
+export function grossCents(l: Pick<CartLine, "qty" | "unitCents">): number {
+  return Math.round(l.qty * l.unitCents);
+}
+
+/** The discount actually on a line: never negative, never more than the
+    line. A discount bigger than the thing discounted would be the store
+    paying the customer to take it. */
+export function lineDiscountCents(l: Pick<CartLine, "qty" | "unitCents" | "discountCents">): number {
+  return Math.min(Math.max(Math.round(l.discountCents ?? 0), 0), grossCents(l));
+}
+
+/** One line, signed and net of its discount. A paidout department comes
+    off the sale; a return comes off it too; a return OF a paidout goes
+    back on, which is the same rule applied twice. */
+export function lineCents(l: Pick<CartLine, "qty" | "unitCents" | "negative" | "discountCents" | "refund">): number {
+  const v = grossCents(l) - lineDiscountCents(l);
+  return Boolean(l.negative) !== Boolean(l.refund) ? -v : v;
 }
 
 function rateFor(cls: TaxClass, rates: Rates): number {
@@ -89,10 +110,14 @@ function rateFor(cls: TaxClass, rates: Rates): number {
 export function cartTotals(lines: readonly CartLine[], rates: Rates, inclusive: boolean): Totals {
   const byClass: Record<TaxClass, number> = { STANDARD: 0, FOOD: 0, FUEL: 0, EXEMPT: 0 };
   let subtotalCents = 0;
+  let discountCents = 0;
   for (const l of lines) {
+    // Net of the discount, so tax is charged on what was actually paid —
+    // ten percent off a taxed item is ten percent off its tax as well.
     const c = lineCents(l);
     subtotalCents += c;
     byClass[l.taxClass] += c;
+    discountCents += lineDiscountCents(l);
   }
   let taxCents = 0;
   for (const cls of Object.keys(byClass) as TaxClass[]) {
@@ -101,7 +126,145 @@ export function cartTotals(lines: readonly CartLine[], rates: Rates, inclusive: 
     const gross = byClass[cls];
     taxCents += inclusive ? gross - Math.round(gross / (1 + rate / 100)) : Math.round((gross * rate) / 100);
   }
-  return { subtotalCents, taxCents, totalCents: inclusive ? subtotalCents : subtotalCents + taxCents };
+  return { subtotalCents, taxCents, totalCents: inclusive ? subtotalCents : subtotalCents + taxCents, discountCents };
+}
+
+/* ---------------------------------------------------------
+   Discounts.
+--------------------------------------------------------- */
+
+/** A line a discount can be given on: something being sold, not a paidout
+    and not a return. */
+export function discountable(l: Pick<CartLine, "qty" | "unitCents" | "negative" | "refund">): boolean {
+  return !l.negative && !l.refund && grossCents(l) > 0;
+}
+
+/**
+ * Take an amount off a whole sale, shared out over its lines.
+ *
+ * Shared in proportion to what each line came to, because the lines are
+ * taxed differently: a dollar off a sale of cigarettes and milk has to
+ * come off each in its share, or the tax is wrong. The shares are whole
+ * cents that add up to exactly the amount asked for — the odd cents go to
+ * the lines with the largest remainders — so "$5.00 off" is never $4.99.
+ *
+ * Replaces any discount already on the eligible lines; a sale has one
+ * whole-sale discount, not a stack of them.
+ */
+export function spreadDiscount<T extends CartLine>(lines: readonly T[], amountCents: number): T[] {
+  const eligible = lines.filter(discountable);
+  const base = eligible.reduce((s, l) => s + grossCents(l), 0);
+  const amount = Math.min(Math.max(Math.round(amountCents), 0), base);
+  if (base === 0) return lines.map((l) => ({ ...l }));
+  const exact = eligible.map((l) => (grossCents(l) * amount) / base);
+  const share = exact.map(Math.floor);
+  let left = amount - share.reduce((s, x) => s + x, 0);
+  // Largest remainder first; ties to the earlier line so it is stable.
+  const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (const [, i] of order) {
+    if (left <= 0) break;
+    share[i] += 1;
+    left -= 1;
+  }
+  const byKey = new Map(eligible.map((l, i) => [l.key, share[i]]));
+  return lines.map((l) => (byKey.has(l.key) ? { ...l, discountCents: byKey.get(l.key) } : { ...l }));
+}
+
+/** A percentage off the whole sale. */
+export function percentOff<T extends CartLine>(lines: readonly T[], pct: number): T[] {
+  const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
+  return spreadDiscount(lines, Math.round((base * Math.min(Math.max(pct, 0), 100)) / 100));
+}
+
+/** What a clerk may take off a sale without a manager, as a share of it. */
+export const CLERK_DISCOUNT_PCT = 20;
+
+/**
+ * Whether a sale needs a manager to sign it off.
+ *
+ * Two things do. A return, because a refund rung to nobody is cash out of
+ * the drawer with a receipt to cover it. And a discount past what a clerk
+ * may give, because a hundred percent off is the same theft with a
+ * different button. Everything else a cashier rings alone.
+ */
+export function needsManager(lines: readonly CartLine[]): "return" | "discount" | null {
+  if (lines.some((l) => l.refund)) return "return";
+  const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
+  const off = lines.reduce((s, l) => s + lineDiscountCents(l), 0);
+  // Compared in whole cents on both sides, so 20% of an odd total does not
+  // fall the wrong side of a rounding.
+  if (off * 100 > base * CLERK_DISCOUNT_PCT) return "discount";
+  return null;
+}
+
+/* ---------------------------------------------------------
+   The drawer.
+--------------------------------------------------------- */
+
+export interface DrawerMoves {
+  openingCents: number;
+  /** What cash paid toward sales, net of change and of cash paid out on
+      sales that came to less than nothing. */
+  cashSalesCents: number;
+  payInCents: number;
+  payOutCents: number;
+  dropCents: number;
+}
+
+/**
+ * What the drawer should hold.
+ *
+ * Opening cash, plus the cash sales took, plus anything paid in; less
+ * what was paid out of it and less what was dropped to the safe. A drop
+ * is still the store's money — it has moved, not gone — but it is no
+ * longer in THIS drawer, which is the only thing a count can check.
+ */
+export function expectedDrawerCents(m: DrawerMoves): number {
+  return m.openingCents + m.cashSalesCents + m.payInCents - m.payOutCents - m.dropCents;
+}
+
+/* ---------------------------------------------------------
+   Age.
+--------------------------------------------------------- */
+
+/**
+ * A date of birth, from whatever the cashier has to hand.
+ *
+ * Typed off the licence as eight digits (MMDDYYYY) or with slashes — or
+ * scanned: a 2D scanner reads the barcode on the back of a US licence and
+ * types the whole of it, and the birth date is the field marked DBB, in
+ * MMDDYYYY (a Canadian one is YYYYMMDD, told apart by the year coming
+ * first). Null for anything that is not a real date, including a day that
+ * does not exist: the 31st of February is a typo, not a birthday.
+ */
+export function parseBirthDate(input: string): Date | null {
+  const raw = input.trim();
+  let digits = "";
+  const aamva = /DBB(\d{8})/.exec(raw);
+  if (aamva) digits = aamva[1];
+  else if (/^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$/.test(raw)) {
+    const [m, d, y] = raw.split(/[/.-]/);
+    digits = m.padStart(2, "0") + d.padStart(2, "0") + y;
+  } else if (/^\d{8}$/.test(raw)) digits = raw;
+  else return null;
+
+  // A year first (19xx or 20xx in the first four) is YYYYMMDD.
+  const yearFirst = /^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(digits) && !/^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(19|20)\d{2}$/.test(digits);
+  const y = Number(yearFirst ? digits.slice(0, 4) : digits.slice(4));
+  const m = Number(yearFirst ? digits.slice(4, 6) : digits.slice(0, 2));
+  const d = Number(yearFirst ? digits.slice(6) : digits.slice(2, 4));
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  if (y < 1900) return null;
+  return date;
+}
+
+/** Whole years lived on a given day. A birthday today counts. */
+export function ageOn(born: Date, today: Date): number {
+  let age = today.getFullYear() - born.getFullYear();
+  const before = today.getMonth() < born.getMonth() || (today.getMonth() === born.getMonth() && today.getDate() < born.getDate());
+  if (before) age -= 1;
+  return age;
 }
 
 /** What has been paid toward the sale so far. */

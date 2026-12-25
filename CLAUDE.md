@@ -122,6 +122,20 @@ kept, never deleted, and needs an owner or the manager PIN.
 The close-out is filled from the register only when somebody presses the
 button (`applyToCloseOut`), never on a read and never on its own.
 
+What a cashier may not do alone is locked in `saveSale`, not on the screen:
+a **return**, or more than `CLERK_DISCOUNT_PCT` off a sale, needs an owner's
+login or the manager PIN (`needsManager` decides, from the lines the server
+built). The PIN box in the UI is only how the answer gets typed. A discount
+sent by the browser is clamped to its line; the shift a sale belongs to is
+looked up from the cashier's own open `RegisterShift`, never sent.
+
+A shift opens with a counted drawer and closes with a count **by
+denomination**. A clerk counts blind — `GET /api/register/shift` does not
+tell a clerk what the drawer should hold until the shift is closed. Do not
+"helpfully" show it. Closing also writes a row to the back office's `Shift`
+table. Everything under `/api/register/` is reachable by clerks, so the one
+route that changes prices (`/api/register/items`) calls `requireOwner`.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

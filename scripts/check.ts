@@ -29,7 +29,7 @@ import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
-import { bornOnOrBefore, cartTotals, changeCents, dueCents, fmt, lineCents, padCents, quickCash, settle, tenderProblem, toCents, toDollars, type CartLine } from "../lib/register/cart";
+import { CLERK_DISCOUNT_PCT, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, tenderProblem, toCents, toDollars, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -9391,7 +9391,7 @@ section("The register");
   eq("tax inside the price is backed out for the report", inc.taxCents, 60);
   eq("and not charged a second time", inc.totalCents, 1060);
   eq("a refund takes its tax back with it", cartTotals([L({ unitCents: 1000 }), L({ unitCents: 400, negative: true })], PA, false).taxCents, 36);
-  eq("an empty sale comes to nothing", cartTotals([], PA, false), { subtotalCents: 0, taxCents: 0, totalCents: 0 });
+  eq("an empty sale comes to nothing", cartTotals([], PA, false), { subtotalCents: 0, taxCents: 0, totalCents: 0, discountCents: 0 });
 
   /* Paying. */
   eq("twenty for $12.40 is $7.60 change", changeCents(1240, [{ kind: "cash", cents: 2000 }]), 760);
@@ -9445,7 +9445,7 @@ section("The register");
   /* Judged on the loop that reads what the browser sent, and nothing
      after it: once a line has been built from the store's own settings it
      is the server's, and reading ITS class is the point. */
-  const reads = srv.slice(srv.indexOf("for (const [i, l] of rawLines.entries())"), srv.indexOf("if (lines.some((l) => l.restricted)"));
+  const reads = srv.slice(srv.indexOf("for (const [i, l] of rawLines.entries())"), srv.indexOf("if (lines.some((l) => l.restricted && !l.refund)"));
   eq("the loop over what the browser sent was found", reads.length > 400, true);
   eq("what a line is taxed as comes from the department, not the browser", /taxClass: \(\(dept \? asTaxClass\(dept\.taxClass\)/.test(reads) && !/l\.taxClass/.test(reads), true);
   eq("and so does which way it goes", /negative: Boolean\(dept\?\.negative\)/.test(reads) && !/l\.negative/.test(reads), true);
@@ -9483,6 +9483,123 @@ section("The register");
   eq("a tender with no line of its own is said, not dropped or invented", /skipped\.push\(label\)/.test(srv), true);
   eq("fuel and lottery are not touched", /fuel|lotteryOverride/i.test(srv.slice(srv.indexOf("export async function applyToCloseOut"))) , false);
 
+  /* ---------------------------------------------------------
+     The function bar: discounts, returns, the drawer, a shift.
+  --------------------------------------------------------- */
+
+  /* A discount comes off the line before the tax is worked out: the
+     customer is taxed on what they paid. */
+  const off = cartTotals([L({ unitCents: 1000, discountCents: 200 })], PA, false);
+  eq("a discount comes off before the tax", [off.subtotalCents, off.taxCents, off.totalCents, off.discountCents], [800, 48, 848, 200]);
+  eq("a discount can never be more than the line", lineDiscountCents(L({ unitCents: 500, discountCents: 9000 })), 500);
+  eq("nor less than nothing", lineDiscountCents(L({ unitCents: 500, discountCents: -300 })), 0);
+  /* A return is the line going the other way, at what was PAID for it —
+     a thing bought at 20% off is not refunded at full price. */
+  eq("a return gives back what was paid, discount and all", lineCents(L({ unitCents: 1000, discountCents: 200, refund: true })), -800);
+  eq("and takes its tax back with it", cartTotals([L({ unitCents: 1000, refund: true })], PA, false), { subtotalCents: -1000, taxCents: -60, totalCents: -1060, discountCents: 0 });
+  eq("an even exchange comes to nothing", cartTotals([L({ unitCents: 1000 }), L({ unitCents: 1000, refund: true })], PA, false).totalCents, 0);
+
+  /* An amount off the whole sale is shared out so the shares add up to
+     exactly the amount. Rounding each share on its own loses or invents a
+     cent: three equal lines and $1.00 off is 33 + 33 + 33 = 99. */
+  const three = [L({ key: "a", unitCents: 100 }), L({ key: "b", unitCents: 100 }), L({ key: "c", unitCents: 100 })];
+  const shared = spreadDiscount(three, 100).map((l) => l.discountCents);
+  eq("an amount off is shared out to the cent", shared.reduce((x, y) => (x ?? 0) + (y ?? 0), 0), 100);
+  eq("the odd cent goes to one line, not to none", shared, [34, 33, 33]);
+  const uneven = spreadDiscount([L({ key: "a", unitCents: 1999 }), L({ key: "b", unitCents: 349 }), L({ key: "c", unitCents: 75, qty: 3 })], 777);
+  eq("and on lines of any size", uneven.reduce((x, l) => x + lineDiscountCents(l), 0), 777);
+  eq("more off than the sale is worth takes the sale to nothing, not below", cartTotals(spreadDiscount(three, 99999), PA, false).totalCents, 0);
+  /* A paidout and a return are money going out. Taking a discount off
+     one would be paying the customer extra. */
+  const mixed = spreadDiscount([L({ key: "a", unitCents: 1000 }), L({ key: "b", unitCents: 500, negative: true }), L({ key: "c", unitCents: 300, refund: true })], 100);
+  eq("a paidout and a return get no discount", mixed.map((l) => l.discountCents ?? 0), [100, 0, 0]);
+  eq("ten percent of $19.99 is $2.00", percentOff([L({ unitCents: 1999 })], 10)[0].discountCents, 200);
+
+  /* What a cashier may not do alone. A return is cash out of the drawer
+     for goods nobody may have brought back; a deep discount is the same
+     thing done slowly. */
+  eq("a return takes a manager", needsManager([L({ unitCents: 500, refund: true })]), "return");
+  eq("an ordinary sale does not", needsManager([L({ unitCents: 500 })]), null);
+  eq(`${CLERK_DISCOUNT_PCT}% off is the cashier's to give`, needsManager(percentOff([L({ unitCents: 1000 })], CLERK_DISCOUNT_PCT)), null);
+  eq("a cent more than that takes a manager", needsManager([L({ unitCents: 1000, discountCents: 201 })]), "discount");
+  eq("and it cannot be hidden by splitting it across lines",
+     needsManager([L({ key: "a", unitCents: 1000, discountCents: 150 }), L({ key: "b", unitCents: 1000, discountCents: 300 })]), "discount");
+  eq("the limit is a real one", CLERK_DISCOUNT_PCT > 0 && CLERK_DISCOUNT_PCT <= 25, true);
+
+  /* The drawer at the end of a shift. */
+  eq("the drawer should hold what it opened with, plus cash sales and pay ins, less pay outs and drops",
+     expectedDrawerCents({ openingCents: 10000, cashSalesCents: 5000, payInCents: 2000, payOutCents: 1500, dropCents: 3000 }), 12500);
+  eq("a drop is not a loss: it leaves the drawer and nothing else",
+     expectedDrawerCents({ openingCents: 10000, cashSalesCents: 0, payInCents: 0, payOutCents: 0, dropCents: 4000 }), 6000);
+
+  /* Reading a birth date: typed off the card, or out of the barcode on
+     the back of a licence. */
+  const born = (x: string) => { const d = parseBirthDate(x); return d ? [d.getFullYear(), d.getMonth() + 1, d.getDate()] : null; };
+  eq("MMDDYYYY, the way it is printed", born("12251990"), [1990, 12, 25]);
+  eq("with slashes", born("3/7/1988"), [1988, 3, 7]);
+  eq("year first, the way some states encode it", born("19901225"), [1990, 12, 25]);
+  eq("out of a licence barcode", born("@\nANSI 636000090002DL00410278\nDCSSAMPLE\nDBB06151985\nDBA06152030"), [1985, 6, 15]);
+  eq("a thirteenth month is not a date", born("13251990"), null);
+  eq("nor is the 30th of February", born("02301990"), null);
+  eq("nor is nothing", [born(""), born("abc"), born("1225")], [null, null, null]);
+  /* The day before a 21st birthday is 20. A register that rounds the
+     year sells a day early. */
+  eq("21 on the birthday", ageOn(new Date(2005, 11, 25), new Date(2026, 11, 25)), 21);
+  eq("20 the day before", ageOn(new Date(2005, 11, 26), new Date(2026, 11, 25)), 20);
+
+  /* The server half of all that. The screen asking for a PIN is a
+     courtesy; these are the locks. */
+  const saleFn = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
+  eq("saveSale was found", saleFn.length > 2000, true);
+  eq("a discount from the browser is held to its line", /Math\.min\(Math\.max\(asked, 0\), grossCents\(\{ qty, unitCents \}\)\)/.test(saleFn), true);
+  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines\);/.test(saleFn), true);
+  eq("an owner or the manager PIN, nothing else",
+     /if \(gate\) \{\s*if \(who\.role === "OWNER"\) approvedBy = who\.cashier;\s*else \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(saleFn), true);
+  eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines)") > 0 && saleFn.indexOf("needsManager(lines)") < saleFn.indexOf("tx.registerSale.create"), true);
+  eq("who approved it is kept on the sale", /approvedBy,/.test(saleFn), true);
+  eq("whether a line is a return is the only direction the browser may give", /refund: l\.refund === true/.test(saleFn), true);
+  eq("taking tobacco back needs no ID; selling it does", /lines\.some\(\(l\) => l\.restricted && !l\.refund\) && body\?\.ageChecked !== true/.test(saleFn), true);
+  /* A sale is filed against the drawer of whoever rang it. Taken from
+     the browser, a cashier could file a return against somebody else's. */
+  eq("the shift is looked up, never sent", /body\??\.shiftId/.test(srv), false);
+  eq("and it is this cashier's own open shift", /findFirst\(\{ where: \{ storeId, userId, closedAt: null \}/.test(srv), true);
+
+  eq("money out of the drawer says who it went to", /kind === "PAY_OUT" && !note\) return/.test(srv), true);
+  eq("a drawer move is a real amount", /kind !== "NO_SALE" && \(!Number\.isFinite\(cents\) \|\| cents <= 0 \|\| cents > MAX_MOVE_CENTS\)/.test(srv), true);
+
+  const holdFn = srv.slice(srv.indexOf("export async function takeHold"), srv.indexOf("The day, and a shift."));
+  eq("a held sale is this store's", /registerHold\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(holdFn), true);
+  eq("and is handed to one till only", /deleteMany\(\{ where: \{ id, storeId \} \}\);\s*if \(gone\.count === 0\) return null/.test(holdFn), true);
+
+  const itemFn = srv.slice(srv.indexOf("export async function updateItem"), srv.indexOf("export type SaleResult"));
+  eq("a price is changed on this store's item only", /item\.findFirst\(\{ where: \{ id: itemId, storeId \}/.test(itemFn), true);
+  eq("and leaves a dated row behind, like the price book's own", /priceChange\.create\(/.test(itemFn) && /reason: "register"/.test(itemFn), true);
+  const itemsRoute = readFileSync(join(findRoot(), "app/api/register/items/route.ts"), "utf8");
+  /* Everything under /api/register is open to a clerk, so the one route
+     that changes what things cost has to say owner itself. */
+  eq("only an owner changes a price or hands out a button", /requireOwner\(request\)/.test(itemsRoute) && !/requireSession/.test(itemsRoute), true);
+
+  const closeFn = srv.slice(srv.indexOf("export async function closeShift"), srv.indexOf("Put the register's day onto the close-out."));
+  eq("closeShift was found", closeFn.length > 800, true);
+  /* A cashier who types a total has not counted. And a typed total is a
+     total that can be typed to match. */
+  eq("the drawer is counted by denomination, never typed as a total", /countValue\(BILLS, counts\) \+ countValue\(COINS, counts\)/.test(closeFn) && !/body\??\.(counted|countedCents|total|expected)/.test(closeFn), true);
+  eq("what it should hold is worked out by the server", /expectedDrawerCents\(\{/.test(srv) && /report\.expectedCents/.test(closeFn), true);
+  eq("a shift ends once, however many times the button is pressed", /updateMany\(\{\s*where: \{ id: report\.shift\.id, storeId, closedAt: null \}/.test(closeFn) && /if \(closed\.count === 0\) return;/.test(closeFn), true);
+  eq("and lands in the back office's Shifts list", /tx\.shift\.create\(/.test(closeFn), true);
+
+  /* A cashier who is shown what the drawer should hold types that number
+     and keeps the difference. A clerk counts blind. */
+  const shiftRoute = readFileSync(join(findRoot(), "app/api/register/shift/route.ts"), "utf8");
+  eq("a clerk is not told what the drawer should hold before counting it",
+     /if \(report && session\.role !== "OWNER"\) return NextResponse\.json\(\{ report: null, blind: true/.test(shiftRoute), true);
+
+  /* On the close-out, cash is what the sales took less what was paid out
+     of the drawer; the pay outs go on their own line. Leave that out and
+     the day shows cash the drawer does not have. */
+  eq("cash on the close-out is net of what was paid out of the drawer", /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(srv), true);
+  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments\)/g) ?? []).length, 2);
+
   /* The screen. */
   const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
   /* No change is shown for a sale the books do not have: money must not
@@ -9490,8 +9607,14 @@ section("The register");
   eq("a sale that did not save stays on the screen", /setUnsaved\(paid\)/.test(reg) && /the sale is NOT saved yet/.test(reg), true);
   eq("and goes again under the same id", /id: saleId/.test(reg) && /setSaleId\(newRecordId\(\)\)/.test(reg), true);
   eq("a scanner lands in the barcode box without a keyboard popping up", /inputMode="none"/.test(reg), true);
-  eq("the ID check comes before the line goes on, not at the end", /if \(l\.minAge > 0 && !ageOk\) return setAgePrompt\(l\)/.test(reg), true);
+  eq("the ID check comes before the line goes on, not at the end", /if \(l\.minAge > 0 && !ageOk && returning === "off"\) return setDialog\(\{ kind: "age"/.test(reg), true);
+  /* A shift starts with a counted drawer, or it cannot be counted out. */
+  eq("nothing is rung before the drawer is counted in", /if \(!boot\.shift\) \{\s*return \(\s*<StartShift/.test(reg), true);
+  eq("the discount on screen is the one that is sent", /discountCents: lineDiscountCents\(l\)/.test(reg), true);
+  eq("the screen never sends a shift, a total or who approved it", /shiftId|approvedBy|totalCents: totals/.test(reg.slice(reg.indexOf("async function complete"), reg.indexOf("function tender("))), false);
   const regCss = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const fnRule = /\n\.reg-fn\{[^}]*\}/.exec(regCss)?.[0] ?? "";
+  eq("a function key is big enough for a finger", Number(/min-height:(\d+)px/.exec(fnRule)?.[1] ?? 0) >= 44, true);
   const keyRule = /\n\.reg-key\{[^}]*\}/.exec(regCss)?.[0] ?? "";
   eq("a key is big enough for a finger", Number(/min-height:(\d+)px/.exec(keyRule)?.[1] ?? 0) >= 48, true);
   eq("the receipt is printed and never shown", /\.reg-receipt\{display:none;\}/.test(regCss) && /@media print\{[\s\S]*\.reg-receipt\{display:block/.test(regCss), true);

@@ -182,6 +182,8 @@ model Store {
 
   registerSales  RegisterSale[]
   registerEvents RegisterEvent[]
+  registerHolds  RegisterHold[]
+  registerShifts RegisterShift[]
 }
 
 model User {
@@ -929,6 +931,8 @@ model Item {
   department   Department? @relation(fields: [departmentId], references: [id])
   unitCost     Float       @default(0)
   retailPrice  Float       @default(0)
+  /// Has a button of its own on the register, under its department's tab.
+  quickKey     Boolean     @default(false)
   packSize     Int         @default(1)
   taxable      Boolean     @default(true)
   active       Boolean     @default(true)
@@ -1516,6 +1520,14 @@ model RegisterSale {
   voidedBy   String    @default("")
   createdAt  DateTime  @default(now())
 
+  /// Everything taken off the sale in discounts. Already inside subtotal.
+  discount   Float   @default(0)
+  /// The shift it was rung in, so the drawer can be counted against it.
+  shiftId    String?
+  /// Who signed off a sale that needed a manager: a return, or a discount
+  /// past what a clerk may give. Blank on an ordinary sale.
+  approvedBy String  @default("")
+
   lines   RegisterSaleLine[]
   tenders RegisterTender[]
 
@@ -1543,6 +1555,10 @@ model RegisterSaleLine {
   /// What it was taxed as at the moment it was rung. Copied, so changing a
   /// department later does not re-tax a sale already made.
   taxClass  String @default("STANDARD")
+  /// Taken off this line. `amount` is already net of it.
+  discount  Float   @default(0)
+  /// A return: the line is money going back to the customer.
+  refund    Boolean @default(false)
 
   @@index([saleId])
   @@index([storeId, departmentId])
@@ -1572,11 +1588,58 @@ model RegisterEvent {
   storeId String
   store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
   date    String
-  /// NO_SALE
+  /// NO_SALE | DROP | PAY_OUT | PAY_IN
   kind    String
   userId  String?
   cashier String @default("")
+  /// Always positive; the kind says which way it went.
+  amount  Float  @default(0)
+  note    String @default("")
+  shiftId String?
   createdAt DateTime @default(now())
 
+  @@index([storeId, date])
+}
+
+/// A sale parked while a customer fetches their wallet. Kept on the server
+/// rather than in the browser, so it can be resumed on another till or
+/// after the page is reloaded.
+model RegisterHold {
+  id      String @id
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// Who it is for, as the cashier typed it.
+  name    String @default("")
+  cashier String @default("")
+  total   Float  @default(0)
+  /// The cart as it stood. Re-priced by the server when it is finally
+  /// rung, like any other sale — this is a note of what was on it, not a
+  /// figure anybody is charged.
+  lines   Json
+  createdAt DateTime @default(now())
+
+  @@index([storeId])
+}
+
+/// One cashier's time on the till, from opening cash to the drawer count.
+model RegisterShift {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date    String
+  userId  String
+  cashier String @default("")
+
+  openingCash Float     @default(0)
+  openedAt    DateTime  @default(now())
+  closedAt    DateTime?
+  /// What the drawer should hold, worked out when the shift was closed and
+  /// kept: a closed shift keeps the number it was closed with.
+  expectedCash Float @default(0)
+  countedCash  Float @default(0)
+  /// The count by denomination, as typed.
+  counts       Json?
+
+  @@index([storeId, userId, closedAt])
   @@index([storeId, date])
 }

@@ -5,10 +5,16 @@ import { catalogFor } from "@/lib/modules/departmentCatalog";
 import { gtin, upcVariants } from "@/lib/pricebook/upc";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { recordId } from "@/lib/recordId";
+import { checkManagerPin } from "@/lib/auth/managerPin";
+import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
 import {
   cartTotals,
   changeCents,
+  expectedDrawerCents,
+  grossCents,
   lineCents,
+  lineDiscountCents,
+  needsManager,
   settle,
   tenderProblem,
   toCents,
@@ -29,15 +35,26 @@ import {
  * register that trusts the till's idea of the tax is a register whose tax
  * can be edited with the developer tools.
  *
- * What the browser is trusted for: which things were rung, how many, and
- * at what price each — because an open-price department key is the whole
- * point of a department key. Everything derived from those is recomputed.
+ * What the browser is trusted for: which things were rung, how many, at
+ * what price each, and how much was taken off — because an open-price key
+ * and a discount are the cashier's to give. Everything derived from those
+ * is recomputed, and the two things a cashier may not do alone (a return,
+ * a discount past the limit) need a manager here, not on the screen.
  */
 
 const MAX_UNIT_CENTS = 10_000_00; // $10,000 on one line is a typo or a scanner in a price box
 const MAX_QTY = 999;
 const MAX_LINES = 200;
+const MAX_MOVE_CENTS = 100_000_00;
 const KINDS: TenderKind[] = ["cash", "card", "ebt", "check"];
+export const EVENT_KINDS = ["NO_SALE", "DROP", "PAY_OUT", "PAY_IN"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export interface Who {
+  userId: string;
+  cashier: string;
+  role: "OWNER" | "CLERK";
+}
 
 /** How old a customer has to be to buy from this department, or 0. */
 export function minAgeFor(name: string): number {
@@ -60,12 +77,43 @@ async function storeRates(storeId: string) {
   return { name: store.name, rates: { standard: rates.standard, food: rates.food }, inclusive: store.taxIncludedInSales };
 }
 
+type ItemRow = { id: string; upc: string; description: string; retailPrice: number; departmentId: string | null; taxable: boolean; active: boolean; quickKey: boolean };
+type DeptRow = { id: string; name: string; taxClass: string; negative: boolean };
+const ITEM = { id: true, upc: true, description: true, retailPrice: true, departmentId: true, taxable: true, active: true, quickKey: true } as const;
+
+/** An item as the register rings it. */
+function shapeItem(item: ItemRow, dept: DeptRow | null) {
+  return {
+    id: item.id,
+    upc: item.upc,
+    description: item.description,
+    unitCents: toCents(item.retailPrice),
+    departmentId: dept?.id ?? null,
+    taxClass: ((dept ? asTaxClass(dept.taxClass) : null) ?? (item.taxable ? "STANDARD" : "EXEMPT")) as TaxClass,
+    negative: Boolean(dept?.negative),
+    minAge: dept ? minAgeFor(dept.name) : 0,
+    quickKey: item.quickKey,
+    /* Which tab its button sits under: the department's place on the
+       standard list. No tabs to set up — an item marked for the register
+       appears where its department already says it belongs. */
+    tab: (dept ? catalogFor(dept.name)?.group : null) ?? "Other",
+  };
+}
+
+/** The shift this person has open on this store's till, if any. */
+export async function currentShift(storeId: string, userId: string) {
+  return prisma.registerShift.findFirst({ where: { storeId, userId, closedAt: null }, orderBy: { openedAt: "desc" } });
+}
+
 /** Everything the register screen needs to start ringing. */
-export async function bootFor(storeId: string) {
-  const [store, departments] = await Promise.all([
+export async function bootFor(storeId: string, userId: string) {
+  const [store, departments, quick, shift] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
+    prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
+    currentShift(storeId, userId),
   ]);
+  const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
     storeName: store.name,
     rates: store.rates,
@@ -78,6 +126,8 @@ export async function bootFor(storeId: string) {
       negative: d.negative,
       minAge: minAgeFor(d.name),
     })),
+    quick: quick.map((i) => shapeItem(i, i.departmentId ? deptById.get(i.departmentId) ?? null : null)),
+    shift: shift ? { id: shift.id, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() } : null,
   };
 }
 
@@ -85,30 +135,70 @@ export async function bootFor(storeId: string) {
 export async function lookupItem(storeId: string, raw: string) {
   const key = gtin(raw);
   if (!key) return null;
-  const select = { id: true, upc: true, description: true, retailPrice: true, departmentId: true, taxable: true, active: true } as const;
-  let item = await prisma.item.findFirst({ where: { storeId, upc: { in: upcVariants(raw) } }, select });
+  let item = await prisma.item.findFirst({ where: { storeId, upc: { in: upcVariants(raw) } }, select: ITEM });
   if (!item) {
     // The same barcode written another way: a spreadsheet that ate a
     // leading zero, a UPC-E on a small pack.
-    const all = await prisma.item.findMany({ where: { storeId }, select });
+    const all = await prisma.item.findMany({ where: { storeId }, select: ITEM });
     item = all.find((i) => gtin(i.upc) === key) ?? null;
   }
   if (!item || !item.active) return null;
   const dept = item.departmentId ? await prisma.department.findFirst({ where: { id: item.departmentId, storeId } }) : null;
-  return {
-    id: item.id,
-    upc: item.upc,
-    description: item.description,
-    unitCents: toCents(item.retailPrice),
-    departmentId: dept?.id ?? null,
-    taxClass: ((dept ? asTaxClass(dept.taxClass) : null) ?? (item.taxable ? "STANDARD" : "EXEMPT")) as TaxClass,
-    minAge: dept ? minAgeFor(dept.name) : 0,
-  };
+  return shapeItem(item, dept);
+}
+
+/** Items by part of their name, for the till's search box. */
+export async function searchItems(storeId: string, q: string) {
+  const term = q.trim().slice(0, 60);
+  if (term.length < 2) return [];
+  const [items, departments] = await Promise.all([
+    prisma.item.findMany({
+      where: { storeId, active: true, OR: [{ description: { contains: term, mode: "insensitive" } }, { upc: { startsWith: term } }] },
+      select: ITEM,
+      orderBy: { description: "asc" },
+      take: 24,
+    }),
+    prisma.department.findMany({ where: { storeId } }),
+  ]);
+  const deptById = new Map(departments.map((d) => [d.id, d]));
+  return items.map((i) => shapeItem(i, i.departmentId ? deptById.get(i.departmentId) ?? null : null));
+}
+
+/**
+ * Give an item a button on the register, or a new shelf price.
+ *
+ * Owner only, at the route. A price changed here is the same change the
+ * price book makes — the item is updated and a dated row is left behind —
+ * because "the till said $3.99" has to be answerable later.
+ */
+export async function updateItem(storeId: string, itemId: string, change: { quickKey?: boolean; priceCents?: number }) {
+  // Scoped to this store: somebody else's item id finds nothing.
+  const item = await prisma.item.findFirst({ where: { id: itemId, storeId }, select: ITEM });
+  if (!item) return null;
+  if (change.priceCents !== undefined) {
+    const cents = Math.round(change.priceCents);
+    if (!Number.isFinite(cents) || cents < 0 || cents > MAX_UNIT_CENTS) return null;
+    const newPrice = toDollars(cents);
+    if (Math.abs(newPrice - item.retailPrice) > 0.001) {
+      await prisma.$transaction([
+        prisma.item.update({ where: { id: item.id }, data: { retailPrice: newPrice } }),
+        prisma.priceChange.create({
+          data: { storeId, itemId: item.id, oldPrice: item.retailPrice, newPrice, reason: "register", effectiveOn: new Date().toISOString().slice(0, 10) },
+        }),
+      ]);
+    }
+  }
+  if (typeof change.quickKey === "boolean") {
+    await prisma.item.update({ where: { id: item.id }, data: { quickKey: change.quickKey } });
+  }
+  const fresh = await prisma.item.findFirstOrThrow({ where: { id: item.id, storeId }, select: ITEM });
+  const dept = fresh.departmentId ? await prisma.department.findFirst({ where: { id: fresh.departmentId, storeId } }) : null;
+  return shapeItem(fresh, dept);
 }
 
 export type SaleResult =
-  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; changeCents: number }; repeat: boolean }
-  | { ok: false; status: number; error: string };
+  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; changeCents: number }; repeat: boolean }
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" };
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
 
@@ -120,11 +210,7 @@ const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status
  * sale and not two. Numbered under the store's lock, so two registers in
  * one store cannot both be receipt 14.
  */
-export async function saveSale(
-  storeId: string,
-  who: { userId: string; cashier: string },
-  body: Record<string, unknown> | null
-): Promise<SaleResult> {
+export async function saveSale(storeId: string, who: Who, body: Record<string, unknown> | null): Promise<SaleResult> {
   const id = recordId(body?.id);
   if (!id) return refuse("That sale has no id.");
 
@@ -143,6 +229,7 @@ export async function saveSale(
         subtotalCents: toCents(existing.subtotal),
         taxCents: toCents(existing.tax),
         totalCents: toCents(existing.total),
+        discountCents: toCents(existing.discount),
         changeCents: Math.max(0, tendered - toCents(existing.total)),
       },
     };
@@ -179,6 +266,11 @@ export async function saveSale(
     if (!Number.isFinite(qty) || qty <= 0 || qty > MAX_QTY) return refuse("A quantity has to be between 1 and 999.");
     if (!Number.isFinite(unitCents) || unitCents < 0 || unitCents > MAX_UNIT_CENTS) return refuse("That price is too large to be real.");
 
+    // A discount is the cashier's to give, so it is read — and then held
+    // to the line: never negative, never more than the line came to.
+    const asked = Math.round(Number(l.discountCents ?? 0));
+    const discountCents = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), grossCents({ qty, unitCents })) : 0;
+
     lines.push({
       key: String(i),
       description: String(l.description ?? item?.description ?? dept?.name ?? "").slice(0, 80) || dept?.name || "Item",
@@ -192,12 +284,30 @@ export async function saveSale(
       taxClass: ((dept ? asTaxClass(dept.taxClass) : null) ?? (item?.taxable === false ? "EXEMPT" : "STANDARD")) as TaxClass,
       negative: Boolean(dept?.negative),
       restricted: dept ? minAgeFor(dept.name) > 0 : false,
+      discountCents,
+      refund: l.refund === true,
       minAge: dept ? minAgeFor(dept.name) : 0,
     });
   }
 
-  if (lines.some((l) => l.restricted) && body?.ageChecked !== true) {
+  // Taking tobacco BACK needs no ID. Selling it does.
+  if (lines.some((l) => l.restricted && !l.refund) && body?.ageChecked !== true) {
     return refuse("That sale has tobacco, alcohol or lottery on it. Check ID first.", 409);
+  }
+
+  /* A return, or a discount past what a clerk may give, takes a manager.
+     Decided here from the lines as the server built them — the screen
+     asking for a PIN is a courtesy; this is the lock. An owner's own login
+     is a manager; anybody else brings the PIN. */
+  const gate = needsManager(lines);
+  let approvedBy = "";
+  if (gate) {
+    if (who.role === "OWNER") approvedBy = who.cashier;
+    else {
+      const pin = await checkManagerPin(storeId, body?.pin);
+      if (!pin.ok) return { ok: false, status: pin.status, error: gate === "return" ? `A return takes a manager. ${pin.error}` : `That much off takes a manager. ${pin.error}`, needsPin: gate };
+      approvedBy = "manager PIN";
+    }
   }
 
   const totals = cartTotals(lines, store.rates, store.inclusive);
@@ -213,10 +323,15 @@ export async function saveSale(
     settled = settle(totals.totalCents, tenders);
     change = changeCents(totals.totalCents, tenders);
   } else if (totals.totalCents < 0) {
-    // A sale that comes to less than nothing is money going out: a lottery
-    // paidout rung on its own. It leaves the drawer as cash.
+    // A sale that comes to less than nothing is money going out: a return,
+    // or a lottery paidout rung on its own. It leaves the drawer as cash.
     settled = [{ kind: "cash", amountCents: totals.totalCents, tenderedCents: totals.totalCents }];
   }
+
+  // The shift is whichever one this cashier has open — looked up, never
+  // taken from the browser, so a sale cannot be filed against somebody
+  // else's drawer.
+  const shift = await currentShift(storeId, who.userId);
 
   try {
     const sale = await prisma.$transaction(async (tx) => {
@@ -234,6 +349,9 @@ export async function saveSale(
           subtotal: toDollars(totals.subtotalCents),
           tax: toDollars(totals.taxCents),
           total: toDollars(totals.totalCents),
+          discount: toDollars(totals.discountCents),
+          shiftId: shift?.id ?? null,
+          approvedBy,
           ageChecked: body?.ageChecked === true,
           lines: {
             create: lines.map((l) => ({
@@ -246,6 +364,8 @@ export async function saveSale(
               unitPrice: toDollars(l.unitCents),
               amount: toDollars(lineCents(l)),
               taxClass: l.taxClass,
+              discount: toDollars(lineDiscountCents(l)),
+              refund: Boolean(l.refund),
             })),
           },
           tenders: {
@@ -257,58 +377,167 @@ export async function saveSale(
     return {
       ok: true,
       repeat: false,
-      sale: { id, number: sale.number, date, subtotalCents: totals.subtotalCents, taxCents: totals.taxCents, totalCents: totals.totalCents, changeCents: change },
+      sale: { id, number: sale.number, date, subtotalCents: totals.subtotalCents, taxCents: totals.taxCents, totalCents: totals.totalCents, discountCents: totals.discountCents, changeCents: change },
     };
   } catch (e) {
     // The same id arriving twice at the same instant: the second insert
     // loses the race on the primary key. It is the same sale.
     const again = await prisma.registerSale.findUnique({ where: { id } });
     if (again && again.storeId === storeId) {
-      return { ok: true, repeat: true, sale: { id, number: again.number, date: again.date, subtotalCents: toCents(again.subtotal), taxCents: toCents(again.tax), totalCents: toCents(again.total), changeCents: change } };
+      return { ok: true, repeat: true, sale: { id, number: again.number, date: again.date, subtotalCents: toCents(again.subtotal), taxCents: toCents(again.tax), totalCents: toCents(again.total), discountCents: toCents(again.discount), changeCents: change } };
     }
     throw e;
   }
 }
 
-export interface DaySummary {
-  date: string;
+/**
+ * Something the drawer did that was not a sale.
+ *
+ * A no-sale is the drawer opening for nothing. A drop is cash moved to the
+ * safe; a pay out is cash handed to a vendor or an employee; a pay in is
+ * cash added. Each is written down with who and when, and the three that
+ * move money carry how much and what for — a drawer that is $200 light
+ * with "drop $200, 2:15pm, maria" beside it is a counted drawer.
+ */
+export async function logEvent(storeId: string, who: Who, body: Record<string, unknown> | null) {
+  const date = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : "";
+  if (!date || isTooFarAhead(date)) return { ok: false as const, status: 400, error: "That isn't a day." };
+  const kind = EVENT_KINDS.find((k) => k === body?.kind) ?? "NO_SALE";
+  const cents = Math.round(Number(body?.amountCents ?? 0));
+  if (kind !== "NO_SALE" && (!Number.isFinite(cents) || cents <= 0 || cents > MAX_MOVE_CENTS)) {
+    return { ok: false as const, status: 400, error: "How much?" };
+  }
+  const note = typeof body?.note === "string" ? body.note.trim().slice(0, 120) : "";
+  // Money out of the drawer to somebody says who it went to.
+  if (kind === "PAY_OUT" && !note) return { ok: false as const, status: 400, error: "Say who it was paid to." };
+  const shift = await currentShift(storeId, who.userId);
+  await prisma.registerEvent.create({
+    data: { storeId, date, kind, userId: who.userId, cashier: who.cashier, amount: kind === "NO_SALE" ? 0 : toDollars(cents), note, shiftId: shift?.id ?? null },
+  });
+  const count = await prisma.registerEvent.count({ where: { storeId, date, kind } });
+  return { ok: true as const, kind, count };
+}
+
+/* ---------------------------------------------------------
+   Held sales.
+--------------------------------------------------------- */
+
+export async function listHolds(storeId: string) {
+  const rows = await prisma.registerHold.findMany({ where: { storeId }, orderBy: { createdAt: "desc" }, take: 50 });
+  return rows.map((h) => ({ id: h.id, name: h.name, cashier: h.cashier, totalCents: toCents(h.total), count: Array.isArray(h.lines) ? h.lines.length : 0, createdAt: h.createdAt.toISOString() }));
+}
+
+/** Park a sale. What is kept is a note of what was on it; when it is
+    finally rung it is priced by the server like any other sale. */
+export async function saveHold(storeId: string, who: Who, body: Record<string, unknown> | null) {
+  const id = recordId(body?.id);
+  const lines = Array.isArray(body?.lines) ? (body.lines as unknown[]) : [];
+  if (!id || lines.length === 0 || lines.length > MAX_LINES) return null;
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
+  // Only plain line fields are kept, so a held sale cannot carry anything
+  // the cart does not know how to read back.
+  const kept = lines.flatMap((raw) => {
+    const l = raw as Record<string, unknown>;
+    if (typeof l !== "object" || l === null) return [];
+    return [{
+      description: String(l.description ?? "").slice(0, 80),
+      departmentId: typeof l.departmentId === "string" ? l.departmentId : null,
+      itemId: typeof l.itemId === "string" ? l.itemId : null,
+      upc: String(l.upc ?? "").slice(0, 32),
+      qty: Number(l.qty) || 1,
+      unitCents: Math.round(Number(l.unitCents)) || 0,
+      taxClass: asTaxClass(l.taxClass) ?? "STANDARD",
+      negative: l.negative === true,
+      restricted: l.restricted === true,
+      minAge: Number(l.minAge) || 0,
+      discountCents: Math.max(0, Math.round(Number(l.discountCents ?? 0)) || 0),
+      refund: l.refund === true,
+    }];
+  });
+  const existing = await prisma.registerHold.findUnique({ where: { id } });
+  if (existing) return existing.storeId === storeId ? { id } : null;
+  await prisma.registerHold.create({
+    data: { id, storeId, name, cashier: who.cashier, total: toDollars(Math.round(Number(body?.totalCents)) || 0), lines: kept },
+  });
+  return { id };
+}
+
+/** Take a held sale back. It leaves the list as it is handed over, so two
+    tills cannot both resume it. */
+export async function takeHold(storeId: string, id: string) {
+  const hold = await prisma.registerHold.findFirst({ where: { id, storeId } });
+  if (!hold) return null;
+  const gone = await prisma.registerHold.deleteMany({ where: { id, storeId } });
+  if (gone.count === 0) return null; // another till got there first
+  return { name: hold.name, lines: hold.lines };
+}
+
+/* ---------------------------------------------------------
+   The day, and a shift.
+--------------------------------------------------------- */
+
+export interface Summary {
   sales: number;
   voids: number;
   voidCents: number;
   noSales: number;
+  refunds: number;
+  refundCents: number;
+  discountCents: number;
   subtotalCents: number;
   taxCents: number;
   totalCents: number;
+  dropCents: number;
+  payOutCents: number;
+  payInCents: number;
   departments: { departmentId: string | null; name: string; code: string; cents: number }[];
   tenders: Record<TenderKind, number>;
+  moves: { kind: string; cents: number; note: string; cashier: string; at: string }[];
 }
+export type DaySummary = Summary & { date: string };
 
-/** The day so far, the way a register's own report reads. Voids are
-    counted and kept out of every money figure. */
-export async function daySummary(storeId: string, date: string): Promise<DaySummary> {
-  const [sales, events, departments] = await Promise.all([
-    prisma.registerSale.findMany({ where: { storeId, date }, include: { lines: true, tenders: true } }),
-    prisma.registerEvent.count({ where: { storeId, date, kind: "NO_SALE" } }),
-    prisma.department.findMany({ where: { storeId } }),
-  ]);
+type SaleRow = { status: string; subtotal: number; tax: number; total: number; discount: number; lines: { departmentId: string | null; amount: number; refund: boolean }[]; tenders: { kind: string; amount: number }[] };
+type EventRow = { kind: string; amount: number; note: string; cashier: string; createdAt: Date };
+type DeptNamed = { id: string; name: string; code: string; sortOrder: number };
+
+/** The figures a register's own report prints. Voids are counted and kept
+    out of every money figure. Used for a day and for a shift alike, so the
+    two cannot add the same sales up differently. */
+function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[]): Summary {
   const done = sales.filter((s) => s.status === "DONE");
   const voided = sales.filter((s) => s.status !== "DONE");
   const byDept = new Map<string, number>();
   const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0 };
+  let refunds = 0;
+  let refundCents = 0;
   for (const s of done) {
-    for (const l of s.lines) byDept.set(l.departmentId ?? "", (byDept.get(l.departmentId ?? "") ?? 0) + toCents(l.amount));
+    let hadRefund = false;
+    for (const l of s.lines) {
+      byDept.set(l.departmentId ?? "", (byDept.get(l.departmentId ?? "") ?? 0) + toCents(l.amount));
+      if (l.refund) {
+        hadRefund = true;
+        refundCents += Math.abs(toCents(l.amount));
+      }
+    }
+    if (hadRefund) refunds++;
     for (const t of s.tenders) if (KINDS.includes(t.kind as TenderKind)) tenders[t.kind as TenderKind] += toCents(t.amount);
   }
   const named = new Map(departments.map((d) => [d.id, d]));
+  const sum = (kind: string) => events.filter((e) => e.kind === kind).reduce((t, e) => t + toCents(e.amount), 0);
   return {
-    date,
     sales: done.length,
     voids: voided.length,
     voidCents: voided.reduce((t, s) => t + toCents(s.total), 0),
-    noSales: events,
+    noSales: events.filter((e) => e.kind === "NO_SALE").length,
+    refunds,
+    refundCents,
+    discountCents: done.reduce((t, s) => t + toCents(s.discount), 0),
     subtotalCents: done.reduce((t, s) => t + toCents(s.subtotal), 0),
     taxCents: done.reduce((t, s) => t + toCents(s.tax), 0),
     totalCents: done.reduce((t, s) => t + toCents(s.total), 0),
+    dropCents: sum("DROP"),
+    payOutCents: sum("PAY_OUT"),
+    payInCents: sum("PAY_IN"),
     departments: orderDepartments(
       [...byDept.entries()].map(([id, cents]) => ({
         departmentId: id || null,
@@ -319,7 +548,101 @@ export async function daySummary(storeId: string, date: string): Promise<DaySumm
       }))
     ).map(({ departmentId, name, code, cents }) => ({ departmentId, name, code, cents })),
     tenders,
+    moves: events
+      .filter((e) => e.kind !== "NO_SALE")
+      .map((e) => ({ kind: e.kind, cents: toCents(e.amount), note: e.note, cashier: e.cashier, at: e.createdAt.toISOString() })),
   };
+}
+
+/** The day so far, the way a register's own report reads. */
+export async function daySummary(storeId: string, date: string): Promise<DaySummary> {
+  const [sales, events, departments] = await Promise.all([
+    prisma.registerSale.findMany({ where: { storeId, date }, include: { lines: true, tenders: true } }),
+    prisma.registerEvent.findMany({ where: { storeId, date } }),
+    prisma.department.findMany({ where: { storeId } }),
+  ]);
+  return { date, ...summarize(sales, events, departments) };
+}
+
+/** One shift: its sales, its drawer moves, and what the drawer should hold. */
+export async function shiftReport(storeId: string, userId: string) {
+  const shift = await currentShift(storeId, userId);
+  if (!shift) return null;
+  const [sales, events, departments] = await Promise.all([
+    prisma.registerSale.findMany({ where: { storeId, shiftId: shift.id }, include: { lines: true, tenders: true } }),
+    prisma.registerEvent.findMany({ where: { storeId, shiftId: shift.id } }),
+    prisma.department.findMany({ where: { storeId } }),
+  ]);
+  const s = summarize(sales, events, departments);
+  const expectedCents = expectedDrawerCents({
+    openingCents: toCents(shift.openingCash),
+    cashSalesCents: s.tenders.cash,
+    payInCents: s.payInCents,
+    payOutCents: s.payOutCents,
+    dropCents: s.dropCents,
+  });
+  return { shift: { id: shift.id, date: shift.date, cashier: shift.cashier, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() }, ...s, expectedCents };
+}
+
+/** Start a shift with what is in the drawer. One open shift per cashier:
+    asking again hands back the one already open. */
+export async function openShift(storeId: string, who: Who, body: Record<string, unknown> | null) {
+  const date = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : "";
+  if (!date || isTooFarAhead(date)) return null;
+  const opening = Math.round(Number(body?.openingCents ?? 0));
+  if (!Number.isFinite(opening) || opening < 0 || opening > MAX_MOVE_CENTS) return null;
+  const open = await currentShift(storeId, who.userId);
+  if (open) return open;
+  return prisma.registerShift.create({ data: { storeId, date, userId: who.userId, cashier: who.cashier, openingCash: toDollars(opening) } });
+}
+
+/**
+ * End a shift: count the drawer against what it should hold.
+ *
+ * The expected figure is worked out here and kept on the shift, so a
+ * closed shift keeps the number it was closed with. The count is by
+ * denomination — a cashier who types a total has not counted — and the
+ * shift also lands in the back office's Shifts list, which is where an
+ * owner already looks for who was over and who was short.
+ */
+export async function closeShift(storeId: string, who: Who, body: Record<string, unknown> | null) {
+  const report = await shiftReport(storeId, who.userId);
+  if (!report) return null;
+  const raw = (body?.counts ?? {}) as Record<string, unknown>;
+  const counts: Record<string, number> = {};
+  for (const [key] of [...BILLS, ...COINS]) {
+    const n = Math.round(Number(raw[key] ?? 0));
+    counts[key] = Number.isFinite(n) && n > 0 && n < 100_000 ? n : 0;
+  }
+  const countedCents = toCents(countValue(BILLS, counts) + countValue(COINS, counts));
+  const overShortCents = countedCents - report.expectedCents;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`;
+    // Only if still open: two presses of End shift close it once.
+    const closed = await tx.registerShift.updateMany({
+      where: { id: report.shift.id, storeId, closedAt: null },
+      data: { closedAt: new Date(), expectedCash: toDollars(report.expectedCents), countedCash: toDollars(countedCents), counts },
+    });
+    if (closed.count === 0) return;
+    const last = await tx.shift.aggregate({ where: { storeId, date: report.shift.date }, _max: { shiftNumber: true } });
+    await tx.shift.create({
+      data: {
+        storeId,
+        date: report.shift.date,
+        shiftNumber: (last._max.shiftNumber ?? 0) + 1,
+        openingFloat: toDollars(report.shift.openingCents),
+        posCashSales: toDollars(report.tenders.cash),
+        cashCounted: toDollars(countedCents),
+        safeDrops: toDollars(report.dropCents),
+        payouts: toDollars(report.payOutCents),
+        expectedCash: toDollars(report.expectedCents),
+        overShort: toDollars(overShortCents),
+        notes: `From the register — ${report.shift.cashier}`,
+      },
+    });
+  });
+  return { ...report, countedCents, overShortCents, counts };
 }
 
 /**
@@ -362,27 +685,37 @@ export async function applyToCloseOut(storeId: string, date: string) {
   /* How it was paid, onto the store's own tender lines. Found by name
      because those lines are the store's words: every store calls cash
      "Cash", and most call cards "Credit Cards". One the store has not got
-     is skipped, and said so, rather than invented. */
-  const tenderLine = (re: RegExp, not?: RegExp) =>
-    lines.find((l) => l.section === "MONEY_IN" && re.test(l.name) && !(not && not.test(l.name)));
+     is skipped, and said so, rather than invented.
+
+     Cash is what the sales took LESS what was paid out of the drawer: the
+     pay outs are where that part of the takings ended up, and they go on
+     their own line under Paid out, so the two together are still the cash
+     the sales brought in. */
+  const moneyLine = (section: string, re: RegExp, not?: RegExp) =>
+    lines.find((l) => l.section === section && re.test(l.name) && !(not && not.test(l.name)));
   const skipped: string[] = [];
-  for (const [kind, re, not, label] of [
-    ["cash", /\bcash\b/i, undefined, "Cash"],
-    ["card", /credit|card/i, /ebt|gift/i, "Credit Cards"],
-    ["ebt", /ebt|food stamp/i, undefined, "EBT"],
-    ["check", /\bchecks?\b/i, undefined, "Check"],
+  const cashCents = day.tenders.cash - day.payOutCents;
+  for (const [cents, re, not, label] of [
+    [cashCents, /\bcash\b/i, undefined, "Cash"],
+    [day.tenders.card, /credit|card/i, /ebt|gift/i, "Credit Cards"],
+    [day.tenders.ebt, /ebt|food stamp/i, undefined, "EBT"],
+    [day.tenders.check, /\bchecks?\b/i, undefined, "Check"],
   ] as const) {
-    const cents = day.tenders[kind];
     if (cents === 0) continue;
-    const line = tenderLine(re, not);
+    const line = moneyLine("MONEY_IN", re, not);
     if (line) await set(line.id, line.name, cents);
     else skipped.push(label);
+  }
+  if (day.payOutCents > 0) {
+    const line = moneyLine("PAYOUT", /expense/i) ?? moneyLine("PAYOUT", /pay ?out|paid/i);
+    if (line) await set(line.id, line.name, day.payOutCents);
+    else skipped.push("Pay outs");
   }
 
   await prisma.daySheet.upsert({
     where: { storeId_date: { storeId, date } },
-    create: { storeId, date, customerCount: day.sales, voidCount: day.voids, voids: toDollars(day.voidCents), noSaleCount: day.noSales, salesTaxOverride: toDollars(day.taxCents) },
-    update: { customerCount: day.sales, voidCount: day.voids, voids: toDollars(day.voidCents), noSaleCount: day.noSales, salesTaxOverride: toDollars(day.taxCents) },
+    create: { storeId, date, customerCount: day.sales, voidCount: day.voids, voids: toDollars(day.voidCents), noSaleCount: day.noSales, safeDropCount: day.moves.filter((m) => m.kind === "DROP").length, safeDropAmount: toDollars(day.dropCents), salesTaxOverride: toDollars(day.taxCents) },
+    update: { customerCount: day.sales, voidCount: day.voids, voids: toDollars(day.voidCents), noSaleCount: day.noSales, safeDropCount: day.moves.filter((m) => m.kind === "DROP").length, safeDropAmount: toDollars(day.dropCents), salesTaxOverride: toDollars(day.taxCents) },
   });
 
   return { day, written, skipped };

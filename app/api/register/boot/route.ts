@@ -1,16 +1,14 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { bootFor } from "@/lib/register/server";
+import { whoIs } from "@/lib/register/who";
 
-/** What the register needs to start ringing: the store's departments, its
-    tax rates, and who is on the till. */
+/** What the register needs to start ringing: the store's departments and
+    shortcut buttons, its tax rates, who is on the till, and the shift
+    they have open, if they have one. */
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
-  const [boot, user] = await Promise.all([
-    bootFor(session.storeId),
-    prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } }),
-  ]);
-  return NextResponse.json({ ...boot, cashier: user?.email ?? "", role: session.role });
+  const [boot, who] = await Promise.all([bootFor(session.storeId, session.userId), whoIs(session)]);
+  return NextResponse.json({ ...boot, cashier: who.cashier, role: who.role });
 }
