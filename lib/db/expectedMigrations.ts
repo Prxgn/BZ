@@ -38,4 +38,5 @@ export const EXPECTED_MIGRATIONS: readonly string[] = [
   "20261226090000_register_function_bar",
   "20261226180000_register_deals",
   "20261227090000_register_timeclock",
+  "20261227150000_register_accounts",
 ];

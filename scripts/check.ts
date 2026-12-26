@@ -31,6 +31,7 @@ import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNa
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { MAX_ACCOUNT_CENTS, PAY_KINDS, accountName, availableCents, balanceCents, chargeProblem, limitCentsOf, paymentProblem, statement } from "../lib/register/accounts";
 import { PIN_LOCK_MINUTES, PIN_TRIES, STALE_HOURS, actionsFor, breakMinutes, decimalHours, hoursText, isStale, normalizeEmployeePin, overlaps, punchProblem, stateOf, timesheet, workedMinutes, type Break, type Punch, type SheetEntry } from "../lib/register/timeclock";
 import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
@@ -9601,7 +9602,7 @@ section("The register");
      of the drawer; the pay outs go on their own line. Leave that out and
      the day shows cash the drawer does not have. */
   eq("cash on the close-out is net of what was paid out of the drawer", /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(srv), true);
-  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments\)/g) ?? []).length, 2);
+  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments, onAccount\)/g) ?? []).length, 2);
 
   /* The screen. */
   const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
@@ -10014,7 +10015,7 @@ section("The register: sales reports");
     { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
   ]);
   eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
-  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0 });
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0 });
   eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
   /* "Up 100%" from nothing reads like good news and means nothing. */
   eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
@@ -10222,4 +10223,163 @@ section("The register: the time clock");
   eq("the time clock migration can be run twice", /CREATE TABLE IF NOT EXISTS "TimeEntry"/.test(sql) && (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 2, true);
   eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), false);
   eq("an employee already on file has no PIN and no wrong tries", /"pinHash" TEXT;/.test(sql) && /"pinFails" INTEGER NOT NULL DEFAULT 0;/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: house accounts.
+
+   A customer buys now and pays later. That is the store lending money,
+   so what matters is what cannot happen: owing past the limit, owing for
+   a sale that was voided, a payment counted twice, cash paid on a tab
+   that no drawer expects, one store's customers on another's books, a
+   clerk raising a limit.
+--------------------------------------------------------- */
+section("The register: house accounts");
+
+{
+  const E = (kind: "CHARGE" | "PAYMENT", cents: number, voided = false) => ({ kind, cents, voided });
+
+  /* ---- What somebody owes. ---- */
+
+  eq("what is owed is what was charged less what was paid", balanceCents([E("CHARGE", 1000), E("CHARGE", 3000), E("PAYMENT", 1500)]), 2500);
+  eq("an account nothing has gone on owes nothing", balanceCents([]), 0);
+  /* A voided sale's charge stays on the statement and is owed by nobody. */
+  eq("a voided charge, or a payment taken back, counts for nothing", [balanceCents([E("CHARGE", 1000, true), E("CHARGE", 400)]), balanceCents([E("CHARGE", 1000), E("PAYMENT", 600, true)])], [400, 1000]);
+
+  /* ---- What may go on an account. ---- */
+
+  const dave = { name: "Dave", active: true, limitCents: 5000, owedCents: 4000 };
+  eq("there is room up to the limit", [availableCents(5000, 4000), availableCents(5000, 5000), availableCents(5000, 6000)], [1000, 0, 0]);
+  eq("no limit set is no limit, not a limit of nothing", [availableCents(0, 999_999), chargeProblem({ ...dave, limitCents: 0, owedCents: 999_999 }, 50_000)], [null, null]);
+  eq("a charge that fits is taken, to the cent", [chargeProblem(dave, 1000), chargeProblem(dave, 1)], [null, null]);
+  eq("a cent past the limit is refused, and says what is left", [typeof chargeProblem(dave, 1001), /\$10\.00 left/.test(chargeProblem(dave, 1001) ?? "")], ["string", true]);
+  eq("at the limit, nothing more goes on", /at their limit of \$50\.00/.test(chargeProblem({ ...dave, owedCents: 5000 }, 1) ?? ""), true);
+  eq("a closed account takes nothing, however much room it has", typeof chargeProblem({ ...dave, active: false, owedCents: 0 }, 100), "string");
+  eq("nothing, or less, is not a charge", [typeof chargeProblem(dave, 0), typeof chargeProblem(dave, -500), typeof chargeProblem(dave, NaN)], ["string", "string", "string"]);
+
+  /* ---- A payment. ---- */
+
+  eq("a payment up to what is owed is taken", [paymentProblem(2500, 2500), paymentProblem(2500, 1)], [null, null]);
+  /* Below nothing is the store holding a customer's money with no record
+     of why — and the usual cause is a payment keyed twice. */
+  eq("never more than is owed", [typeof paymentProblem(2500, 2501), typeof paymentProblem(0, 100), typeof paymentProblem(-300, 100)], ["string", "string", "string"]);
+  eq("nothing is not a payment", [typeof paymentProblem(2500, 0), typeof paymentProblem(2500, -100), typeof paymentProblem(2500, NaN)], ["string", "string", "string"]);
+  eq("benefits do not pay a tab", [[...PAY_KINDS], (PAY_KINDS as readonly string[]).includes("ebt")], [["cash", "card", "check"], false]);
+
+  /* ---- What the owner types. ---- */
+
+  eq("a limit typed as dollars is kept in cents", [limitCentsOf("50"), limitCentsOf("50.5"), limitCentsOf("$1,250.00"), limitCentsOf(75)], [5000, 5050, 125_000, 7500]);
+  eq("left empty, there is no limit", [limitCentsOf(""), limitCentsOf(null), limitCentsOf(undefined), limitCentsOf("0")], [0, 0, 0, 0]);
+  eq("words, a negative, or a slipped digit are not a limit", [limitCentsOf("lots"), limitCentsOf("-5"), limitCentsOf(String(MAX_ACCOUNT_CENTS / 100 + 1))], [null, null, null]);
+  eq("a name is kept tidy", [accountName("  Dave   Miller "), accountName(""), accountName(null), accountName("x".repeat(90)).length], ["Dave Miller", "", "", 60]);
+
+  /* ---- The statement. ---- */
+
+  const rows = statement([
+    { ...E("PAYMENT", 1500), at: "2026-12-03T10:00:00.000Z" },
+    { ...E("CHARGE", 1000), at: "2026-12-01T10:00:00.000Z" },
+    { ...E("CHARGE", 700, true), at: "2026-12-02T09:00:00.000Z" },
+    { ...E("CHARGE", 3000), at: "2026-12-02T10:00:00.000Z" },
+  ]);
+  eq("a statement runs oldest first, with what was owed after each line", rows.map((r) => [r.entry.cents, r.owedCents]), [[1000, 1000], [700, 1000], [3000, 4000], [1500, 2500]]);
+  eq("and ends at what is owed", rows[rows.length - 1].owedCents, balanceCents(rows.map((r) => r.entry)));
+
+  /* ---- The till's arithmetic. ---- */
+
+  /* A charge is not money: it must never be what change is made from. */
+  eq("an account pays its face toward the sale, and cash the rest", settle(4500, [{ kind: "cash", cents: 2000 }, { kind: "account", cents: 3000 }]), [{ kind: "account", amountCents: 3000, tenderedCents: 3000 }, { kind: "cash", amountCents: 1500, tenderedCents: 2000 }]);
+  eq("an account cannot be for more than the sale", typeof tenderProblem(500, [{ kind: "account", cents: 900 }]), "string");
+  const drawer = { openingCents: 10_000, cashSalesCents: 4000, payInCents: 500, payOutCents: 300, dropCents: 2000 };
+  /* Left out, an honest drawer counts over by what the customer paid. */
+  eq("cash paid on an account is in the drawer", [expectedDrawerCents({ ...drawer, onAccountCashCents: 2500 }), expectedDrawerCents(drawer)], [14_700, 12_200]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/accounts/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/accounts/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/accountAdmin.ts"), "utf8");
+  const books = readFileSync(join(root, "lib/register/accountBooks.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/accounts.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const voidRoute = readFileSync(join(root, "app/api/register/sales/[id]/void/route.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/Accounts.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261227150000_register_accounts/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.indexOf(`export async function ${name}(`);
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A clerk who could raise a limit could lend the store's money to a friend. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("opening an account, its limit, its statement and taking a payment back ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the till's half can list and take a payment, and nothing else", [(till.match(/await requireSession\(request\)/g) ?? []).length, /saveAccount|voidPayment|statementFor/.test(till)], [2, false]);
+  /* There is no route that makes somebody owe money: only a sale does. */
+  eq("a charge is written by saving a sale, and nowhere else", [/kind: "CHARGE"/.test(admin), (server.match(/kind: "CHARGE"/g) ?? []).length], [false, 1]);
+
+  const sale = fn(server, "saveSale");
+  eq("whose account a sale goes on has to be this store's", /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \}/.test(sale) && /if \(!account\) return \{ ok: false, status: 400, error: "Pick whose account this goes on\.", accountRefused: true \};/.test(sale), true);
+  /* Two tills charging one account at once each read that there is room. */
+  const lock = sale.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  const room = sale.indexOf("const owed = await owedCentsOf(tx, storeId, account.id);");
+  eq("the room on an account is measured behind the store's lock, inside the sale's own transaction", lock > 0 && room > lock && room < sale.indexOf("await tx.registerSale.create("), true);
+  eq("with the rule the till shows, from what is owed then", /const why = chargeProblem\(\{ name: account\.name, active: account\.active, limitCents: toCents\(account\.limit\), owedCents: owed \}, onAccountCents\);\s*if \(why\) throw new AccountRefusal\(why\);/.test(sale), true);
+  eq("what goes on the account is what the account paid toward the sale, never a figure sent", /const onAccountCents = settled\.filter\(\(t\) => t\.kind === "account"\)\.reduce\(\(s, t\) => s \+ t\.amountCents, 0\);/.test(sale), true);
+  eq("the charge is written with the sale or not at all", /await tx\.accountEntry\.create\(\{\s*data: \{ storeId, accountId: account\.id, date, kind: "CHARGE", amount: toDollars\(onAccountCents\), saleId: id,/.test(sale) && sale.indexOf("await tx.accountEntry.create(") > sale.indexOf("await tx.registerSale.create(") && sale.indexOf("await tx.accountEntry.create(") < sale.indexOf("return made;"), true);
+  eq("a refused charge stores nothing, and the till is told why", /if \(e instanceof AccountRefusal\) return \{ ok: false, status: 409, error: e\.message, accountRefused: true \};/.test(sale), true);
+  eq("one sale is owed once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "AccountEntry_storeId_saleId_key" ON "AccountEntry"\("storeId", "saleId"\);/.test(sql), true);
+  /* Billed for goods that went back on the shelf. */
+  eq("voiding a sale stops it being owed, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),\s*prisma\.accountEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),\s*\]\);/.test(voidRoute), true);
+
+  const pay = fn(admin, "takePayment");
+  eq("a payment is for one of this store's accounts", /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \}/.test(pay), true);
+  eq("it carries an id of the till's, so sent twice it is one payment", /const id = recordId\(body\?\.id\);\s*if \(!id\) return bad\(/.test(pay) && /const existing = await prisma\.accountEntry\.findUnique\(\{ where: \{ id \} \}\);/.test(pay) && /repeat: true/.test(pay), true);
+  eq("an id that is another store's, or another account's, is not found", /if \(existing\.storeId !== storeId \|\| existing\.accountId !== account\.id\) return bad\("Not found", 404\);/.test(pay), true);
+  const payLock = pay.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  eq("what is owed is read behind the lock that writes the payment", payLock > 0 && pay.indexOf("const owed = await owedCentsOf(tx, storeId, account.id);") > payLock && /const why = paymentProblem\(owed, cents\);\s*if \(why\) throw new Refused\(why\);/.test(pay), true);
+  eq("how it was paid is one of the three, never taken as sent", /const tender = PAY_KINDS\.find\(\(k\) => k === body\?\.tender\);\s*if \(!tender\) return bad\(/.test(pay), true);
+  /* Whose drawer the cash went into is looked up, like a sale's. */
+  eq("a cash payment is filed against the cashier's own open shift, and needs one", /const shift = await currentShift\(storeId, who\.userId\);/.test(pay) && /if \(tender === "cash" && !shift\) return bad\(/.test(pay) && /shiftId: shift\?\.id \?\? null/.test(pay) && !/body\?\.shiftId/.test(pay), true);
+  eq("the drawer is expected to hold what was paid in cash on accounts", /onAccountCashCents: s\.onAccount\.cash,/.test(fn(server, "shiftReport")) && /paymentsTaken\(storeId, \{ shiftId: shift\.id \}\)/.test(fn(server, "shiftReport")), true);
+
+  const back = fn(admin, "voidPayment");
+  eq("a payment taken back is kept and stamped, once, and only this store's", /prisma\.accountEntry\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(back) && /updateMany\(\{ where: \{ id, storeId, kind: "PAYMENT", voidedAt: null \}, data: \{ voidedAt: new Date\(\), voidedBy:/.test(back) && !/delete/.test(back), true);
+  eq("a charge is not taken back here — its sale is voided", /if \(entry\.kind !== "PAYMENT"\) return bad\(/.test(back), true);
+  eq("an account named by the request has to be this store's", /prisma\.houseAccount\.findFirst\(\{ where: \{ id, storeId \}/.test(fn(admin, "saveAccount")) && /prisma\.houseAccount\.updateMany\(\{ where: \{ id, storeId \}, data \}\)/.test(fn(admin, "saveAccount")) && /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \} \}\)/.test(fn(admin, "statementFor")), true);
+  eq("one customer has one account, whatever the capitals", /name: \{ equals: name, mode: "insensitive" \}/.test(fn(admin, "saveAccount")), true);
+  const asks = [...admin.matchAll(/prisma\.(houseAccount|accountEntry|registerSale)\.(findFirst|findMany|updateMany|count|groupBy)\(\{[\s\S]{0,120}/g), ...books.matchAll(/\.accountEntry\.(groupBy|findMany)\(\{[\s\S]{0,120}/g)].map((m) => m[0]);
+  eq("every question the accounts ask names the store", [asks.length >= 9, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("what is owed leaves out what was voided, wherever it is summed", (books.match(/voidedAt: null/g) ?? []).length, 3);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|accountAdmin|accountBooks/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|accountAdmin|accountBooks|lib\/auth/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("a store with no accounts is not offered On account", /lines\.length > 0 && boot\.houseAccounts > 0 && \(/.test(reg) && /prisma\.houseAccount\.count\(\{ where: \{ storeId, active: true \} \}\)/.test(server), true);
+  eq("the till says whose account only when something went on one", /accountId: paid\.some\(\(t\) => t\.kind === "account"\) \? to\?\.id : undefined,/.test(reg), true);
+  /* Left as it was, the cashier could only press "Try again" for ever. */
+  eq("a refused charge comes off the sale, and the rest is paid another way", /if \(r\.body\?\.accountRefused\) \{\s*setTenders\(paid\.filter\(\(t\) => t\.kind !== "account"\)\);\s*setChargeTo\(null\);\s*setUnsaved\(null\);/.test(reg), true);
+  eq("the next sale does not go on the last customer's account", (reg.match(/setChargeTo\(null\);/g) ?? []).length >= 3, true);
+  eq("the picker shows who cannot take it, with the server's own rule", /const no = chargeProblem\(\{ name: a\.name, active: a\.active, limitCents: a\.limitCents, owedCents: a\.owedCents \}, chargeCents\);/.test(screen) && /disabled=\{Boolean\(no\)\}/.test(screen), true);
+  eq("a slip for a charge says whose, what they owe now, and has somewhere to sign", /\{r\.account && \(/.test(reg) && /Now owes \{fmt\(r\.account\.owedCents\)\}/.test(reg) && /reg-slipsign/.test(reg), true);
+  eq("a payment keeps its id until the server has it", /const \[payId, setPayId\] = useState\(\(\) => newRecordId\(\)\);/.test(screen) && /if \(!r\.ok\) return setSaid\([^\n]*\n\s*setPayId\(newRecordId\(\)\);/.test(screen), true);
+  eq("the owner's parts of the screen are offered to an owner only", /\{owner && \(\s*<button className="reg-key reg-go reg-newdeal"/.test(screen) && /\{owner && lines && \(/.test(screen) && /\{owner && \(\s*<button className="reg-key" onClick=\{onChange\}>/.test(screen), true);
+  eq("taking a payment back asks first", /sure === l\.id \? \(/.test(screen) && /Yes, take it back/.test(screen), true);
+
+  /* ---- The close-out and the reports. ---- */
+
+  const apply = fn(server, "applyToCloseOut");
+  eq("a sale on a tab is on the close-out with how the day was paid", /\[day\.tenders\.account, \/house\|on account\|receivable\|\\btabs\?\\b\/i, undefined, "House accounts"\]/.test(apply), true);
+  /* On Cash it would make today look like it sold more than it did. */
+  eq("money paid on accounts is said, not put on the cash line", /if \(day\.onAccount\.cash \+ day\.onAccount\.card \+ day\.onAccount\.check > 0\) skipped\.push\("Payments on account"\);/.test(apply) && /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(apply), true);
+  const shaped = shapeReport({ from: "2026-12-01", to: "2026-12-01", inclusive: false, days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [{ kind: "account", amount: 12.5 }, { kind: "cash", amount: 3 }], events: [], previous: { count: 0, subtotal: 0 } } as ReportInput);
+  eq("the sales report counts what went on accounts", [shaped.tenders.account, shaped.tenders.cash], [1250, 300]);
+
+  /* ---- The migration. ---- */
+
+  eq("the accounts migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!HouseAccount|AccountEntry)/.test(sql), false);
+  eq("a store's accounts are unique by store first", /"HouseAccount_storeId_name_key" ON "HouseAccount"\("storeId", "name"\)/.test(sql), true);
 }

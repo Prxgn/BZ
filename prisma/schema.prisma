@@ -186,6 +186,8 @@ model Store {
   registerShifts RegisterShift[]
   deals          Deal[]
   timeEntries TimeEntry[]
+  houseAccounts HouseAccount[]
+  accountEntries AccountEntry[]
 }
 
 model User {
@@ -849,6 +851,55 @@ model Cashier {
   timeEntries TimeEntry[]
 
   @@index([storeId])
+}
+
+/// A customer the store lets buy now and pay later.
+model HouseAccount {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name   String
+  phone  String  @default("")
+  /// The most they may owe, in dollars. 0 is no limit.
+  limit  Float   @default(0)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  entries AccountEntry[]
+
+  @@unique([storeId, name])
+}
+
+/// What was put on an account (CHARGE, from a sale) and what was paid
+/// off it (PAYMENT). Never deleted: one taken back is stamped voided.
+model AccountEntry {
+  id        String       @id @default(cuid())
+  storeId   String
+  store     Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  accountId String
+  account   HouseAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  date   String
+  kind   String
+  amount Float   @default(0)
+  saleId String?
+  /// How a PAYMENT was made: cash, card or check.
+  tender String  @default("")
+
+  userId  String?
+  cashier String  @default("")
+  shiftId String?
+  note    String  @default("")
+
+  voidedAt  DateTime?
+  voidedBy  String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, saleId])
+  @@index([storeId, accountId, createdAt])
+  @@index([storeId, date])
+  @@index([storeId, shiftId])
 }
 
 /// One stretch of work: clocked in, clocked out, breaks between.

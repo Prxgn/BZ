@@ -178,6 +178,23 @@ PINs and the employee list are `/api/register/timeclock/manage`, which
 asks for the owner on every verb; the board a clerk sees is names and
 states only.
 
+**House accounts** (`Accounts`) are the store lending money. A customer
+is a `HouseAccount`; what they owe is the sum of their `AccountEntry`
+rows — CHARGE and PAYMENT, voided ones counting for nothing — and is
+never stored as a figure of its own. `"account"` is a tender like any
+other, so a sale can go part on a tab and part in cash. A CHARGE is
+written in exactly one place, `saveSale`, inside the sale's transaction
+and behind the store's lock, where the limit is measured against what is
+owed *then*; voiding the sale voids the charge in the same transaction.
+A payment (`takePayment`) carries a till-chosen id like a sale, is never
+for more than is owed, and cash is filed against the cashier's own open
+shift — `expectedDrawerCents` counts it, or an honest drawer reads over.
+`lib/register/accounts.ts` is the pure half; `accountBooks.ts` holds the
+sums both `saveSale` and `accountAdmin.ts` use. Opening an account, its
+limit, its statement and taking a payment back are
+`/api/register/accounts/manage`, owner on every verb. On the close-out,
+money paid on accounts is *said* (`skipped`), not put on the cash line.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

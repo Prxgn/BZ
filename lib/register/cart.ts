@@ -71,7 +71,8 @@ export interface Totals {
   dealCents: number;
 }
 
-export type TenderKind = "cash" | "card" | "ebt" | "check";
+/** "account" is a sale put on a customer's house account: paid for, with no money in the drawer. */
+export type TenderKind = "cash" | "card" | "ebt" | "check" | "account";
 
 export interface Tender {
   kind: TenderKind;
@@ -288,6 +289,9 @@ export interface DrawerMoves {
   payInCents: number;
   payOutCents: number;
   dropCents: number;
+  /** Cash customers handed over to pay down what they owe on an account.
+      Not a sale and not a pay-in, but it is in the drawer all the same. */
+  onAccountCashCents?: number;
 }
 
 /**
@@ -299,7 +303,7 @@ export interface DrawerMoves {
  * longer in THIS drawer, which is the only thing a count can check.
  */
 export function expectedDrawerCents(m: DrawerMoves): number {
-  return m.openingCents + m.cashSalesCents + m.payInCents - m.payOutCents - m.dropCents;
+  return m.openingCents + m.cashSalesCents + m.payInCents + (m.onAccountCashCents ?? 0) - m.payOutCents - m.dropCents;
 }
 
 /* ---------------------------------------------------------
@@ -372,7 +376,7 @@ export function tenderProblem(totalCents: number, tenders: readonly Tender[]): s
   if (tenders.some((t) => !Number.isFinite(t.cents) || t.cents <= 0)) return "A tender has to be more than nothing.";
   const notCash = tenders.filter((t) => t.kind !== "cash").reduce((s, t) => s + t.cents, 0);
   // More on cards than the sale came to would be change out of a card.
-  if (notCash > totalCents) return "A card, EBT or check can't be for more than the sale. Only cash makes change.";
+  if (notCash > totalCents) return "A card, EBT, check or account can't be for more than the sale. Only cash makes change.";
   if (paidCents(tenders) < totalCents) return "That doesn't cover the sale yet.";
   return null;
 }

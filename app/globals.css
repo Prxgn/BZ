@@ -4613,6 +4613,33 @@ select.reg-text{appearance:auto;}
 .reg-clock input[type="datetime-local"],.reg-clock input[type="date"]{color-scheme:dark;}
 .reg-clockadd{min-height:36px;padding:0 12px;font-size:12.5px;text-transform:none;letter-spacing:0;flex:none;}
 .reg-clock .reg-repcard h3 > span{text-transform:none;letter-spacing:0;font-size:16px;color:var(--r-ink);}
+/* House accounts. A customer is a row to tap: name, what they may still
+   charge, and what they owe — the figure that matters, on the right. */
+.reg-acctlist{display:flex;flex-direction:column;gap:8px;margin-top:10px;}
+.reg-acct{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;text-align:left;min-height:60px;padding:10px 14px;border-radius:12px;border:1px solid var(--r-line);background:var(--r-panel);color:var(--r-ink);cursor:pointer;font:inherit;}
+.reg-acct b{font-size:17px;grid-column:1;}
+.reg-acct span{font-size:13px;color:var(--r-mute);grid-column:1;}
+.reg-acct em{grid-column:2;grid-row:1 / span 2;font-style:normal;font-variant-numeric:tabular-nums;color:var(--r-mute);white-space:nowrap;}
+.reg-acct em.owes{color:var(--r-ink);font-weight:700;}
+.reg-acct:disabled{opacity:.55;cursor:not-allowed;}
+.reg-acct.gone b{text-decoration:line-through;color:var(--r-mute);}
+.reg-acctback{justify-content:flex-start;margin-bottom:10px;}
+.reg-acctone h2{margin:0;font-size:26px;}
+.reg-acctowes{margin:6px 0 2px;font-size:22px;font-variant-numeric:tabular-nums;color:var(--r-mute);}
+.reg-acctowes.owes{color:var(--r-ink);font-weight:700;}
+.reg-acctpay{display:grid;gap:10px;margin-top:14px;max-width:520px;}
+.reg-acctpay label{display:grid;gap:4px;font-size:13px;color:var(--r-mute);}
+.reg-acctpay .reg-text{font-size:22px;font-variant-numeric:tabular-nums;}
+.reg-acctways{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.reg-accttable{min-width:520px;}
+.reg-accttable tr.gone td{text-decoration:line-through;color:var(--r-mute);}
+.reg-accttable small{color:var(--r-mute);}
+.reg-accttable td:nth-child(3),.reg-accttable td:nth-child(4),.reg-accttable th:nth-child(3),.reg-accttable th:nth-child(4){text-align:right;font-variant-numeric:tabular-nums;}
+.reg-acctsure{border-color:var(--r-bad,#d9534f);color:var(--r-bad,#d9534f);}
+.reg-slipacct{margin-top:8px;border-top:1px dashed currentColor;padding-top:6px;}
+.reg-slipacct p{margin:2px 0;}
+.reg-slipsign{margin-top:26px !important;border-top:1px solid currentColor;padding-top:2px;}
+@media print{.reg-accts .reg-acctback,.reg-accts .reg-acctpay,.reg-accts .reg-clockadd{display:none !important;}}
 .reg-clockdec{font-style:normal;font-family:var(--mono);color:var(--r-soft);}
 .reg-clockover{font-style:normal;color:var(--r-neg);}
 .reg-clocktable{min-width:520px;}

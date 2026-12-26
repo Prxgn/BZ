@@ -10,6 +10,7 @@ import { applyDeals, type Deal } from "@/lib/register/deals";
 import { Deals } from "./Deals";
 import { SalesReports } from "./SalesReports";
 import { TimeClock } from "./TimeClock";
+import { AccountPick, Accounts } from "./Accounts";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -92,6 +93,8 @@ interface Boot {
   role: "OWNER" | "CLERK";
   /** The deals switched on, for pricing the sale as it is rung. */
   deals: Deal[];
+  /** How many customers have an open house account. None, and "On account" is not offered. */
+  houseAccounts: number;
 }
 
 type Line = CartLine & { minAge: number };
@@ -111,6 +114,8 @@ interface Receipt {
   tenders: { kind: string; cents: number }[];
   changeCents: number;
   void?: boolean;
+  /** Whose account part of it went on, and what they owe now. */
+  account?: { name: string; chargedCents: number; owedCents: number };
 }
 
 interface JournalRow {
@@ -149,6 +154,8 @@ interface ShiftReport {
   payInCents: number;
   departments: { name: string; code: string; cents: number }[];
   tenders: Record<TenderKind, number>;
+  /** Payments customers made on their accounts this shift. */
+  onAccount?: { cash: number; card: number; check: number };
   moves: { kind: string; cents: number; note: string; at: string }[];
   expectedCents: number;
   countedCents?: number;
@@ -169,10 +176,11 @@ type Dialog =
   | { kind: "newitem"; code: string }
   | { kind: "till" }
   | { kind: "deals" }
+  | { kind: "account" }
   | { kind: "pin"; why: "return" | "discount" | "notax" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
-const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check" };
+const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account" };
 const MOVE_LABEL: Record<string, string> = { DROP: "Drop to safe", PAY_OUT: "Pay out", PAY_IN: "Pay in" };
 
 async function api<T>(url: string, init?: RequestInit): Promise<{ ok: true; body: T } | { ok: false; why: string; status: number; body: Record<string, unknown> | null }> {
@@ -290,7 +298,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts">(null);
+  /** Whose account this sale is going on, once the cashier has picked. One per sale. */
+  const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -455,6 +465,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   function clearSale() {
     setLines([]);
     setTenders([]);
+    setChargeTo(null);
     setEntry("");
     setQty(1);
     setSelected(null);
@@ -469,9 +480,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   /* ---------------- paying ---------------- */
 
-  async function complete(paid: Tender[], pin?: string) {
+  async function complete(paid: Tender[], pin?: string, acct?: { id: string; name: string }) {
+    // Just picked, and so not in state yet — or picked earlier in this sale.
+    const to = acct ?? chargeTo;
     setBusy(true);
-    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number } }>(
+    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number } } }>(
       "/api/register/sales",
       send("POST", {
         id: saleId,
@@ -489,6 +502,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           noTax: Boolean(l.noTax),
         })),
         tenders: paid,
+        accountId: paid.some((t) => t.kind === "account") ? to?.id : undefined,
         // What this till believes the sale comes to, so a deal that
         // changed under it is caught before the money is in the drawer.
         expectCents: totals.totalCents,
@@ -503,6 +517,17 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       if (r.body?.repriced) {
         await loadBoot();
         setTenders([]);
+        setUnsaved(null);
+        setDialog(null);
+        return note(r.why, true);
+      }
+      /* The account would not take it: at its limit, closed, or somebody
+         else charged it in the meantime. What went on the account comes
+         off; anything else already taken stays, and the rest is paid
+         another way. Same sale id, so nothing is rung twice. */
+      if (r.body?.accountRefused) {
+        setTenders(paid.filter((t) => t.kind !== "account"));
+        setChargeTo(null);
         setUnsaved(null);
         setDialog(null);
         return note(r.why, true);
@@ -541,7 +566,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       totalCents: s.totalCents,
       tenders: paid.map((t) => ({ kind: t.kind, cents: t.cents })),
       changeCents: s.changeCents,
+      account: s.account,
     };
+    setChargeTo(null);
     setDone(receipt);
     setPrinting({ receipt });
     // A till set to print every receipt does, once React has drawn it.
@@ -561,7 +588,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     refocus();
   }
 
-  function tender(kind: TenderKind, cents?: number) {
+  function tender(kind: TenderKind, cents?: number, acct?: { id: string; name: string }) {
     if (lines.length === 0) return note("Nothing has been rung.", true);
     if (busy) return;
     // What was typed, or else what is owed. A card can never be for more
@@ -571,7 +598,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     if (amount <= 0) return;
     const next = [...tenders, { kind, cents: amount }];
     setEntry("");
-    if (paidCents(next) >= totals.totalCents) return void complete(next);
+    if (paidCents(next) >= totals.totalCents) return void complete(next, undefined, acct);
     setTenders(next);
     note(`${fmt(amount)} ${TENDER_LABEL[kind].toLowerCase()} taken. ${fmt(totals.totalCents - paidCents(next))} still due.`);
     refocus();
@@ -717,6 +744,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /* The time clock is everybody's, and comes before the drawer: somebody
      clocks in when they walk in, not when they first ring a sale. Whose
      punch it is, is the employee's PIN — not who is signed in here. */
+  if (office === "accounts") {
+    return (
+      <Accounts
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          // The first account opened is what puts "On account" on the pay row.
+          void loadBoot();
+          refocus();
+        }}
+      />
+    );
+  }
   if (office === "clock") {
     return (
       <TimeClock
@@ -794,6 +836,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         {/* The owner's alone, and locked again at the route: a deal is a price. */}
         <button className="reg-link" onClick={() => setOffice("clock")}>
           Time clock
+        </button>
+        <button className="reg-link" onClick={() => setOffice("accounts")}>
+          Accounts
         </button>
         {isOwner && (
           <button className="reg-link" onClick={() => setOffice("reports")}>
@@ -1114,11 +1159,32 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                   {TENDER_LABEL[k]}
                 </button>
               ))}
+            {/* Only where the store runs accounts at all. Whose it is, is
+                asked once per sale; the server decides whether it fits. */}
+            {lines.length > 0 && boot.houseAccounts > 0 && (
+              <button className="reg-key reg-tender" disabled={busy} onClick={() => (chargeTo ? tender("account") : setDialog({ kind: "account" }))}>
+                On account{chargeTo ? ` — ${chargeTo.name}` : ""}
+              </button>
+            )}
           </>
         )}
       </footer>
 
       {/* ---------------- dialogs ---------------- */}
+
+      {dialog?.kind === "account" && (
+        <Modal title="Whose account?" onClose={close}>
+          <AccountPick
+            chargeCents={Math.min(entryCents > 0 ? entryCents : due, due)}
+            onPick={(a) => {
+              const to = { id: a.id, name: a.name };
+              setChargeTo(to);
+              setDialog(null);
+              tender("account", undefined, to);
+            }}
+          />
+        </Modal>
+      )}
 
       {dialog?.kind === "lookup" && (
         <Lookup
@@ -1887,6 +1953,12 @@ function EndShift({
                 <td>Cash from sales</td>
                 <td>{fmt(report.tenders.cash)}</td>
               </tr>
+              {(report.onAccount?.cash ?? 0) > 0 && (
+                <tr>
+                  <td>Cash paid on accounts</td>
+                  <td>{fmt(report.onAccount?.cash ?? 0)}</td>
+                </tr>
+              )}
               <tr>
                 <td>Paid in</td>
                 <td>{fmt(report.payInCents)}</td>
@@ -2315,6 +2387,17 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
           )}
         </tbody>
       </table>
+      {/* A charge is a promise to pay: the slip says whose, what they owe
+          now, and has somewhere to sign for it. */}
+      {r.account && (
+        <div className="reg-slipacct">
+          <p>
+            {fmt(r.account.chargedCents)} on {r.account.name}&apos;s account
+          </p>
+          <p>Now owes {fmt(r.account.owedCents)}</p>
+          <p className="reg-slipsign">Signed</p>
+        </div>
+      )}
       <p>Thank you</p>
     </div>
   );
@@ -2351,6 +2434,10 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {row("Card", fmt(r.tenders.card))}
           {row("EBT", fmt(r.tenders.ebt))}
           {row("Check", fmt(r.tenders.check))}
+          {(r.tenders.account ?? 0) !== 0 && row("On account", fmt(r.tenders.account))}
+          {(r.onAccount?.cash ?? 0) > 0 && row("Paid on accounts, cash", fmt(r.onAccount?.cash ?? 0))}
+          {(r.onAccount?.card ?? 0) > 0 && row("Paid on accounts, card", fmt(r.onAccount?.card ?? 0))}
+          {(r.onAccount?.check ?? 0) > 0 && row("Paid on accounts, check", fmt(r.onAccount?.check ?? 0))}
           {row("Opening cash", fmt(r.shift.openingCents), true)}
           {row("Paid in", fmt(r.payInCents))}
           {row("Paid out", `-${fmt(r.payOutCents)}`)}
