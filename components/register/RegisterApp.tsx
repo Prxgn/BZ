@@ -8,6 +8,7 @@ import { todayStr } from "@/lib/lottery/logic";
 import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
 import { applyDeals, type Deal } from "@/lib/register/deals";
 import { Deals } from "./Deals";
+import { SalesReports } from "./SalesReports";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -285,6 +286,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [journalQ, setJournalQ] = useState<JournalQuery>(() => ({ date: todayStr(), kind: "all", number: "" }));
   /** Bumped when a receipt changes, so the journal reads again. */
   const [journalStamp, setJournalStamp] = useState(0);
+  /** The owner's two back-office screens that live on the register. Held
+      apart from `dialog` because both have to open before a shift has
+      been started, when there is no till on screen to hang a dialog on. */
+  const [office, setOffice] = useState<null | "reports" | "deals">(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -694,6 +699,20 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   }
   if (!boot) return <div className="reg reg-wait">Opening the register…</div>;
 
+  /* An owner reading the sales. In front of everything, shift or no
+     shift: reading last week's figures takes no drawer. */
+  if (office === "reports" && boot.role === "OWNER") {
+    return (
+      <SalesReports
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+      />
+    );
+  }
+
   /* A shift starts with what is in the drawer. Nothing can be rung until
      it has, because a drawer nobody counted in cannot be counted out. */
   if (!boot.shift) {
@@ -701,6 +720,20 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       <StartShift
         storeName={boot.storeName}
         cashier={boot.cashier}
+        // Sales reports and deals are the owner's, and neither needs a
+        // counted drawer — so they are offered here too, not only on the
+        // till behind this screen.
+        office={boot.role === "OWNER" ? setOffice : null}
+        deals={
+          office === "deals" && boot.role === "OWNER" ? (
+            <Deals
+              onClose={() => {
+                setOffice(null);
+                void loadBoot();
+              }}
+            />
+          ) : null
+        }
         onStart={async (openingCents) => {
           const r = await api("/api/register/shift", send("POST", { date, openingCents }));
           if (!r.ok) return r.why;
@@ -740,6 +773,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           Receipts
         </button>
         {/* The owner's alone, and locked again at the route: a deal is a price. */}
+        {isOwner && (
+          <button className="reg-link" onClick={() => setOffice("reports")}>
+            Reports
+          </button>
+        )}
         {isOwner && (
           <button className="reg-link" onClick={() => setDialog({ kind: "deals" })}>
             Deals
@@ -1355,7 +1393,21 @@ function MoneyPad({ digits, onDigits }: { digits: string; onDigits: (d: string) 
   );
 }
 
-function StartShift({ storeName, cashier, onStart }: { storeName: string; cashier: string; onStart: (openingCents: number) => Promise<string | null> }) {
+function StartShift({
+  storeName,
+  cashier,
+  onStart,
+  office,
+  deals,
+}: {
+  storeName: string;
+  cashier: string;
+  onStart: (openingCents: number) => Promise<string | null>;
+  /** For an owner: open the reports or the deals. Null for a clerk. */
+  office: ((which: "reports" | "deals") => void) | null;
+  /** The deals editor, when it is open. */
+  deals: React.ReactNode;
+}) {
   const [digits, setDigits] = useState("");
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
@@ -1380,10 +1432,23 @@ function StartShift({ storeName, cashier, onStart }: { storeName: string; cashie
         >
           {busy ? "Starting…" : `Start with ${fmt(padCents(digits))} in the drawer`}
         </button>
-        <Link className="reg-link" href="/">
-          Back office
-        </Link>
+        <div className="reg-startlinks">
+          {office && (
+            <>
+              <button className="reg-link" onClick={() => office("reports")}>
+                Sales reports
+              </button>
+              <button className="reg-link" onClick={() => office("deals")}>
+                Deals
+              </button>
+            </>
+          )}
+          <Link className="reg-link" href="/">
+            Back office
+          </Link>
+        </div>
       </div>
+      {deals}
     </div>
   );
 }
