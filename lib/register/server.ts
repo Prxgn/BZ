@@ -13,6 +13,7 @@ import {
   expectedDrawerCents,
   grossCents,
   lineCents,
+  lineDealCents,
   lineDiscountCents,
   needsManager,
   settle,
@@ -27,6 +28,8 @@ import {
   type Tender,
   type TenderKind,
 } from "./cart";
+import { applyDeals } from "./deals";
+import { dealsFor } from "./dealAdmin";
 
 /**
  * The register's server half.
@@ -110,11 +113,12 @@ export async function currentShift(storeId: string, userId: string) {
 
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift] = await Promise.all([
+  const [store, departments, quick, shift, deals] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
     currentShift(storeId, userId),
+    dealsFor(storeId),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -131,6 +135,10 @@ export async function bootFor(storeId: string, userId: string) {
     })),
     quick: quick.map((i) => shapeItem(i, i.departmentId ? deptById.get(i.departmentId) ?? null : null)),
     shift: shift ? { id: shift.id, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() } : null,
+    /* So the total moves as things are rung. The till prices with these
+       and the server prices again with its own (saveSale); a till holding
+       stale ones is told so, not believed. */
+    deals,
   };
 }
 
@@ -295,8 +303,8 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 }
 
 export type SaleResult =
-  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; changeCents: number }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" };
+  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number }; repeat: boolean }
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax"; repriced?: true };
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
 
@@ -335,6 +343,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
         taxCents: toCents(existing.tax),
         totalCents: toCents(existing.total),
         discountCents: toCents(existing.discount),
+        dealCents: toCents(existing.dealDiscount),
         changeCents: Math.max(0, tendered - toCents(existing.total)),
       },
     };
@@ -348,7 +357,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   if (rawLines.length === 0) return refuse("Nothing has been rung.");
   if (rawLines.length > MAX_LINES) return refuse("That is more lines than one sale takes.");
 
-  const [store, departments] = await Promise.all([storeRates(storeId), prisma.department.findMany({ where: { storeId } })]);
+  const [store, departments, deals] = await Promise.all([storeRates(storeId), prisma.department.findMany({ where: { storeId } }), dealsFor(storeId)]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
 
   // Every item named has to be this store's own.
@@ -357,7 +366,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   const itemById = new Map(items.map((i) => [i.id, i]));
   if (items.length !== itemIds.length) return refuse("Something on that sale isn't in this store's price book.", 404);
 
-  const lines: (CartLine & { minAge: number })[] = [];
+  const rung: (CartLine & { minAge: number })[] = [];
   for (const [i, l] of rawLines.entries()) {
     const item = typeof l.itemId === "string" ? itemById.get(l.itemId) ?? null : null;
     const departmentId = typeof l.departmentId === "string" && l.departmentId ? l.departmentId : item?.departmentId ?? null;
@@ -380,7 +389,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     // which way it goes are the store's settings, not the till's opinion.
     const lineClass = ((dept ? asTaxClass(dept.taxClass) : null) ?? (item?.taxable === false ? "EXEMPT" : "STANDARD")) as TaxClass;
 
-    lines.push({
+    rung.push({
       key: String(i),
       description: String(l.description ?? item?.description ?? dept?.name ?? "").slice(0, 80) || dept?.name || "Item",
       departmentId: dept?.id ?? null,
@@ -403,6 +412,13 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
       minAge: dept ? minAgeFor(dept.name) : 0,
     });
   }
+
+  /* Deals, from the store's own list and the sale's own day. Whatever
+     the browser said a deal took off is not read at all — applyDeals
+     writes the figure on every line afresh — so a deal can be neither
+     invented nor enlarged from the till. Done before the manager lock,
+     because what a clerk may give is a share of the price after it. */
+  const lines = applyDeals(rung, deals, date);
 
   /* Where the shelf price already has the tax in it, taking the tax off
      would mean working a different price for one customer, and the line
@@ -432,6 +448,16 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   }
 
   const totals = cartTotals(lines, store.rates, store.inclusive);
+
+  /* The till says what it charged. If that is not what this sale comes to
+     — a deal was switched off, or ended at midnight, or the tax was
+     changed, while the sale was on the screen — nothing is stored: the
+     cashier has just taken the wrong money, and the time to say so is
+     while the customer is still at the counter. An older till that does
+     not send it is priced as before. */
+  if (typeof body?.expectCents === "number" && Math.round(body.expectCents) !== totals.totalCents) {
+    return { ok: false, status: 409, error: "A price on this sale changed while it was being rung. Check the new total and take payment again.", repriced: true };
+  }
 
   let settled: { kind: TenderKind; amountCents: number; tenderedCents: number }[] = [];
   let change = 0;
@@ -471,6 +497,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           tax: toDollars(totals.taxCents),
           total: toDollars(totals.totalCents),
           discount: toDollars(totals.discountCents),
+          dealDiscount: toDollars(totals.dealCents),
           shiftId: shift?.id ?? null,
           approvedBy,
           ageChecked: body?.ageChecked === true,
@@ -488,6 +515,8 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
               // exempt; its department still says what it would have been.
               taxClass: taxedAs(l),
               discount: toDollars(lineDiscountCents(l)),
+              dealDiscount: toDollars(lineDealCents(l)),
+              dealName: lineDealCents(l) > 0 ? (l.dealName ?? "").slice(0, 60) : "",
               refund: Boolean(l.refund),
             })),
           },
@@ -500,14 +529,14 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     return {
       ok: true,
       repeat: false,
-      sale: { id, number: sale.number, date, subtotalCents: totals.subtotalCents, taxCents: totals.taxCents, totalCents: totals.totalCents, discountCents: totals.discountCents, changeCents: change },
+      sale: { id, number: sale.number, date, subtotalCents: totals.subtotalCents, taxCents: totals.taxCents, totalCents: totals.totalCents, discountCents: totals.discountCents, dealCents: totals.dealCents, changeCents: change },
     };
   } catch (e) {
     // The same id arriving twice at the same instant: the second insert
     // loses the race on the primary key. It is the same sale.
     const again = await prisma.registerSale.findUnique({ where: { id } });
     if (again && again.storeId === storeId) {
-      return { ok: true, repeat: true, sale: { id, number: again.number, date: again.date, subtotalCents: toCents(again.subtotal), taxCents: toCents(again.tax), totalCents: toCents(again.total), discountCents: toCents(again.discount), changeCents: change } };
+      return { ok: true, repeat: true, sale: { id, number: again.number, date: again.date, subtotalCents: toCents(again.subtotal), taxCents: toCents(again.tax), totalCents: toCents(again.total), discountCents: toCents(again.discount), dealCents: toCents(again.dealDiscount), changeCents: change } };
     }
     throw e;
   }
@@ -608,6 +637,8 @@ export interface Summary {
   refunds: number;
   refundCents: number;
   discountCents: number;
+  /** What the store's deals took off. Not part of discounts. */
+  dealCents: number;
   /** Sales rung with the tax taken off, and what they came to. */
   noTaxSales: number;
   noTaxCents: number;
@@ -623,7 +654,7 @@ export interface Summary {
 }
 export type DaySummary = Summary & { date: string };
 
-type SaleRow = { status: string; subtotal: number; tax: number; total: number; discount: number; lines: { departmentId: string | null; amount: number; refund: boolean; taxClass: string }[]; tenders: { kind: string; amount: number }[] };
+type SaleRow = { status: string; subtotal: number; tax: number; total: number; discount: number; dealDiscount: number; lines: { departmentId: string | null; amount: number; refund: boolean; taxClass: string }[]; tenders: { kind: string; amount: number }[] };
 type EventRow = { kind: string; amount: number; note: string; cashier: string; createdAt: Date };
 type DeptNamed = { id: string; name: string; code: string; sortOrder: number; taxClass: string };
 
@@ -669,6 +700,7 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
     refunds,
     refundCents,
     discountCents: done.reduce((t, s) => t + toCents(s.discount), 0),
+    dealCents: done.reduce((t, s) => t + toCents(s.dealDiscount), 0),
     noTaxSales,
     noTaxCents,
     subtotalCents: done.reduce((t, s) => t + toCents(s.subtotal), 0),
