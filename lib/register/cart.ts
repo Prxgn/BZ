@@ -47,6 +47,10 @@ export interface CartLine {
   dealCents?: number;
   /** The deal that took it off, as it prints on the receipt. */
   dealName?: string;
+  /** A charge that rides on another line (a bottle deposit): the key of
+      the line it belongs to. Built by withTagAlongs (lib/register/tagalong)
+      from the store's links, never rung and never sent. */
+  tagOf?: string;
 }
 
 /** The fields the money on a line is worked from. The optional ones read

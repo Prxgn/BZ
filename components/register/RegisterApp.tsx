@@ -12,6 +12,8 @@ import { SalesReports } from "./SalesReports";
 import { TimeClock } from "./TimeClock";
 import { AccountPick, Accounts } from "./Accounts";
 import { GiftCards, GiftPick } from "./GiftCards";
+import { TagAlongs } from "./TagAlongs";
+import { withTagAlongs, type TagLinks } from "@/lib/register/tagalong";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -98,6 +100,8 @@ interface Boot {
   houseAccounts: number;
   /** How many gift cards the store has sold. None, and "Gift card" is not offered. */
   giftCards: number;
+  /** Which items carry a charge of their own (a bottle deposit). */
+  tagAlongs?: TagLinks;
 }
 
 type Line = CartLine & { minAge: number };
@@ -135,7 +139,7 @@ interface JournalRow {
   status: string;
   cashier: string;
   createdAt: string;
-  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; dealDiscount: number; dealName: string; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string }[];
+  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; dealDiscount: number; dealName: string; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string; tagAlong?: boolean }[];
   tenders: { kind: string; amount: number; tendered: number }[];
 }
 
@@ -306,7 +310,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags">(null);
   /** Whose account this sale is going on, once the cashier has picked. One per sale. */
   const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
   /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
@@ -320,7 +324,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
      has since dropped below what earns it. The server does the same sum
      with its own copy of the deals and stores that. */
   const deals = boot?.deals;
-  const lines = useMemo(() => applyDeals(rung, deals ?? [], date), [rung, deals, date]);
+  /* And its tag-alongs — a bottle deposit under each bottle — built the
+     same way and for the same reason: `rung` holds only what was rung, so
+     a deposit can never be left behind by a line that was removed, nor
+     kept at a quantity its item no longer has. */
+  const tagLinks = boot?.tagAlongs;
+  const lines = useMemo(() => applyDeals(withTagAlongs(rung, tagLinks), deals ?? [], date), [rung, tagLinks, deals, date]);
 
   /* The scan box keeps the focus, so a scanner — a keyboard that types a
      barcode and presses Enter — always lands in it. Found by id rather
@@ -365,7 +374,8 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   );
   const due = dueCents(totals.totalCents, tenders);
   const entryCents = padCents(entry);
-  const itemCount = lines.reduce((n, l) => n + l.qty, 0);
+  // A deposit is not an item: six bottles are six items, not twelve.
+  const itemCount = lines.reduce((n, l) => (l.tagOf ? n : n + l.qty), 0);
 
   /* ---------------- ringing ---------------- */
 
@@ -503,7 +513,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         date,
         ageChecked: ageOk,
         pin,
-        lines: lines.map((l) => ({
+        // Tag lines are not sent: the server puts them on from its own
+        // links, and one sent as well would be charged twice.
+        lines: lines.filter((l) => !l.tagOf).map((l) => ({
           description: l.description,
           departmentId: l.departmentId,
           itemId: l.itemId,
@@ -640,7 +652,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /* ---------------- the function bar ---------------- */
 
   async function hold(name: string) {
-    const r = await api("/api/register/holds", send("POST", { id: newRecordId(), name, totalCents: totals.totalCents, lines }));
+    const r = await api("/api/register/holds", send("POST", { id: newRecordId(), name, totalCents: totals.totalCents, lines: lines.filter((l) => !l.tagOf) }));
     if (!r.ok) return note(r.why, true);
     clearSale();
     setDialog(null);
@@ -693,7 +705,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** Bring a past receipt back as a return: its lines, going the other way. */
   function returnReceipt(row: JournalRow) {
     const back: Line[] = row.lines
-      .filter((l) => !l.refund && l.amount > 0)
+      // A deposit that rode along comes back with its item, built from
+      // the item like any other tag line — brought back here as well it
+      // would be handed back twice.
+      .filter((l) => !l.refund && l.amount > 0 && !l.tagAlong)
       .map((l) => ({
         key: newRecordId(),
         description: l.description,
@@ -783,6 +798,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           void loadBoot();
           refocus();
         }}
+      />
+    );
+  }
+  if (office === "tags" && boot.role === "OWNER") {
+    return (
+      <TagAlongs
+        storeName={boot.storeName}
+        departments={boot.departments}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+        // The till rings with the links it was given at the start; after
+        // the owner has changed them, fetch them again.
+        onChanged={() => void loadBoot()}
       />
     );
   }
@@ -895,6 +925,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             Deals
           </button>
         )}
+
         <button className="reg-link" onClick={() => setDialog({ kind: "till" })}>
           This till
         </button>
@@ -960,8 +991,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           ) : (
             <ul className="reg-lines">
               {lines.map((l) => (
-                <li key={l.key} className={`reg-line${selected === l.key ? " on" : ""}`} onClick={() => setSelected(selected === l.key ? null : l.key)}>
-                  <span className="reg-qty">{l.qty}</span>
+                // A tag line is not tapped: its quantity is its item's, and
+                // the only way to take it off is to take the item off.
+                <li key={l.key} className={`reg-line${l.tagOf ? " reg-tagline" : selected === l.key ? " on" : ""}`} onClick={l.tagOf ? undefined : () => setSelected(selected === l.key ? null : l.key)}>
+                  <span className="reg-qty">{l.tagOf ? "+" : l.qty}</span>
                   <span className="reg-what">
                     {l.refund && <b className="reg-tag">Return</b>}
                     {waivesTax(l, boot.rates) && <b className="reg-tag reg-notax">No tax</b>}
@@ -1267,7 +1300,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
       {dialog?.kind === "discount" && (
         <Discount
-          lines={lines}
+          // Money off is off the goods: a deposit is never discounted, and
+          // is not part of what a percentage is taken from.
+          lines={lines.filter((l) => !l.tagOf)}
           selected={selected}
           isOwner={isOwner}
           onClose={close}
@@ -1442,6 +1477,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
       {dialog?.kind === "deals" && (
         <Deals
+          onTags={() => {
+            close();
+            setOffice("tags");
+          }}
           onClose={() => {
             // The till prices with the deals it was given at the start;
             // after the owner has changed them, fetch them again.

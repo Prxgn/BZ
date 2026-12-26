@@ -35,6 +35,7 @@ import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNa
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { MAX_TAG_CENTS, NO_TAGS, feeProblem, linkProblem, tagAlongCents, tagCentsOf, tagName, withTagAlongs, type TagCandidate, type TagItem, type TagLine, type TagLinks } from "../lib/register/tagalong";
 import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
 import { MAX_ACCOUNT_CENTS, PAY_KINDS, accountName, availableCents, balanceCents, chargeProblem, limitCentsOf, paymentProblem, statement } from "../lib/register/accounts";
 import { PIN_LOCK_MINUTES, PIN_TRIES, STALE_HOURS, actionsFor, breakMinutes, decimalHours, hoursText, isStale, normalizeEmployeePin, overlaps, punchProblem, stateOf, timesheet, workedMinutes, type Break, type Punch, type SheetEntry } from "../lib/register/timeclock";
@@ -10116,7 +10117,7 @@ section("The register: deals");
   const sale = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   const built = sale.slice(sale.indexOf("const rung:"), sale.indexOf("const lines = applyDeals"));
 
-  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\(rung, deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
+  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\((rung|withTagAlongs\(rung, tagLinks\)), deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
   /* Nothing about a deal is read from the request while the lines are
      built; the only deal figures are the ones applyDeals writes. */
   eq("nothing about a deal is read from the browser", built.length > 500 && !/deal/i.test(built.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), true);
@@ -10145,7 +10146,7 @@ section("The register: deals");
 
   /* ---- The screen. ---- */
 
-  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\(rung, deals \?\? \[\], date\), \[rung, deals, date\]\);/.test(reg), true);
+  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\((rung|withTagAlongs\(rung, tagLinks\)), deals \?\? \[\], date\), \[rung, (tagLinks, )?deals, date\]\);/.test(reg), true);
   eq("the till says what it believes the sale comes to", /expectCents: totals\.totalCents,/.test(reg), true);
   eq("told the price changed, it fetches the deals again and keeps no tender", /if \(r\.body\?\.repriced\) \{\s*await loadBoot\(\);\s*setTenders\(\[\]\);/.test(reg), true);
   eq("Deals is offered to an owner only", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setDialog\(\{ kind: "deals" \}\)\}>/.test(reg), true);
@@ -10665,6 +10666,8 @@ section("The register: gift cards");
   eq("a card covers up to what it holds", [redeemProblem(held, 1000), redeemProblem(held, 3500)], [null, null]);
   eq("and not a cent more", [typeof redeemProblem(held, 3501), /35\.00/.test(redeemProblem(held, 5000) ?? "")], ["string", true]);
   eq("an empty card, or one below nothing, spends nothing", [typeof redeemProblem({ active: true, balanceCents: 0 }, 1), typeof redeemProblem({ active: true, balanceCents: -200 }, 1)], ["string", "string"]);
+  /* "That card has $0.00 on it. Take the rest another way" sends the cashier looking for a rest that is the whole sale. */
+  eq("and says so plainly", [/nothing on it/.test(redeemProblem({ active: true, balanceCents: 0 }, 500) ?? ""), /nothing on it/.test(redeemProblem({ active: true, balanceCents: -200 }, 500) ?? "")], [true, true]);
   eq("a card that is turned off spends nothing, whatever it holds", typeof redeemProblem({ active: false, balanceCents: 5000 }, 100), "string");
   eq("nothing, or not a number, is not a spend", [0, -1, NaN].map((c) => typeof redeemProblem(held, c)), ["string", "string", "string"]);
 
@@ -10773,7 +10776,7 @@ section("The register: gift cards");
   /* The server takes the whole gift part of a sale from one card. */
   eq("one gift card a sale", /disabled=\{busy \|\| tenders\.some\(\(t\) => t\.kind === "gift"\)\} onClick=\{\(\) => setDialog\(\{ kind: "gift" \}\)\}/.test(reg), true);
   eq("the till takes no more from a card than it holds or than is due", /const use = card \? Math\.min\(dueCents, card\.balanceCents\) : 0;/.test(screen) && /redeemProblem\(\{ active: card\.active, balanceCents: card\.balanceCents \}, use\)/.test(screen), true);
-  eq("a slip says which card, by its last four, and what is left on it", /\{r\.gift && \(/.test(reg) && /from gift card \{r\.gift\.tail\}/.test(reg) && /left on the card/.test(reg), true);
+  eq("a slip says which card, by its last four, and what is left on it", /\{r\.gift && \(/.test(reg) && /from gift card \{r\.gift\.tail\}/.test(reg) && /left on the card`/.test(reg) && /"Nothing left on the card"/.test(reg), true);
   eq("a load keeps its id until the server has it", /const \[loadId, setLoadId\] = useState\(\(\) => newRecordId\(\)\);/.test(screen) && /id: loadId, code: card\.code, cents, tender, date/.test(screen) && /setLoadId\(newRecordId\(\)\);/.test(screen), true);
   eq("the list of cards is asked for by an owner only", /useEffect\(\(\) => \{\s*if \(!owner\) return;[\s\S]{0,200}\/api\/register\/giftcards\/manage/.test(screen) && /\{owner && list && list\.length > 0 && \(/.test(screen), true);
   eq("taking a load back asks first", /sure === l\.id \? \(/.test(screen) && /Yes, take it back/.test(screen), true);
@@ -10792,4 +10795,145 @@ section("The register: gift cards");
   eq("the gift card migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && (sql.match(/INDEX IF NOT EXISTS/g) ?? []).length === 5 && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
   eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!GiftCard|GiftCardEntry)/.test(sql), false);
   eq("a store's card numbers are unique by store first", /"GiftCard_storeId_code_key" ON "GiftCard"\("storeId", "code"\)/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: tag-alongs.
+
+   A charge that rings with an item every time — a bottle deposit, a bag
+   fee. It is money the store has to collect and often has to hand on,
+   so what matters is what cannot happen: an item sold without it, one
+   charged twice, a deposit kept when the bottle comes back, a discount
+   taken off a deposit, one store's cola ringing another store's fee, a
+   clerk deciding what carries one.
+--------------------------------------------------------- */
+section("The register: tag-alongs");
+
+{
+  const line = (key: string, itemId: string | null, extra: Partial<CartLine> = {}): CartLine => ({ key, description: key, departmentId: "d1", itemId, upc: "", qty: 1, unitCents: 249, taxClass: "STANDARD", negative: false, restricted: true, ...extra });
+  const deposit: TagItem = { id: "dep", upc: "TAG-1", description: "Bottle deposit", unitCents: 5, departmentId: "d9", taxClass: "EXEMPT", negative: false };
+  const links: TagLinks = { of: { cola: "dep", water: "dep", loop: "loop", ghost: "gone", free: "zero" }, items: { dep: deposit, loop: { ...deposit, id: "loop" }, zero: { ...deposit, id: "zero", unitCents: 0 } } };
+  const built = withTagAlongs([line("a", "cola", { qty: 6 }), line("b", "milk"), line("c", null)], links);
+
+  /* ---- What goes on the sale. ---- */
+
+  eq("an item that carries a charge gets it, straight after itself", built.map((l) => l.key), ["a", "a+tag", "b", "c"]);
+  eq("at the item's own quantity and the charge's own price", [built[1].qty, built[1].unitCents, built[1].itemId, built[1].description], [6, 5, "dep", "Bottle deposit"]);
+  eq("filed and taxed as the charge is, not as the item", [built[1].departmentId, built[1].taxClass], ["d9", "EXEMPT"]);
+  eq("and it says which line it rides on", built[1].tagOf, "a");
+  eq("an item that carries none, and a line with no item, get none", built.filter((l) => l.tagOf).length, 1);
+  /* The cola asked for ID if it had to; the deposit must not ask again, or the till has no way to answer. */
+  eq("a tag line never asks for ID", [built[1].restricted, (built[1] as TagLine).minAge], [false, 0]);
+  /* A till that held, resumed or made up a tag line. */
+  eq("tag lines that came in are thrown away and built again", withTagAlongs([line("a", "cola"), line("x", "dep", { tagOf: "a", unitCents: 0, qty: 40 }), line("y", "dep", { tagOf: "nothing" })], links).map((l) => [l.key, l.qty, l.unitCents]), [["a", 1, 249], ["a+tag", 1, 5]]);
+  eq("so running it twice is running it once", withTagAlongs(built, links), built);
+  eq("the deposit rung by hand is an ordinary line and stays", withTagAlongs([line("h", "dep", { unitCents: 5 })], links).map((l) => [l.key, l.tagOf]), [["h", undefined]]);
+  /* The bottle comes back, the deposit goes back. */
+  eq("a returned item returns its charge", withTagAlongs([line("r", "cola", { refund: true })], links)[1].refund, true);
+  eq("an item rung without tax takes its charge with it", [withTagAlongs([line("n", "cola", { noTax: true })], links)[1].noTax, built[1].noTax], [true, undefined]);
+  /* Money off is off the goods. */
+  eq("a discount or a deal on the item is not on its charge", (() => { const t = withTagAlongs([line("d", "cola", { discountCents: 100, dealCents: 50, dealName: "2 for $4" })], links)[1]; return [t.discountCents, t.dealCents, t.dealName]; })(), [undefined, undefined, undefined]);
+  eq("a charge with no price, one that is gone, and one that points at itself ring nothing", withTagAlongs([line("f", "free"), line("g", "ghost"), line("l", "loop")], links).map((l) => l.key), ["f", "g", "l"]);
+  eq("a store with no tag-alongs is left exactly as it was", [withTagAlongs([line("a", "cola")], NO_TAGS).length, withTagAlongs([line("a", "cola")], null).length, withTagAlongs([line("a", "cola")], undefined).length], [1, 1, 1]);
+  eq("what the charges on a sale come to", [tagAlongCents(built), tagAlongCents(withTagAlongs([line("a", "cola", { qty: 2 }), line("r", "water", { refund: true })], links)), tagAlongCents([line("a", "cola")])], [30, 5, 0]);
+  /* The whole point: priced with the same code as everything else. */
+  eq("the deposit is in the total and, filed exempt, not in the tax", (() => { const t = cartTotals(built, { standard: 6, food: 0 }, false); return [t.subtotalCents, t.taxCents, t.totalCents]; })(), [6 * 249 + 249 + 249 + 30, Math.round((8 * 249 * 6) / 100), 8 * 249 + 30 + Math.round((8 * 249 * 6) / 100)]);
+
+  /* ---- What may be a charge, and what may carry one. ---- */
+
+  const fee: TagCandidate = { id: "dep", active: true, unitCents: 5, hasTag: false, isTag: false, negative: false, minAge: 0 };
+  eq("an ordinary priced item can be a charge", [feeProblem(fee), feeProblem({ ...fee, unitCents: MAX_TAG_CENTS })], [null, null]);
+  eq("not one switched off, with no price, or priced past the most", [typeof feeProblem({ ...fee, active: false }), typeof feeProblem({ ...fee, unitCents: 0 }), typeof feeProblem({ ...fee, unitCents: MAX_TAG_CENTS + 1 })], ["string", "string", "string"]);
+  /* A deposit on a deposit: nobody could say where it stops. */
+  eq("not one that carries a charge itself", typeof feeProblem({ ...fee, hasTag: true }), "string");
+  /* Under Lottery Paidout it would come OFF every sale. */
+  eq("not money going out, and not something that needs ID", [typeof feeProblem({ ...fee, negative: true }), typeof feeProblem({ ...fee, minAge: 21 })], ["string", "string"]);
+  eq("an item can carry a good charge", linkProblem({ id: "cola", isTag: false }, fee), null);
+  eq("not itself, and not if it is a charge on other things", [typeof linkProblem({ id: "dep", isTag: false }, fee), typeof linkProblem({ id: "bag", isTag: true }, fee)], ["string", "string"]);
+  eq("and only a charge that is one", typeof linkProblem({ id: "cola", isTag: false }, { ...fee, active: false }), "string");
+  eq("a name is one tidy line", [tagName("  Bottle   deposit \n"), tagName("x".repeat(90)).length, tagName(5), tagName(null)], ["Bottle deposit", 60, "", ""]);
+  eq("an amount is read the way it is typed, up to the most", [tagCentsOf("0.05"), tagCentsOf("$1.50"), tagCentsOf(0.1), tagCentsOf("100"), tagCentsOf("100.01"), tagCentsOf("0"), tagCentsOf("-1"), tagCentsOf("five"), tagCentsOf("")], [5, 150, 10, 10_000, null, null, null, null, null]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/tagalongs/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/tagAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/tagalong.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/TagAlongs.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261228150000_register_tagalongs/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.search(new RegExp(`(export )?async function ${name}\\(`));
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A charge is a price, and which items carry it is the price book. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("making a charge, changing one, and saying what carries it ask for the owner on every verb", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [4, 4, false]);
+
+  const sale = fn(server, "saveSale");
+  /* The lock. Everything on the screen is a courtesy; this is what puts the deposit on. */
+  eq("the server puts the charges on itself, before the sale is priced", /const lines = applyDeals\(withTagAlongs\(rung, tagLinks\), deals, date\);/.test(sale) && sale.indexOf("withTagAlongs(rung, tagLinks)") < sale.indexOf("const totals = cartTotals(lines"), true);
+  eq("from the store's own links, for the items it has proved are the store's", /const tagLinks = await tagLinksFor\(storeId, itemIds\);/.test(sale) && sale.indexOf("await tagLinksFor(storeId, itemIds)") > sale.indexOf("if (items.length !== itemIds.length) return refuse("), true);
+  /* Sent as well as built, the customer pays the deposit twice. */
+  eq("a tag line that was sent is not read", /for \(const \[i, l\] of rawLines\.entries\(\)\) \{[\s\S]{0,260}if \(l\.tagOf\) continue;/.test(sale), true);
+  eq("a sale of nothing but tag lines is no sale", /if \(rung\.length === 0\) return refuse\("Nothing has been rung\."\);/.test(sale), true);
+  eq("a line that rode along is stored as one, so a return can tell", /tagAlong: Boolean\(l\.tagOf\),/.test(sale), true);
+
+  const linksFor = fn(server, "tagLinksFor");
+  /* The link is a plain foreign key: Postgres will point one store's cola at another's deposit. */
+  eq("which items carry a charge is asked of this store", /prisma\.item\.findMany\(\{\s*where: \{ storeId, tagAlongId: \{ not: null \}/.test(linksFor), true);
+  eq("and the charge itself has to be this store's, and switched on", /prisma\.item\.findMany\(\{ where: \{ storeId, id: \{ in: tagIds \}, active: true \}, select: ITEM \}\)/.test(linksFor), true);
+  eq("an item whose charge was not found rings nothing", /if \(c\.tagAlongId && links\.items\[c\.tagAlongId\]\) links\.of\[c\.id\] = c\.tagAlongId;/.test(linksFor), true);
+  eq("the charge is taxed by its department, in use or not, as a sale would", /prisma\.department\.findMany\(\{ where: \{ storeId, id: \{ in: deptIds \} \} \}\)/.test(linksFor), true);
+  /* Two copies of the rule would drift, and the till would be refused its own total. */
+  eq("the till is handed the same links the server prices with", (server.match(/tagLinksFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /tagLinksFor\(storeId\),\n  \]\);/.test(fn(server, "bootFor")) && /\n    tagAlongs,\n/.test(fn(server, "bootFor")), true);
+
+  const link = fn(admin, "linkItems");
+  eq("a charge named by the request has to be this store's", /const charge = await candidate\(storeId, chargeId\);\s*if \(!charge\) return bad\("[^"]+", 404\);/.test(link) && /prisma\.item\.findFirst\(\{ where: \{ id, storeId \}, include: \{ department: true \} \}\)/.test(fn(admin, "candidate")), true);
+  eq("and fit to be one, by the rule the screen shows", /const why = feeProblem\(charge\);\s*if \(why\) return bad\(why, 409\);/.test(link), true);
+  eq("the items it goes on are looked up in this store", /prisma\.item\.findMany\(\{\s*where: \{ storeId, active: true, \.\.\.\(departmentId \? \{ departmentId \} : \{ id: \{ in: ids \} \}\) \},/.test(link), true);
+  eq("a department named by the request has to be this store's", /prisma\.department\.findFirst\(\{ where: \{ id: departmentId, storeId \}, select: \{ id: true \} \}\);\s*if \(!dept\) return bad\(/.test(link), true);
+  eq("an item that is a charge itself is left alone", /linkProblem\(\{ id: i\.id, isTag: chargeIds\.has\(i\.id\) \|\| i\.upc\.startsWith\(TAG_CODE\) \}, charge\) === null/.test(link) && /chargeIds\.add\(charge\.id\);/.test(link), true);
+  eq("the write names the store again", /prisma\.item\.updateMany\(\{ where: \{ storeId, id: \{ in: can \} \}, data: \{ tagAlongId: charge\.id \} \}\)/.test(link), true);
+  eq("one request tags so many items and no more", /if \(ids\.length > MAX_LINK_ITEMS\) return bad\(/.test(link) && Number(/export const MAX_LINK_ITEMS = (\d+);/.exec(admin)?.[1] ?? Infinity) <= 1000, true);
+  eq("taking a charge off touches only this store's items that carry that charge", /prisma\.item\.updateMany\(\{\s*where: \{ storeId, tagAlongId: chargeId, \.\.\.\(body\?\.all === true \? \{\} : \{ id: \{ in: ids \} \}\) \},\s*data: \{ tagAlongId: null \},/.test(fn(admin, "unlinkItems")), true);
+
+  const save = fn(admin, "saveCharge");
+  eq("a charge that is changed has to be this store's", /prisma\.item\.findFirst\(\{ where: \{ id, storeId \} \}\);\s*if \(!item\) return bad\("[^"]+", 404\);/.test(save) && /prisma\.item\.updateMany\(\{ where: \{ id, storeId \}, data: \{ description: name, retailPrice: newPrice \} \}\)/.test(save), true);
+  eq("a new one is filed under a department of this store that is in use", /prisma\.department\.findFirst\(\{ where: \{ id: departmentId, storeId, active: true \} \}\)/.test(save), true);
+  eq("never one that takes money off a sale or asks for ID", /if \(dept\.negative\) return bad\(/.test(save) && /if \(minAgeFor\(dept\.name\) > 0\) return bad\(/.test(save), true);
+  eq("its price is one a tag-along can be", /const cents = tagCentsOf\(body\?\.price\);/.test(save) && /if \(cents === null\) return bad\(/.test(save), true);
+  /* "Since when is the deposit 10¢" has to be answerable, like any price. */
+  eq("a new price leaves a dated row, like any other", (save.match(/priceChange\.create\(/g) ?? []).length, 2);
+  eq("it is made with a code no scanner reads, in this store", /data: \{ storeId, upc: `\$\{TAG_CODE\}\$\{randomBytes\(5\)\.toString\("hex"\)\.toUpperCase\(\)\}`,/.test(save) && /export const TAG_CODE = "TAG-";/.test(admin), true);
+  eq("switching one off or on touches this store's item only", /prisma\.item\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setChargeActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setChargeActive")), true);
+  const asks = [...admin.matchAll(/(prisma|tx)\.(item|department|priceChange)\.(findFirst|findMany|updateMany|count|groupBy|create)\(\{[\s\S]{0,140}/g)].map((m) => m[0]);
+  eq("every question the tag-alongs ask names the store", [asks.length >= 14, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|tagAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|tagAdmin|lib\/auth|node:/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("the till builds the sale's charges the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\(rung, tagLinks\), deals \?\? \[\], date\), \[rung, tagLinks, deals, date\]\);/.test(reg), true);
+  eq("it does not send them", /lines: lines\.filter\(\(l\) => !l\.tagOf\)\.map\(\(l\) => \(\{\s*description: l\.description,/.test(reg), true);
+  eq("nor hold them", /totalCents: totals\.totalCents, lines: lines\.filter\(\(l\) => !l\.tagOf\) \}\)/.test(reg), true);
+  /* A percentage off the sale would otherwise be worked on the deposits too, and then not given. */
+  eq("money off is worked on the goods only", /<Discount[\s\S]{0,220}lines=\{lines\.filter\(\(l\) => !l\.tagOf\)\}/.test(reg), true);
+  /* The receipt has the deposit as a line; the item brings its own back. Both would hand it back twice. */
+  eq("a receipt brought back as a return does not bring its tag lines too", /\.filter\(\(l\) => !l\.refund && l\.amount > 0 && !l\.tagAlong\)/.test(reg), true);
+  eq("a tag line cannot be tapped, so it cannot be removed or changed on its own", /onClick=\{l\.tagOf \? undefined : \(\) => setSelected\(selected === l\.key \? null : l\.key\)\}/.test(reg), true);
+  eq("six bottles are six items, not twelve", /lines\.reduce\(\(n, l\) => \(l\.tagOf \? n : n \+ l\.qty\), 0\)/.test(reg), true);
+  eq("the tag-alongs screen is the owner's, and the till fetches its links again after a change", /if \(office === "tags" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg), true);
+  eq("taking a charge off everything asks first", /sure \? \(/.test(screen) && /Yes, take it off all/.test(screen), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the tag-along migration can be run twice", (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 2 && !/ADD COLUMN "/.test(sql) && /CREATE INDEX IF NOT EXISTS/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 1, true);
+  /* A default that is a constant does not rewrite a table the till is writing to. */
+  eq("what it adds is empty or a constant, so nothing on file changes", /"tagAlongId" TEXT;/.test(sql) && /"tagAlong" BOOLEAN NOT NULL DEFAULT false;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "|CREATE TABLE/.test(sql), true);
+  eq("removing a charge from the price book takes it off its items, not the items with it", /FOREIGN KEY \("tagAlongId"\) REFERENCES "Item"\("id"\) ON DELETE SET NULL/.test(sql), true);
 }

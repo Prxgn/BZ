@@ -4653,6 +4653,16 @@ select.reg-text{appearance:auto;}
 .reg-gifts .reg-acctpay{grid-template-columns:minmax(0,1fr);}
 .reg-giftquick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
 @media (max-width:520px){.reg-giftfind{grid-template-columns:1fr;}.reg-giftquick{grid-template-columns:repeat(2,minmax(0,1fr));}}
+
+/* Tag-alongs. A deposit sits under the item it rides on, set in and
+   quieter, and is not something to tap: it has no buttons of its own. */
+.reg-line.reg-tagline{cursor:default;padding-top:4px;padding-bottom:9px;font-size:14px;color:var(--r-mute);border-top:0;margin-top:-1px;background:none;}
+.reg-line.reg-tagline .reg-qty{color:var(--r-mute);font-weight:400;}
+.reg-totags{margin:0 0 12px 8px;}
+.reg-tags .reg-acctpay{grid-template-columns:minmax(0,1fr);}
+.reg-tagdept{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;max-width:640px;}
+.reg-tagon{max-height:none;}
+@media (max-width:520px){.reg-tagdept{grid-template-columns:minmax(0,1fr);}}
 .reg-clockdec{font-style:normal;font-family:var(--mono);color:var(--r-soft);}
 .reg-clockover{font-style:normal;color:var(--r-neg);}
 .reg-clocktable{min-width:520px;}

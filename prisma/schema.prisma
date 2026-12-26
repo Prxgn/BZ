@@ -1086,8 +1086,17 @@ model Item {
   dealItems    DealItem[]
   invoiceLines VendorInvoiceLine[]
 
+  /// A charge that rings with this item every time: a bottle deposit, a
+  /// bag fee. Itself an item of the same store — which the database
+  /// cannot check, so lib/register/tagAdmin does. Never a chain: an item
+  /// that is a charge carries none.
+  tagAlongId String?
+  tagAlong   Item?   @relation("TagAlong", fields: [tagAlongId], references: [id], onDelete: SetNull)
+  carriedBy  Item[]  @relation("TagAlong")
+
   @@unique([storeId, upc])
   @@index([storeId, departmentId])
+  @@index([storeId, tagAlongId])
 }
 
 // Every price change is kept — margin analysis needs to know what the
@@ -1712,6 +1721,8 @@ model RegisterSaleLine {
   /// `amount` is net of both.
   dealDiscount Float  @default(0)
   dealName     String @default("")
+  /// Put on the sale by the item above it (a deposit, a fee), not rung.
+  tagAlong     Boolean @default(false)
 
   @@index([saleId])
   @@index([storeId, departmentId])

@@ -29,6 +29,7 @@ import {
   type TenderKind,
 } from "./cart";
 import { applyDeals } from "./deals";
+import { NO_TAGS, withTagAlongs, type TagLinks } from "./tagalong";
 import { chargeProblem, type PayKind } from "./accounts";
 import { owedCentsOf, paymentsTaken } from "./accountBooks";
 import { cardCode, cardTail, redeemProblem, type LoadKind } from "./giftcards";
@@ -110,6 +111,39 @@ function shapeItem(item: ItemRow, dept: DeptRow | null) {
   };
 }
 
+/**
+ * The store's tag-alongs: which items carry a charge, and what each
+ * charge rings as. For the whole store (the till's copy) or for the
+ * items on one sale (saveSale's) — one function, so the two cannot
+ * disagree about what a deposit is.
+ *
+ * The charge is asked for by store as well as by id: `tagAlongId` is a
+ * plain foreign key, and a row pointing at another store's item must
+ * ring nothing rather than that store's price. A charge that has been
+ * switched off rings nothing either.
+ */
+export async function tagLinksFor(storeId: string, itemIds?: string[]): Promise<TagLinks> {
+  if (itemIds && itemIds.length === 0) return NO_TAGS;
+  const carriers = await prisma.item.findMany({
+    where: { storeId, tagAlongId: { not: null }, ...(itemIds ? { id: { in: itemIds } } : {}) },
+    select: { id: true, tagAlongId: true },
+  });
+  if (carriers.length === 0) return NO_TAGS;
+  const tagIds = [...new Set(carriers.flatMap((c) => (c.tagAlongId ? [c.tagAlongId] : [])))];
+  const charges = await prisma.item.findMany({ where: { storeId, id: { in: tagIds }, active: true }, select: ITEM });
+  const deptIds = [...new Set(charges.flatMap((c) => (c.departmentId ? [c.departmentId] : [])))];
+  // Every department, in use or not: a sale prices with the same.
+  const depts = deptIds.length ? await prisma.department.findMany({ where: { storeId, id: { in: deptIds } } }) : [];
+  const deptById = new Map(depts.map((d) => [d.id, d]));
+  const links: TagLinks = { of: {}, items: {} };
+  for (const c of charges) {
+    const shaped = shapeItem(c, c.departmentId ? deptById.get(c.departmentId) ?? null : null);
+    links.items[c.id] = { id: shaped.id, upc: shaped.upc, description: shaped.description || "Charge", unitCents: shaped.unitCents, departmentId: shaped.departmentId, taxClass: shaped.taxClass, negative: shaped.negative };
+  }
+  for (const c of carriers) if (c.tagAlongId && links.items[c.tagAlongId]) links.of[c.id] = c.tagAlongId;
+  return links;
+}
+
 /** The shift this person has open on this store's till, if any. */
 export async function currentShift(storeId: string, userId: string) {
   return prisma.registerShift.findFirst({ where: { storeId, userId, closedAt: null }, orderBy: { openedAt: "desc" } });
@@ -117,7 +151,7 @@ export async function currentShift(storeId: string, userId: string) {
 
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift, deals, houseAccounts, giftCards] = await Promise.all([
+  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
@@ -125,6 +159,7 @@ export async function bootFor(storeId: string, userId: string) {
     dealsFor(storeId),
     prisma.houseAccount.count({ where: { storeId, active: true } }),
     prisma.giftCard.count({ where: { storeId } }),
+    tagLinksFor(storeId),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -151,6 +186,10 @@ export async function bootFor(storeId: string, userId: string) {
     /* How many gift cards the store has sold. A store that has sold none
        never sees "Gift card" among the ways to pay. */
     giftCards,
+    /* Which items carry a charge of their own (a bottle deposit), so the
+       total is right as things are rung. Like the deals: the till's copy,
+       and the server builds the sale again from its own. */
+    tagAlongs,
   };
 }
 
@@ -383,8 +422,15 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   const itemById = new Map(items.map((i) => [i.id, i]));
   if (items.length !== itemIds.length) return refuse("Something on that sale isn't in this store's price book.", 404);
 
+  /* The charges that ride on those items, from the store's own links.
+     Asked for after the items are known to be this store's. */
+  const tagLinks = await tagLinksFor(storeId, itemIds);
+
   const rung: (CartLine & { minAge: number })[] = [];
   for (const [i, l] of rawLines.entries()) {
+    // A tag line is never read: it is built below, from the links. One
+    // that was sent would otherwise be charged a second time.
+    if (l.tagOf) continue;
     const item = typeof l.itemId === "string" ? itemById.get(l.itemId) ?? null : null;
     const departmentId = typeof l.departmentId === "string" && l.departmentId ? l.departmentId : item?.departmentId ?? null;
     const dept = departmentId ? deptById.get(departmentId) ?? null : null;
@@ -430,12 +476,18 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     });
   }
 
+  // Nothing but tag lines was sent: there is no sale under them.
+  if (rung.length === 0) return refuse("Nothing has been rung.");
+
   /* Deals, from the store's own list and the sale's own day. Whatever
      the browser said a deal took off is not read at all — applyDeals
      writes the figure on every line afresh — so a deal can be neither
      invented nor enlarged from the till. Done before the manager lock,
      because what a clerk may give is a share of the price after it. */
-  const lines = applyDeals(rung, deals, date);
+  /* And the tag-alongs first, the same way: every line that carries a
+     charge gets it, at its own quantity, whatever the till sent. Leaving
+     the deposit off is not something a request can do. */
+  const lines = applyDeals(withTagAlongs(rung, tagLinks), deals, date);
 
   /* Where the shelf price already has the tax in it, taking the tax off
      would mean working a different price for one customer, and the line
@@ -575,6 +627,7 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
               dealDiscount: toDollars(lineDealCents(l)),
               dealName: lineDealCents(l) > 0 ? (l.dealName ?? "").slice(0, 60) : "",
               refund: Boolean(l.refund),
+              tagAlong: Boolean(l.tagOf),
             })),
           },
           tenders: {

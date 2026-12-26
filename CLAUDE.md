@@ -214,6 +214,22 @@ card's history, taking a load back (only while it is still on the card)
 and turning a card off are `/api/register/giftcards/manage`, owner on
 every verb.
 
+**Tag-alongs** (under `Deals`, owner only) are a charge that rings with
+an item every time: a bottle deposit, a bag fee. The charge is an
+ordinary `Item` (code `TAG-…`, its own department, so its own tax class
+and its own line on the reports) and `Item.tagAlongId` points an item at
+it — a plain foreign key, so every read and write names the store. The
+tag lines are never rung and never sent: `withTagAlongs`
+(`lib/register/tagalong.ts`, pure) builds them from what was rung, on the
+till from the links in `boot` and again in `saveSale` from the server's
+own (`tagLinksFor` — one function for both, or the till is refused its
+own total). A tag line follows its item — quantity, return, no-tax — is
+never discounted, never asks for ID, and cannot be tapped. It is stored
+with `RegisterSaleLine.tagAlong`, which is how a receipt brought back as
+a return knows not to bring the deposit back twice. No chains: a charge
+carries no charge. `/api/register/tagalongs` asks for the owner on every
+verb.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not
