@@ -1,0 +1,237 @@
+import { toCents } from "./cart";
+
+/**
+ * The register's sales report, shaped.
+ *
+ * The database does the adding up (lib/register/report) and hands over a
+ * few short lists — so many sales on this day, so much in this department.
+ * This turns them into the report an owner reads: every day of the range
+ * present even if nothing sold, every hour of the clock, returns netted
+ * out of what sold, and a comparison with the same stretch before.
+ *
+ * Kept apart from the queries, and importing nothing that reaches the
+ * database, so that what the report says can be checked without one.
+ *
+ * "Sales" throughout is what was rung before tax, after deals, discounts
+ * and returns — the figure the departments add up to. What was collected,
+ * tax and all, is under the tenders.
+ */
+
+/** A quarter. Long enough to compare months; short enough that one owner
+    asking for "everything" cannot hold the database for a minute. */
+export const MAX_REPORT_DAYS = 92;
+
+export const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+
+/** A day, so many days on. Worked in UTC so that it is arithmetic on the
+    calendar and a clock change cannot make a day 23 hours long. */
+export function addDay(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** How many days a range covers, both ends counted. */
+export function daysIn(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+}
+
+/** Why a range cannot be reported on, or null if it can. */
+export function rangeProblem(from: unknown, to: unknown): string | null {
+  if (!isDay(from) || !isDay(to)) return "Pick the days to report on.";
+  if (to < from) return "That range ends before it starts.";
+  if (daysIn(from, to) > MAX_REPORT_DAYS) return `A report covers up to ${MAX_REPORT_DAYS} days at a time.`;
+  return null;
+}
+
+/** The same number of days, immediately before. Last week against the
+    week before it; this month so far against the same count of days
+    leading up to it. */
+export function previousRange(from: string, to: string): { from: string; to: string } {
+  const n = daysIn(from, to);
+  return { from: addDay(from, -n), to: addDay(from, -1) };
+}
+
+interface SaleGroup {
+  status: string;
+  count: number;
+  subtotal: number;
+  tax: number;
+  total: number;
+  discount: number;
+  dealDiscount: number;
+}
+
+export interface ReportInput {
+  from: string;
+  to: string;
+  /** Shelf prices already include the tax, so "sales" does too. */
+  inclusive: boolean;
+  days: (SaleGroup & { date: string })[];
+  cashiers: (SaleGroup & { cashier: string })[];
+  hours: { hour: number; count: number; subtotal: number }[];
+  departments: { departmentId: string | null; amount: number }[];
+  deptNames: { id: string; name: string; code: string }[];
+  /** Lines grouped by what was sold and whether it was a return. A
+      return's amount is already negative; its quantity is not. */
+  items: { itemId: string | null; description: string; refund: boolean; qty: number; amount: number }[];
+  refundsByCashier: { cashier: string; sales: number; amount: number }[];
+  tenders: { kind: string; amount: number }[];
+  events: { cashier: string; kind: string; count: number; amount: number }[];
+  previous: { count: number; subtotal: number };
+}
+
+export interface SalesReport {
+  from: string;
+  to: string;
+  days: number;
+  inclusive: boolean;
+  totals: {
+    sales: number;
+    salesCents: number;
+    taxCents: number;
+    rangCents: number;
+    averageCents: number;
+    units: number;
+    discountCents: number;
+    dealCents: number;
+    refunds: number;
+    refundCents: number;
+    voids: number;
+    voidCents: number;
+    noSales: number;
+    dropCents: number;
+    payOutCents: number;
+    payInCents: number;
+  };
+  previous: { from: string; to: string; sales: number; salesCents: number; /** null when there is nothing to compare with */ changePct: number | null };
+  byDay: { date: string; sales: number; cents: number }[];
+  byHour: { hour: number; sales: number; cents: number }[];
+  departments: { name: string; code: string; cents: number }[];
+  items: { key: string; description: string; byDepartment: boolean; qty: number; cents: number }[];
+  cashiers: { cashier: string; sales: number; salesCents: number; discountCents: number; refunds: number; refundCents: number; voids: number; voidCents: number; noSales: number }[];
+  tenders: { cash: number; card: number; ebt: number; check: number };
+}
+
+/** How many of the best sellers the report carries, by each measure. */
+export const TOP_ITEMS = 50;
+
+const done = (g: { status: string }) => g.status === "DONE";
+
+export function shapeReport(input: ReportInput): SalesReport {
+  const sold = input.days.filter(done);
+  const voided = input.days.filter((g) => !done(g));
+  const sales = sold.reduce((n, g) => n + g.count, 0);
+  const salesCents = sold.reduce((t, g) => t + toCents(g.subtotal), 0);
+
+  // Every day asked for, in order, whether or not anything was rung: a
+  // closed Sunday is a fact about the week, not a gap in the chart.
+  const dayOf = new Map(sold.map((g) => [g.date, g]));
+  const byDay = Array.from({ length: daysIn(input.from, input.to) }, (_, i) => {
+    const date = addDay(input.from, i);
+    const g = dayOf.get(date);
+    return { date, sales: g?.count ?? 0, cents: g ? toCents(g.subtotal) : 0 };
+  });
+
+  const hourOf = new Map(input.hours.map((h) => [h.hour, h]));
+  const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, sales: hourOf.get(hour)?.count ?? 0, cents: toCents(hourOf.get(hour)?.subtotal ?? 0) }));
+
+  const named = new Map(input.deptNames.map((d) => [d.id, d]));
+  const departments = input.departments
+    .map((d) => ({ name: named.get(d.departmentId ?? "")?.name ?? "No department", code: named.get(d.departmentId ?? "")?.code ?? "", cents: toCents(d.amount) }))
+    .filter((d) => d.cents !== 0)
+    .sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
+
+  /* What sold, with returns taken back out: three sold and one returned is
+     two. A thing from the price book is itself; something rung under a
+     department key is that department's open ring, and says so. */
+  const things = new Map<string, { key: string; description: string; byDepartment: boolean; qty: number; cents: number }>();
+  for (const g of input.items) {
+    // Money handed OUT under a paid-out department (a lottery prize) is
+    // not something that sold. It is in the departments, where it nets
+    // against what the department took; counted here it would put
+    // "Lottery Paidout" among the best sellers by how many.
+    if (g.refund ? g.amount > 0 : g.amount < 0) continue;
+    const key = g.itemId ?? `dept:${g.description}`;
+    const t = things.get(key) ?? { key, description: g.description || "Item", byDepartment: !g.itemId, qty: 0, cents: 0 };
+    t.qty += g.refund ? -g.qty : g.qty;
+    t.cents += toCents(g.amount);
+    things.set(key, t);
+  }
+  const all = [...things.values()];
+  const units = all.reduce((n, t) => n + t.qty, 0);
+  const byCents = [...all].sort((a, b) => b.cents - a.cents || a.description.localeCompare(b.description)).slice(0, TOP_ITEMS);
+  const byQty = [...all].sort((a, b) => b.qty - a.qty || a.description.localeCompare(b.description)).slice(0, TOP_ITEMS);
+  const items = [...new Map([...byCents, ...byQty].map((t) => [t.key, t])).values()];
+
+  const people = new Map<string, SalesReport["cashiers"][number]>();
+  const person = (cashier: string) => {
+    const name = cashier || "(nobody)";
+    let p = people.get(name);
+    if (!p) people.set(name, (p = { cashier: name, sales: 0, salesCents: 0, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 0 }));
+    return p;
+  };
+  for (const g of input.cashiers) {
+    const p = person(g.cashier);
+    if (done(g)) {
+      p.sales += g.count;
+      p.salesCents += toCents(g.subtotal);
+      p.discountCents += toCents(g.discount);
+    } else {
+      p.voids += g.count;
+      p.voidCents += toCents(g.total);
+    }
+  }
+  for (const r of input.refundsByCashier) {
+    const p = person(r.cashier);
+    p.refunds += r.sales;
+    p.refundCents += toCents(r.amount);
+  }
+  const moved = (kind: string) => input.events.filter((e) => e.kind === kind).reduce((t, e) => t + toCents(e.amount), 0);
+  for (const e of input.events) if (e.kind === "NO_SALE") person(e.cashier).noSales += e.count;
+  const cashiers = [...people.values()].sort((a, b) => b.salesCents - a.salesCents || a.cashier.localeCompare(b.cashier));
+
+  const tenders = { cash: 0, card: 0, ebt: 0, check: 0 };
+  for (const t of input.tenders) if (t.kind in tenders) tenders[t.kind as keyof typeof tenders] += toCents(t.amount);
+
+  const before = previousRange(input.from, input.to);
+  const beforeCents = toCents(input.previous.subtotal);
+  return {
+    from: input.from,
+    to: input.to,
+    days: byDay.length,
+    inclusive: input.inclusive,
+    totals: {
+      sales,
+      salesCents,
+      taxCents: sold.reduce((t, g) => t + toCents(g.tax), 0),
+      rangCents: sold.reduce((t, g) => t + toCents(g.total), 0),
+      averageCents: sales > 0 ? Math.round(salesCents / sales) : 0,
+      units,
+      discountCents: sold.reduce((t, g) => t + toCents(g.discount), 0),
+      dealCents: sold.reduce((t, g) => t + toCents(g.dealDiscount), 0),
+      refunds: cashiers.reduce((n, p) => n + p.refunds, 0),
+      refundCents: cashiers.reduce((n, p) => n + p.refundCents, 0),
+      voids: voided.reduce((n, g) => n + g.count, 0),
+      voidCents: voided.reduce((t, g) => t + toCents(g.total), 0),
+      noSales: cashiers.reduce((n, p) => n + p.noSales, 0),
+      dropCents: moved("DROP"),
+      payOutCents: moved("PAY_OUT"),
+      payInCents: moved("PAY_IN"),
+    },
+    previous: {
+      ...before,
+      sales: input.previous.count,
+      salesCents: beforeCents,
+      // Against nothing there is no percentage; "up 100%" from zero is
+      // a number that means nothing and reads like good news.
+      changePct: beforeCents > 0 ? Math.round(((salesCents - beforeCents) / beforeCents) * 1000) / 10 : null,
+    },
+    byDay,
+    byHour,
+    departments,
+    items,
+    cashiers,
+    tenders,
+  };
+}
