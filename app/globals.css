@@ -4593,3 +4593,80 @@ select.reg-text{appearance:auto;}
 .regfig{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 10px;padding:9px 14px;border:1px solid var(--gold);border-radius:var(--radius);background:var(--gold-bg);color:var(--gold-ink);font-size:13.5px;}
 .regfig strong{font-weight:800;}
 .regfig-s{flex:1 1 220px;font-size:12px;opacity:.85;}
+
+/* ---------- Invoices ---------- */
+.inv-tabcount{margin-left:6px;}
+.inv-drop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1.5px dashed var(--rule-strong);border-radius:var(--radius);padding:18px 14px;margin-top:10px;}
+.inv-drop.over{border-color:var(--gold);background:var(--gold-bg);}
+.inv-drop .helper-inline{margin:0;}
+.inv-reading{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:12.5px;color:var(--ink-soft);}
+.inv-reading progress{flex:1 1 140px;height:8px;accent-color:var(--gold);}
+.inv-draft + .inv-draft,.card + .inv-draft{margin-top:14px;}
+.module-body .card-body > .finding{margin-top:12px;}
+.finding.inv-good{border-left-color:var(--money-in);}
+.inv-agree{display:flex;align-items:flex-start;gap:8px;margin-top:8px;font-size:13px;font-weight:600;color:var(--ink-strong);cursor:pointer;}
+.inv-agree input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--gold);}
+.inv-up{color:var(--red);font-weight:700;}
+.inv-down{color:var(--money-in);font-weight:700;}
+.inv-cols{margin-top:14px;max-width:560px;}
+table.data-table.inv-depts{min-width:0;}
+table.data-table.inv-depts thead th{cursor:default;position:static;}
+.inv-lines-head{display:flex;justify-content:space-between;align-items:center;margin-top:18px;}
+.inv-lines-head h4{margin:0;font-size:14px;color:var(--ink-strong);}
+.inv-group{display:flex;justify-content:space-between;background:var(--table-head-bg);color:var(--ink-strong);font-size:12px;font-weight:700;padding:6px 8px;margin-top:8px;border-radius:6px;}
+.inv-group span{font-family:var(--mono);font-variant-numeric:tabular-nums;}
+
+/* A line is a row on a desk and a small card on a phone. As a table it was
+   nine columns, and on a phone the cost, which is the figure that needs
+   checking, was three swipes to the right of the name it belongs to. */
+.inv-line{display:grid;grid-template-columns:minmax(200px,1fr) 150px 64px 72px 92px 128px 28px;gap:6px 8px;align-items:start;padding:8px;border-bottom:1px solid var(--line);}
+.inv-line.check{background:var(--gold-bg);border-left:3px solid var(--gold);}
+.inv-line label{display:block;font-size:10.5px;color:var(--ink-soft);}
+.inv-line label > span{display:block;margin-bottom:2px;}
+.inv-line input,.inv-line select,.inv-fill input{width:100%;font-family:var(--sans);font-size:13px;color:var(--ink);background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:6px 7px;min-height:32px;}
+.inv-line input:focus,.inv-line select:focus,.inv-fill input:focus{outline:none;border-color:var(--gold);background:var(--card);}
+.inv-line input.inv-num,.inv-fill input.inv-num{font-family:var(--mono);text-align:right;}
+.inv-line input.inv-needs{border-color:var(--red);}
+.inv-line em{display:block;font-style:normal;font-size:11px;text-align:right;}
+.inv-name input + input{margin-top:4px;font-family:var(--mono);font-size:12px;color:var(--ink-soft);}
+.inv-sum{text-align:right;padding-top:18px;font-variant-numeric:tabular-nums;}
+.inv-sum b{display:block;font-family:var(--mono);font-size:13px;color:var(--ink-strong);}
+.inv-sum span{font-size:11px;color:var(--ink-soft);}
+.inv-line > .rowbtn{margin-top:14px;min-width:28px;min-height:32px;background:none;border:0;border-radius:6px;font-size:17px;color:var(--ink-soft);cursor:pointer;}
+.inv-line > .rowbtn:hover{background:var(--red-soft);color:var(--red);}
+.inv-why{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--ink);}
+.inv-why img{display:block;max-width:100%;max-height:56px;border:1px solid var(--line);border-radius:4px;}
+.inv-fill{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);}
+.inv-fill input{width:64px;}
+.inv-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--line);}
+.inv-foot > span{flex:1 1 200px;}
+.inv-photos{font-size:12.5px;color:var(--ink-soft);margin-bottom:12px;}
+.inv-photos img{display:block;max-width:100%;margin-top:8px;border:1px solid var(--line);}
+.inv-open{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--ink-strong);text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px;}
+table.data-table td.inv-wrap{white-space:normal;min-width:170px;}
+table.data-table tr.inv-sub td{background:var(--paper-dim);color:var(--ink-soft);}
+table.data-table tr.inv-sub td:first-child{padding-left:22px;}
+
+.inv-update{display:flex;justify-content:space-between;align-items:flex-end;gap:10px 20px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--ink);}
+.inv-update-what{flex:1 1 280px;min-width:0;}
+.inv-update .hint{display:block;font-size:11px;color:var(--ink-soft);}
+.inv-update-move{margin-top:4px;font-size:12.5px;line-height:1.5;}
+.inv-update-act{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;}
+.inv-update-act label{font-size:11px;color:var(--ink-soft);}
+.inv-update-act input{display:block;width:104px;margin-top:3px;font-family:var(--mono);font-size:13px;text-align:right;color:var(--ink);background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:6px 8px;}
+
+@media (max-width:900px){
+  .inv-line{grid-template-columns:repeat(3,1fr);position:relative;padding:10px 8px 12px;}
+  .inv-name{grid-column:1/-1;padding-right:34px;}
+  .inv-dept{grid-column:1/-1;}
+  /* Sixteen pixels, or an iPhone zooms the page in on every box. */
+  .inv-line input,.inv-line select,.inv-fill input,.inv-update-act input{font-size:16px;min-height:40px;}
+  .inv-name input + input{font-size:16px;}
+  .inv-sum{grid-column:1/-1;display:flex;justify-content:space-between;flex-direction:row-reverse;align-items:baseline;padding-top:0;}
+  /* The counts are the point of this list, so they do not go off the edge. */
+  table.data-table.inv-received{min-width:0;}
+  .inv-received .inv-x{display:none;}
+  table.data-table.inv-received th,table.data-table.inv-received td{padding-left:8px;padding-right:8px;white-space:normal;}
+  table.data-table.inv-received td.inv-wrap{min-width:0;}
+  .inv-line > .rowbtn{position:absolute;top:8px;right:6px;margin:0;min-width:32px;min-height:40px;}
+}

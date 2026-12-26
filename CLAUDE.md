@@ -171,6 +171,45 @@ tell a clerk what the drawer should hold until the shift is closed. Do not
 table. Everything under `/api/register/` is reachable by clerks, so the one
 route that changes prices (`/api/register/items`) calls `requireOwner`.
 
+## Invoices
+
+A photo or PDF is read **in the browser**, by `lib/invoices/scan/reader.js`
+and the engine files in `public/invoice-reader`. No AI service, no key, no
+upload. Do not "upgrade" it to a model call: that is what it replaced, and
+the owner asked for a feature that stands on its own, with no key to set.
+
+It is allowed to be unsure and not allowed to be quietly wrong. A line is
+`ok` only when quantity × cost equals the printed total and the barcode's
+check digit is right; anything else is shown with a picture of the line and
+has to be looked at. `lib/invoices/draft.ts` decides what blocks recording.
+
+No supplier's layout is written into the reader. It finds the columns by
+what multiplies out, reads the page a row at a time, and compares two to
+four readings with one of the whole page. Before changing it, know that a
+fix for one supplier's paper has broken another's more than once: every
+layout that went wrong is a small `Paper` in `scripts/check.ts`. Add to
+them, and rescan real photos of the others.
+
+A picture is known by its first bytes, never its name: phones hand over HEIC
+called `.jpeg`. Chrome, Edge and Android cannot open HEIC and most browsers
+cannot open TIFF, so `public/invoice-reader/picture-worker.js` does. It has to
+stay in that folder, the only place the policy lets compiled code start.
+
+An invoice bills in **cases**. The price book, the register and
+`VendorInvoiceLine.quantity` are in **singles**. `lib/invoices/receiving.ts`
+is the arithmetic, shared by the screen and the server; it must never import
+anything that reaches the database.
+
+`recordInvoice` in `lib/invoices/server.ts` writes the invoice, its
+purchase under Daily, new items and cost changes in one transaction. The
+purchase has **the same id as the invoice**: that is the only link between
+them, and deleting the invoice relies on it.
+
+A cost change is a `PriceChange` whose reason starts `vendor_invoice`. It
+is waiting for an answer for as long as it is the item's newest row, so
+there is no "done" flag to keep in step. New items go in at price 0, which
+the register already treats as "ask", never as free.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

@@ -1,15 +1,11 @@
-// Document analysis — the deliberately non-AI half.
+// Document analysis.
 //
-// The obvious way to "add AI to uploads" is to have a model summarize the
-// document. But a summary of an invoice is just the invoice again, shorter.
+// The obvious thing to do with an upload is to summarize it. But a summary of an invoice is just the invoice again, shorter.
 // What actually saves a store owner time is being told what to *do*: this
 // cost went up and your retail didn't, so you're now making 12% instead of
 // 28% — raise the price to $X to hold your margin.
 //
-// That is arithmetic, and arithmetic is the one thing a language model is
-// worse at than a for-loop. So the analysis is deterministic and always
-// runs; the model layer (lib/insights/read.ts) only handles the part it's
-// genuinely better at — reading a PDF or a photo of a paper invoice.
+// That is arithmetic, so it is done with arithmetic, and it always runs.
 
 export type Severity = "critical" | "warning" | "info";
 
@@ -54,7 +50,7 @@ function marginPct(cost: number, retail: number): number {
 
 // Retail price that restores a target margin at the new cost, rounded to a
 // price a store would actually put on a shelf.
-function priceForMargin(cost: number, targetMarginPct: number): number {
+export function priceForMargin(cost: number, targetMarginPct: number): number {
   if (targetMarginPct >= 100) return cost;
   const raw = cost / (1 - targetMarginPct / 100);
   // Round up to the next 9-cent ending — the convention almost every
