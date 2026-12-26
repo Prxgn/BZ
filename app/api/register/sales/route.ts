@@ -19,8 +19,6 @@ export async function POST(request: Request) {
   if (!session) return response;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const result = await saveSale(session.storeId, await whoIs(session), body);
-  // `repriced` tells the till its deals are stale, so it fetches them
-  // again instead of offering "Try again" on a total that is wrong.
-  if (!result.ok) return NextResponse.json({ error: result.error, needsPin: result.needsPin ?? null, repriced: result.repriced ?? false }, { status: result.status });
+  if (!result.ok) return NextResponse.json({ error: result.error, needsPin: result.needsPin ?? null }, { status: result.status });
   return NextResponse.json({ sale: result.sale, repeat: result.repeat });
 }

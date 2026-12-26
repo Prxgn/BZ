@@ -142,17 +142,6 @@ one already on file, so it is not a second way to change a price. How a
 till is set up (print every receipt, number pad off) lives in that
 device's localStorage, not on the store.
 
-**Deals** ("2 for $5", "buy 2 get 1 free") are the owner's prices, not
-discounts. `lib/register/deals.ts` (pure, like the cart) works them out
-from what is on the sale; `applyDeals` rewrites `dealCents` on every line
-each time, so a figure sent by a browser counts for nothing. `saveSale`
-prices with the store's own deals and the sale's own day, and stores what
-a deal took off in `dealDiscount`, apart from `discount` — a deal never
-counts toward what a clerk may give. The till sends `expectCents`; if a
-deal changed under it the sale is refused (`repriced`) rather than stored
-at a total nobody was charged. `/api/register/deals` asks for the owner
-on every verb, and one item cannot be on two running deals.
-
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

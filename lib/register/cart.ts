@@ -41,17 +41,7 @@ export interface CartLine {
   /** Rung without its tax, for this sale only: a customer who is exempt.
       The department still says what it would have been taxed as. */
   noTax?: boolean;
-  /** Taken off this line by a deal ("2 for $5"), in cents. Worked out
-      from the store's deals by applyDeals (lib/register/deals), never
-      typed: it is rewritten every time the sale is priced. */
-  dealCents?: number;
-  /** The deal that took it off, as it prints on the receipt. */
-  dealName?: string;
 }
-
-/** The fields the money on a line is worked from. The optional ones read
-    as "none" when left out, so a bare quantity and price is a line. */
-type Priced = Pick<CartLine, "qty" | "unitCents"> & Partial<Pick<CartLine, "discountCents" | "dealCents" | "negative" | "refund">>;
 
 export interface Rates {
   /** Percent, e.g. 6 for 6%. */
@@ -63,12 +53,8 @@ export interface Totals {
   subtotalCents: number;
   taxCents: number;
   totalCents: number;
-  /** Everything a cashier took off in discounts. Already inside the subtotal. */
+  /** Everything taken off in discounts. Already inside the subtotal. */
   discountCents: number;
-  /** Everything the store's deals took off. Also inside the subtotal, and
-      kept apart from discounts: a deal is the owner's price, a discount
-      is the cashier's decision, and only one of them is audited. */
-  dealCents: number;
 }
 
 export type TenderKind = "cash" | "card" | "ebt" | "check";
@@ -98,33 +84,18 @@ export function grossCents(l: Pick<CartLine, "qty" | "unitCents">): number {
   return Math.round(l.qty * l.unitCents);
 }
 
-/** What a deal took off a line. Only ever off something being sold: a
-    return gives back what was paid (its own discount carries that), and a
-    paidout is not merchandise. Never more than the line. */
-export function lineDealCents(l: Priced): number {
-  if (l.negative || l.refund) return 0;
-  return Math.min(Math.max(Math.round(l.dealCents ?? 0), 0), grossCents(l));
-}
-
-/** What a line comes to at the store's own price for it: the shelf price,
-    less any deal. This is what a cashier's discount is a discount ON. */
-export function afterDealCents(l: Priced): number {
-  return grossCents(l) - lineDealCents(l);
-}
-
 /** The discount actually on a line: never negative, never more than the
     line. A discount bigger than the thing discounted would be the store
-    paying the customer to take it. Held to what is left after a deal, so
-    a deal and a discount together still cannot go past nothing. */
-export function lineDiscountCents(l: Priced): number {
-  return Math.min(Math.max(Math.round(l.discountCents ?? 0), 0), afterDealCents(l));
+    paying the customer to take it. */
+export function lineDiscountCents(l: Pick<CartLine, "qty" | "unitCents" | "discountCents">): number {
+  return Math.min(Math.max(Math.round(l.discountCents ?? 0), 0), grossCents(l));
 }
 
-/** One line, signed and net of its deal and its discount. A paidout
-    department comes off the sale; a return comes off it too; a return OF
-    a paidout goes back on, which is the same rule applied twice. */
-export function lineCents(l: Priced): number {
-  const v = afterDealCents(l) - lineDiscountCents(l);
+/** One line, signed and net of its discount. A paidout department comes
+    off the sale; a return comes off it too; a return OF a paidout goes
+    back on, which is the same rule applied twice. */
+export function lineCents(l: Pick<CartLine, "qty" | "unitCents" | "negative" | "discountCents" | "refund">): number {
+  const v = grossCents(l) - lineDiscountCents(l);
   return Boolean(l.negative) !== Boolean(l.refund) ? -v : v;
 }
 
@@ -162,18 +133,13 @@ export function cartTotals(lines: readonly CartLine[], rates: Rates, inclusive: 
   const byClass: Record<TaxClass, number> = { STANDARD: 0, FOOD: 0, FUEL: 0, EXEMPT: 0 };
   let subtotalCents = 0;
   let discountCents = 0;
-  let dealCents = 0;
   for (const l of lines) {
     // Net of the discount, so tax is charged on what was actually paid —
     // ten percent off a taxed item is ten percent off its tax as well.
     const c = lineCents(l);
     subtotalCents += c;
     byClass[taxedAs(l)] += c;
-    // Given, not given back. A return carries a "discount" only so that
-    // what goes back is what was paid; counting that as a discount given
-    // would put every returned deal on the cashier's discount total.
-    if (!l.refund) discountCents += lineDiscountCents(l);
-    dealCents += lineDealCents(l);
+    discountCents += lineDiscountCents(l);
   }
   let taxCents = 0;
   for (const cls of Object.keys(byClass) as TaxClass[]) {
@@ -182,7 +148,7 @@ export function cartTotals(lines: readonly CartLine[], rates: Rates, inclusive: 
     const gross = byClass[cls];
     taxCents += inclusive ? gross - Math.round(gross / (1 + rate / 100)) : Math.round((gross * rate) / 100);
   }
-  return { subtotalCents, taxCents, totalCents: inclusive ? subtotalCents : subtotalCents + taxCents, discountCents, dealCents };
+  return { subtotalCents, taxCents, totalCents: inclusive ? subtotalCents : subtotalCents + taxCents, discountCents };
 }
 
 /* ---------------------------------------------------------
@@ -208,13 +174,11 @@ export function discountable(l: Pick<CartLine, "qty" | "unitCents" | "negative" 
  * whole-sale discount, not a stack of them.
  */
 export function spreadDiscount<T extends CartLine>(lines: readonly T[], amountCents: number): T[] {
-  // Shared over what each line comes to AFTER its deal: ten percent off a
-  // sale with a "2 for $5" on it is ten percent of the five dollars.
   const eligible = lines.filter(discountable);
-  const base = eligible.reduce((s, l) => s + afterDealCents(l), 0);
+  const base = eligible.reduce((s, l) => s + grossCents(l), 0);
   const amount = Math.min(Math.max(Math.round(amountCents), 0), base);
   if (base === 0) return lines.map((l) => ({ ...l }));
-  const exact = eligible.map((l) => (afterDealCents(l) * amount) / base);
+  const exact = eligible.map((l) => (grossCents(l) * amount) / base);
   const share = exact.map(Math.floor);
   let left = amount - share.reduce((s, x) => s + x, 0);
   // Largest remainder first; ties to the earlier line so it is stable.
@@ -230,7 +194,7 @@ export function spreadDiscount<T extends CartLine>(lines: readonly T[], amountCe
 
 /** A percentage off the whole sale. */
 export function percentOff<T extends CartLine>(lines: readonly T[], pct: number): T[] {
-  const base = lines.filter(discountable).reduce((s, l) => s + afterDealCents(l), 0);
+  const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
   return spreadDiscount(lines, Math.round((base * Math.min(Math.max(pct, 0), 100)) / 100));
 }
 
@@ -250,10 +214,7 @@ export const CLERK_DISCOUNT_PCT = 20;
  */
 export function needsManager(lines: readonly CartLine[], rates?: Rates): "return" | "discount" | "notax" | null {
   if (lines.some((l) => l.refund)) return "return";
-  // A deal is the owner's price, not the cashier's gift: it is not counted
-  // against what a clerk may give, and the limit is a share of what the
-  // sale comes to after it.
-  const base = lines.filter(discountable).reduce((s, l) => s + afterDealCents(l), 0);
+  const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
   const off = lines.reduce((s, l) => s + lineDiscountCents(l), 0);
   // Compared in whole cents on both sides, so 20% of an odd total does not
   // fall the wrong side of a rounding.
