@@ -94,6 +94,9 @@ export interface ReportInput {
   tenders: { kind: string; amount: number }[];
   events: { cashier: string; kind: string; count: number; amount: number }[];
   previous: { count: number; subtotal: number };
+  /** Lines rung on a price level, grouped by level and by who rang them.
+      `under` is how far below the shelf prices they came to, in dollars. */
+  levels?: { level: string; cashier: string; sales: number; amount: number; under: number }[];
 }
 
 export interface SalesReport {
@@ -126,6 +129,10 @@ export interface SalesReport {
   items: { key: string; description: string; byDepartment: boolean; qty: number; cents: number }[];
   cashiers: { cashier: string; sales: number; salesCents: number; discountCents: number; refunds: number; refundCents: number; voids: number; voidCents: number; noSales: number }[];
   tenders: { cash: number; card: number; ebt: number; check: number; account: number; gift: number };
+  /** What went out on each price level: how many sales, what the lines it
+      priced came to, how far under the shelf prices that was, and who
+      rang them. Empty in a store that has none. */
+  levels: { name: string; sales: number; cents: number; underCents: number; cashiers: { cashier: string; sales: number; underCents: number }[] }[];
 }
 
 /** How many of the best sellers the report carries, by each measure. */
@@ -209,6 +216,21 @@ export function shapeReport(input: ReportInput): SalesReport {
   const tenders = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0 };
   for (const t of input.tenders) if (t.kind in tenders) tenders[t.kind as keyof typeof tenders] += toCents(t.amount);
 
+  /* One row per level, the dearest first: the level that took the most
+     off is the one to look at. Under each, who rang it. */
+  const byLevel = new Map<string, SalesReport["levels"][number]>();
+  for (const g of input.levels ?? []) {
+    if (!g.level) continue;
+    let l = byLevel.get(g.level);
+    if (!l) byLevel.set(g.level, (l = { name: g.level, sales: 0, cents: 0, underCents: 0, cashiers: [] }));
+    l.sales += g.sales;
+    l.cents += toCents(g.amount);
+    l.underCents += toCents(g.under);
+    l.cashiers.push({ cashier: g.cashier || "(nobody)", sales: g.sales, underCents: toCents(g.under) });
+  }
+  const levels = [...byLevel.values()].sort((a, b) => b.underCents - a.underCents || a.name.localeCompare(b.name));
+  for (const l of levels) l.cashiers.sort((a, b) => b.underCents - a.underCents || a.cashier.localeCompare(b.cashier));
+
   const before = previousRange(input.from, input.to);
   const beforeCents = toCents(input.previous.subtotal);
   return {
@@ -248,5 +270,6 @@ export function shapeReport(input: ReportInput): SalesReport {
     items,
     cashiers,
     tenders,
+    levels,
   };
 }

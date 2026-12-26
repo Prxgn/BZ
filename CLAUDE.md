@@ -247,7 +247,9 @@ than ringing it at some other price. A held line is parked at its
 would come back cheap and be rung with no manager asked. A level price
 writes **nothing** to `PriceChange` — that is the shelf price's history,
 and an invoice's cost change waits on being its item's newest row there.
-`/api/register/levels` asks for the owner on every verb.
+`/api/register/levels` asks for the owner on every verb. The sales report
+says what each level took off the shelf prices and who rang it — the one
+place that money-off can be audited.
 
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
