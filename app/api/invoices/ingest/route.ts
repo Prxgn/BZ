@@ -4,14 +4,10 @@ import { gtin } from "@/lib/pricebook/upc";
 import { requireSession } from "@/lib/auth/require";
 import { parseInvoice, type ParsedInvoice } from "@/lib/invoices/parse";
 import { analyzeInvoice, summarize } from "@/lib/insights/analyze";
-import { isConfigured, readDocument } from "@/lib/insights/read";
 
-// Two ways in, one destination:
-//   - text/csv, application/json  → deterministic parser (no API key needed)
-//   - application/pdf, image/*    → model reads it, then the same analysis
-//
-// Whichever route the document takes, the numbers land in the same shape and
-// go through the same deterministic analysis before a person sees them.
+// For a vendor's own file: CSV or JSON, read by the parser. A PDF or a photo
+// is read in the browser by lib/invoices/scan/reader.js and recorded
+// through POST /api/invoices, so no document ever comes to the server.
 export async function POST(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
@@ -27,54 +23,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That file is too large (12 MB limit)" }, { status: 413 });
   }
 
-  const needsReader = contentType === "application/pdf" || contentType.startsWith("image/");
-
-  let parsed: ParsedInvoice;
-  let unreadable: string[] = [];
-  let readBy: string | null = null;
-
-  if (needsReader) {
-    if (!isConfigured()) {
-      return NextResponse.json(
-        {
-          error: "Reading PDFs and photos isn't switched on yet",
-          detail:
-            "It needs an ANTHROPIC_API_KEY set on the server. CSV and JSON invoices work without one.",
-          needsApiKey: true,
-        },
-        { status: 503 }
-      );
-    }
-    const bytes = Buffer.from(await request.arrayBuffer());
-    if (bytes.byteLength > MAX_BYTES) {
-      return NextResponse.json({ error: "That file is too large (12 MB limit)" }, { status: 413 });
-    }
-    try {
-      const result = await readDocument(bytes.toString("base64"), contentType);
-      parsed = result.invoice;
-      unreadable = result.unreadable;
-      readBy = result.model;
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : "Could not read that document" },
-        { status: 422 }
-      );
-    }
-  } else {
-    const payload = await request.text();
-    if (payload.length > MAX_BYTES) {
-      return NextResponse.json({ error: "That file is too large (12 MB limit)" }, { status: 413 });
-    }
-    try {
-      parsed = parseInvoice(payload);
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : "Could not read that invoice" },
-        { status: 422 }
-      );
-    }
+  if (contentType === "application/pdf" || contentType.startsWith("image/")) {
+    return NextResponse.json({ error: "Photos and PDFs are read on the Invoices screen. Send a CSV or JSON file here." }, { status: 415 });
   }
 
+  let parsed: ParsedInvoice;
+  const payload = await request.text();
+  if (payload.length > MAX_BYTES) {
+    return NextResponse.json({ error: "That file is too large (12 MB limit)" }, { status: 413 });
+  }
+  try {
+    parsed = parseInvoice(payload);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Could not read that invoice" },
+      { status: 422 }
+    );
+  }
   /* --- Match against the price book -------------------------------------
 
      On the canonical barcode, not on the string the vendor sent. The same
@@ -148,8 +113,6 @@ export async function POST(request: Request) {
       lines: enriched,
       summary,
       findings,
-      unreadable,
-      readBy,
     });
   }
 

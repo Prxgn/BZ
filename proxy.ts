@@ -27,10 +27,15 @@ export function proxy(request: NextRequest) {
   // img-src are pinned to 'self' so CSS cannot be used to exfiltrate either.
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV === "development";
+  // The invoice reader is compiled code, which a policy like this refuses to
+  // start. The permission goes on the reader's own files, because a worker
+  // follows the policy its script was served with. The pages holding the
+  // session stay exactly as strict as they were.
+  const isReader = request.nextUrl.pathname.startsWith("/invoice-reader/");
 
   const csp = `
     default-src 'self';
-    script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""};
+    script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}${isReader ? " 'wasm-unsafe-eval'" : ""};
     style-src 'self' 'unsafe-inline';
     img-src 'self' blob: data:;
     font-src 'self' data:;
