@@ -195,6 +195,25 @@ limit, its statement and taking a payment back are
 `/api/register/accounts/manage`, owner on every verb. On the close-out,
 money paid on accounts is *said* (`skipped`), not put on the cash line.
 
+**Gift cards** (`Gift cards`) are the opposite: the store holding a
+customer's money. A card is a `GiftCard`, found only by its whole number
+(`cardCode` — never a search, or a till becomes a way to find one to
+spend); what it holds is the sum of its `GiftCardEntry` rows — LOAD and
+REDEEM, voided ones counting for nothing — and is never stored as a
+figure. `"gift"` is a tender like any other, one card a sale. A REDEEM is
+written in exactly one place, `saveSale`, inside the sale's transaction
+and behind the store's lock, where what the card holds is read *then*, so
+two tills cannot spend the same money; voiding the sale puts it back in
+the same transaction. A load (`loadCard`) carries a till-chosen id, is
+paid by cash, card or check only, and cash is filed against the cashier's
+own open shift — `expectedDrawerCents` counts it. Money put on a card is
+**not a sale**: it is in no sales figure, and on the close-out it is
+*said* (`skipped`), like payments on account. `lib/register/giftcards.ts`
+is the pure half; `giftBooks.ts` holds the sums. The list of cards, a
+card's history, taking a load back (only while it is still on the card)
+and turning a card off are `/api/register/giftcards/manage`, owner on
+every verb.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

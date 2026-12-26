@@ -38,6 +38,8 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   await prisma.$transaction([
     prisma.registerSale.update({ where: { id: sale.id }, data: { status: "VOID", voidedAt, voidedBy } }),
     prisma.accountEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
+    // And what a gift card paid toward it goes back on the card, the same way.
+    prisma.giftCardEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
   ]);
   return NextResponse.json({ ok: true, number: sale.number });
 }

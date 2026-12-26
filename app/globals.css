@@ -4640,6 +4640,19 @@ select.reg-text{appearance:auto;}
 .reg-slipacct p{margin:2px 0;}
 .reg-slipsign{margin-top:26px !important;border-top:1px solid currentColor;padding-top:2px;}
 @media print{.reg-accts .reg-acctback,.reg-accts .reg-acctpay,.reg-accts .reg-clockadd{display:none !important;}}
+
+/* Gift cards. The same furniture as house accounts; what is its own is
+   the card number box beside its button, and the figure a card holds. */
+.reg-giftfind{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch;max-width:520px;}
+.reg-giftfind .reg-text{font-size:20px;letter-spacing:.04em;min-width:0;}
+.reg-giftheld{margin:12px 0 4px;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;}
+.reg-giftheld span{font-size:14px;font-weight:400;color:var(--r-mute);}
+.reg-giftsays{display:grid;gap:8px;margin-top:6px;}
+/* minmax(0,…): a grid column is otherwise as wide as its widest button,
+   and four dollar amounts side by side push the box off a phone. */
+.reg-gifts .reg-acctpay{grid-template-columns:minmax(0,1fr);}
+.reg-giftquick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
+@media (max-width:520px){.reg-giftfind{grid-template-columns:1fr;}.reg-giftquick{grid-template-columns:repeat(2,minmax(0,1fr));}}
 .reg-clockdec{font-style:normal;font-family:var(--mono);color:var(--r-soft);}
 .reg-clockover{font-style:normal;color:var(--r-neg);}
 .reg-clocktable{min-width:520px;}

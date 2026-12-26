@@ -31,6 +31,8 @@ import {
 import { applyDeals } from "./deals";
 import { chargeProblem, type PayKind } from "./accounts";
 import { owedCentsOf, paymentsTaken } from "./accountBooks";
+import { cardCode, cardTail, redeemProblem, type LoadKind } from "./giftcards";
+import { giftBalanceOf, giftLoadsTaken } from "./giftBooks";
 import { dealsFor } from "./dealAdmin";
 
 /**
@@ -54,7 +56,7 @@ const MAX_UNIT_CENTS = 10_000_00; // $10,000 on one line is a typo or a scanner 
 const MAX_QTY = 999;
 const MAX_LINES = 200;
 const MAX_MOVE_CENTS = 100_000_00;
-const KINDS: TenderKind[] = ["cash", "card", "ebt", "check", "account"];
+const KINDS: TenderKind[] = ["cash", "card", "ebt", "check", "account", "gift"];
 export const EVENT_KINDS = ["NO_SALE", "DROP", "PAY_OUT", "PAY_IN"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -115,13 +117,14 @@ export async function currentShift(storeId: string, userId: string) {
 
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift, deals, houseAccounts] = await Promise.all([
+  const [store, departments, quick, shift, deals, houseAccounts, giftCards] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
     currentShift(storeId, userId),
     dealsFor(storeId),
     prisma.houseAccount.count({ where: { storeId, active: true } }),
+    prisma.giftCard.count({ where: { storeId } }),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -145,6 +148,9 @@ export async function bootFor(storeId: string, userId: string) {
     /* How many customers have an open account. A store with none never
        sees "On account" among the ways to pay. */
     houseAccounts,
+    /* How many gift cards the store has sold. A store that has sold none
+       never sees "Gift card" among the ways to pay. */
+    giftCards,
   };
 }
 
@@ -309,11 +315,13 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 }
 
 export type SaleResult =
-  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number } }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax"; repriced?: true; accountRefused?: true };
+  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } }; repeat: boolean }
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax"; repriced?: true; accountRefused?: true; giftRefused?: true };
 
 /** A charge the account would not take, thrown out of the sale's transaction so nothing of the sale is kept. */
 class AccountRefusal extends Error {}
+/** The same for a gift card that does not hold what the till took from it. */
+class GiftRefusal extends Error {}
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
 
@@ -498,6 +506,20 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   }
   let owedAfter = 0;
 
+  /* Part of this sale is being paid with a gift card. The till says which
+     card, by the number on it; that it is this store's is proved here, and
+     whether it holds enough is decided inside the transaction below,
+     behind the store's lock — two tills spending one card at once would
+     otherwise each be told the money was there. */
+  const giftCents = settled.filter((t) => t.kind === "gift").reduce((s, t) => s + t.amountCents, 0);
+  let gift: { id: string; code: string; active: boolean } | null = null;
+  if (giftCents > 0) {
+    const code = cardCode(body?.giftCode);
+    gift = code ? await prisma.giftCard.findUnique({ where: { storeId_code: { storeId, code } }, select: { id: true, code: true, active: true } }) : null;
+    if (!gift) return { ok: false, status: 400, error: "Scan the gift card again: that number isn't one of this store's.", giftRefused: true };
+  }
+  let giftLeft = 0;
+
   // The shift is whichever one this cashier has open — looked up, never
   // taken from the browser, so a sale cannot be filed against somebody
   // else's drawer.
@@ -513,6 +535,12 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
         const why = chargeProblem({ name: account.name, active: account.active, limitCents: toCents(account.limit), owedCents: owed }, onAccountCents);
         if (why) throw new AccountRefusal(why);
         owedAfter = owed + onAccountCents;
+      }
+      if (gift) {
+        const held = await giftBalanceOf(tx, storeId, gift.id);
+        const why = redeemProblem({ active: gift.active, balanceCents: held }, giftCents);
+        if (why) throw new GiftRefusal(why);
+        giftLeft = held - giftCents;
       }
       const made = await tx.registerSale.create({
         data: {
@@ -561,6 +589,13 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           data: { storeId, accountId: account.id, date, kind: "CHARGE", amount: toDollars(onAccountCents), saleId: id, userId: who.userId, cashier: who.cashier, shiftId: shift?.id ?? null },
         });
       }
+      // What came off the card is written with the sale or not at all: a
+      // sale on file that no card paid for is the goods given away.
+      if (gift) {
+        await tx.giftCardEntry.create({
+          data: { storeId, cardId: gift.id, date, kind: "REDEEM", amount: toDollars(giftCents), saleId: id, userId: who.userId, cashier: who.cashier, shiftId: shift?.id ?? null },
+        });
+      }
       return made;
     });
     return {
@@ -577,10 +612,12 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
         dealCents: totals.dealCents,
         changeCents: change,
         ...(account ? { account: { name: account.name, chargedCents: onAccountCents, owedCents: owedAfter } } : {}),
+        ...(gift ? { gift: { tail: cardTail(gift.code), usedCents: giftCents, leftCents: giftLeft } } : {}),
       },
     };
   } catch (e) {
     if (e instanceof AccountRefusal) return { ok: false, status: 409, error: e.message, accountRefused: true };
+    if (e instanceof GiftRefusal) return { ok: false, status: 409, error: e.message, giftRefused: true };
     // The same id arriving twice at the same instant: the second insert
     // loses the race on the primary key. It is the same sale.
     const again = await prisma.registerSale.findUnique({ where: { id } });
@@ -702,6 +739,9 @@ export interface Summary {
   /** Payments customers made on their accounts, by how they paid. Not
       sales — the sale was counted the day it was charged. */
   onAccount: Record<PayKind, number>;
+  /** Money put on gift cards, by how it was paid. Not sales either — the
+      sale is counted the day the card is spent. */
+  giftLoads: Record<LoadKind, number>;
   moves: { kind: string; cents: number; note: string; cashier: string; at: string }[];
 }
 export type DaySummary = Summary & { date: string };
@@ -713,11 +753,11 @@ type DeptNamed = { id: string; name: string; code: string; sortOrder: number; ta
 /** The figures a register's own report prints. Voids are counted and kept
     out of every money figure. Used for a day and for a shift alike, so the
     two cannot add the same sales up differently. */
-function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[], onAccount: Record<PayKind, number>): Summary {
+function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[], onAccount: Record<PayKind, number>, giftLoads: Record<LoadKind, number>): Summary {
   const done = sales.filter((s) => s.status === "DONE");
   const voided = sales.filter((s) => s.status !== "DONE");
   const byDept = new Map<string, number>();
-  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0, account: 0 };
+  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0 };
   const named = new Map(departments.map((d) => [d.id, d]));
   let refunds = 0;
   let refundCents = 0;
@@ -772,6 +812,7 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
     ).map(({ departmentId, name, code, cents }) => ({ departmentId, name, code, cents })),
     tenders,
     onAccount,
+    giftLoads,
     moves: events
       .filter((e) => e.kind !== "NO_SALE")
       .map((e) => ({ kind: e.kind, cents: toCents(e.amount), note: e.note, cashier: e.cashier, at: e.createdAt.toISOString() })),
@@ -780,26 +821,28 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
 
 /** The day so far, the way a register's own report reads. */
 export async function daySummary(storeId: string, date: string): Promise<DaySummary> {
-  const [sales, events, departments, onAccount] = await Promise.all([
+  const [sales, events, departments, onAccount, giftLoads] = await Promise.all([
     prisma.registerSale.findMany({ where: { storeId, date }, include: { lines: true, tenders: true } }),
     prisma.registerEvent.findMany({ where: { storeId, date } }),
     prisma.department.findMany({ where: { storeId } }),
     paymentsTaken(storeId, { date }),
+    giftLoadsTaken(storeId, { date }),
   ]);
-  return { date, ...summarize(sales, events, departments, onAccount) };
+  return { date, ...summarize(sales, events, departments, onAccount, giftLoads) };
 }
 
 /** One shift: its sales, its drawer moves, and what the drawer should hold. */
 export async function shiftReport(storeId: string, userId: string) {
   const shift = await currentShift(storeId, userId);
   if (!shift) return null;
-  const [sales, events, departments, onAccount] = await Promise.all([
+  const [sales, events, departments, onAccount, giftLoads] = await Promise.all([
     prisma.registerSale.findMany({ where: { storeId, shiftId: shift.id }, include: { lines: true, tenders: true } }),
     prisma.registerEvent.findMany({ where: { storeId, shiftId: shift.id } }),
     prisma.department.findMany({ where: { storeId } }),
     paymentsTaken(storeId, { shiftId: shift.id }),
+    giftLoadsTaken(storeId, { shiftId: shift.id }),
   ]);
-  const s = summarize(sales, events, departments, onAccount);
+  const s = summarize(sales, events, departments, onAccount, giftLoads);
   const expectedCents = expectedDrawerCents({
     openingCents: toCents(shift.openingCash),
     cashSalesCents: s.tenders.cash,
@@ -809,6 +852,8 @@ export async function shiftReport(storeId: string, userId: string) {
     // Cash paid on an account went into this drawer. Left out, an honest
     // drawer counts over by exactly what the customer paid.
     onAccountCashCents: s.onAccount.cash,
+    // The same for cash that bought a gift card.
+    giftCashCents: s.giftLoads.cash,
   });
   return { shift: { id: shift.id, date: shift.date, cashier: shift.cashier, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() }, ...s, expectedCents };
 }
@@ -932,6 +977,8 @@ export async function applyToCloseOut(storeId: string, date: string) {
     // Sold, and not paid for yet: it belongs with how the day was paid,
     // or the sheet reads short by every sale that went on a tab.
     [day.tenders.account, /house|on account|receivable|\btabs?\b/i, undefined, "House accounts"],
+    // Paid for on the day the card was sold, and spent today.
+    [day.tenders.gift, /gift/i, undefined, "Gift cards"],
   ] as const) {
     if (cents === 0) continue;
     const line = moneyLine("MONEY_IN", re, not);
@@ -942,6 +989,9 @@ export async function applyToCloseOut(storeId: string, date: string) {
      line that means that, and putting it on Cash would make today look
      like it sold more than it did — so it is said, not written. */
   if (day.onAccount.cash + day.onAccount.card + day.onAccount.check > 0) skipped.push("Payments on account");
+  // The same for money put on gift cards: it is owed to whoever holds
+  // the card until it is spent, and is not today's sales.
+  if (day.giftLoads.cash + day.giftLoads.card + day.giftLoads.check > 0) skipped.push("Gift cards sold");
   if (day.payOutCents > 0) {
     const line = moneyLine("PAYOUT", /expense/i) ?? moneyLine("PAYOUT", /pay ?out|paid/i);
     if (line) await set(line.id, line.name, day.payOutCents);

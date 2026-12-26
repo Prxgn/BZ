@@ -125,7 +125,7 @@ export interface SalesReport {
   departments: { name: string; code: string; cents: number }[];
   items: { key: string; description: string; byDepartment: boolean; qty: number; cents: number }[];
   cashiers: { cashier: string; sales: number; salesCents: number; discountCents: number; refunds: number; refundCents: number; voids: number; voidCents: number; noSales: number }[];
-  tenders: { cash: number; card: number; ebt: number; check: number; account: number };
+  tenders: { cash: number; card: number; ebt: number; check: number; account: number; gift: number };
 }
 
 /** How many of the best sellers the report carries, by each measure. */
@@ -206,7 +206,7 @@ export function shapeReport(input: ReportInput): SalesReport {
   for (const e of input.events) if (e.kind === "NO_SALE") person(e.cashier).noSales += e.count;
   const cashiers = [...people.values()].sort((a, b) => b.salesCents - a.salesCents || a.cashier.localeCompare(b.cashier));
 
-  const tenders = { cash: 0, card: 0, ebt: 0, check: 0, account: 0 };
+  const tenders = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0 };
   for (const t of input.tenders) if (t.kind in tenders) tenders[t.kind as keyof typeof tenders] += toCents(t.amount);
 
   const before = previousRange(input.from, input.to);

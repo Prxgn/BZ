@@ -35,6 +35,7 @@ import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNa
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
 import { MAX_ACCOUNT_CENTS, PAY_KINDS, accountName, availableCents, balanceCents, chargeProblem, limitCentsOf, paymentProblem, statement } from "../lib/register/accounts";
 import { PIN_LOCK_MINUTES, PIN_TRIES, STALE_HOURS, actionsFor, breakMinutes, decimalHours, hoursText, isStale, normalizeEmployeePin, overlaps, punchProblem, stateOf, timesheet, workedMinutes, type Break, type Punch, type SheetEntry } from "../lib/register/timeclock";
 import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
@@ -9837,7 +9838,7 @@ section("The register");
      of the drawer; the pay outs go on their own line. Leave that out and
      the day shows cash the drawer does not have. */
   eq("cash on the close-out is net of what was paid out of the drawer", /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(srv), true);
-  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments, onAccount\)/g) ?? []).length, 2);
+  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments, onAccount, giftLoads\)/g) ?? []).length, 2);
 
   /* The screen. */
   const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
@@ -10250,7 +10251,7 @@ section("The register: sales reports");
     { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
   ]);
   eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
-  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0 });
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0, gift: 0 });
   eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
   /* "Up 100%" from nothing reads like good news and means nothing. */
   eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
@@ -10566,7 +10567,7 @@ section("The register: house accounts");
   eq("a refused charge stores nothing, and the till is told why", /if \(e instanceof AccountRefusal\) return \{ ok: false, status: 409, error: e\.message, accountRefused: true \};/.test(sale), true);
   eq("one sale is owed once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "AccountEntry_storeId_saleId_key" ON "AccountEntry"\("storeId", "saleId"\);/.test(sql), true);
   /* Billed for goods that went back on the shelf. */
-  eq("voiding a sale stops it being owed, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),\s*prisma\.accountEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),\s*\]\);/.test(voidRoute), true);
+  eq("voiding a sale stops it being owed, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),\s*prisma\.accountEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),[^;]*\]\);/.test(voidRoute), true);
 
   const pay = fn(admin, "takePayment");
   eq("a payment is for one of this store's accounts", /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \}/.test(pay), true);
@@ -10617,4 +10618,178 @@ section("The register: house accounts");
   eq("the accounts migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
   eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!HouseAccount|AccountEntry)/.test(sql), false);
   eq("a store's accounts are unique by store first", /"HouseAccount_storeId_name_key" ON "HouseAccount"\("storeId", "name"\)/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: gift cards.
+
+   A customer pays now and spends later. That is the store holding
+   somebody's money, so what matters is what cannot happen: a card spent
+   for more than it holds, a card spent twice by two tills, money put on
+   a card that no drawer expects, a voided sale that keeps the card's
+   money, one store's cards spending in another, a clerk reading the list
+   of every card number.
+--------------------------------------------------------- */
+section("The register: gift cards");
+
+{
+  const E = (kind: "LOAD" | "REDEEM", cents: number, voided = false) => ({ kind, cents, voided });
+
+  /* ---- What a card holds. ---- */
+
+  eq("a card holds what was put on it less what was spent", giftBalanceCents([E("LOAD", 2500), E("REDEEM", 1000), E("LOAD", 2000), E("REDEEM", 500)]), 3000);
+  eq("a load or a spend that was taken back counts for nothing", giftBalanceCents([E("LOAD", 2500), E("LOAD", 5000, true), E("REDEEM", 1000, true)]), 2500);
+  eq("a card nothing happened to holds nothing", giftBalanceCents([]), 0);
+
+  /* ---- The number on the card. ---- */
+
+  eq("the same card typed four ways is one card", ["7000 1234", "7000-1234", "70001234", " 7000.1234 "].map(cardCode), ["70001234", "70001234", "70001234", "70001234"]);
+  eq("letters are kept, as capitals", cardCode("gift-ab12"), "GIFTAB12");
+  /* Three digits is a thousand guesses, and one of them is somebody's card. */
+  eq("too short or too long is not a card number", [cardCode("123"), cardCode("1 2 3"), cardCode("1".repeat(25)), cardCode(""), cardCode(null), cardCode({})], ["", "", "", "", "", ""]);
+  eq("a receipt names a card by its last four only", [cardTail("70001234"), cardTail("70001234").includes("7000")], ["••1234", false]);
+
+  /* ---- Putting money on. ---- */
+
+  const fresh = { active: true, balanceCents: 0 };
+  eq("an ordinary load is fine", [loadProblem(fresh, 2500), loadProblem(fresh, MIN_LOAD_CENTS), loadProblem(fresh, MAX_LOAD_CENTS)], [null, null, null]);
+  eq("nothing, less than the least, or not a number is not a load", [0, -500, 99, NaN, Infinity].map((c) => typeof loadProblem(fresh, c)), ["string", "string", "string", "string", "string"]);
+  /* A slipped digit: $250.00 keyed as $2,500.00. */
+  eq("one load has a most", typeof loadProblem(fresh, MAX_LOAD_CENTS + 1), "string");
+  eq("and so does a card", [loadProblem({ active: true, balanceCents: MAX_CARD_CENTS - 1000 }, 1000), typeof loadProblem({ active: true, balanceCents: MAX_CARD_CENTS - 1000 }, 1001)], [null, "string"]);
+  eq("nothing goes on a card that is turned off", typeof loadProblem({ active: false, balanceCents: 500 }, 1000), "string");
+
+  /* ---- Spending. ---- */
+
+  const held = { active: true, balanceCents: 3500 };
+  eq("a card covers up to what it holds", [redeemProblem(held, 1000), redeemProblem(held, 3500)], [null, null]);
+  eq("and not a cent more", [typeof redeemProblem(held, 3501), /35\.00/.test(redeemProblem(held, 5000) ?? "")], ["string", true]);
+  eq("an empty card, or one below nothing, spends nothing", [typeof redeemProblem({ active: true, balanceCents: 0 }, 1), typeof redeemProblem({ active: true, balanceCents: -200 }, 1)], ["string", "string"]);
+  eq("a card that is turned off spends nothing, whatever it holds", typeof redeemProblem({ active: false, balanceCents: 5000 }, 100), "string");
+  eq("nothing, or not a number, is not a spend", [0, -1, NaN].map((c) => typeof redeemProblem(held, c)), ["string", "string", "string"]);
+
+  /* ---- Taking a load back. ---- */
+
+  eq("a load still on the card can be taken back", [unloadProblem(2500, 2500), unloadProblem(4000, 2500)], [null, null]);
+  /* Otherwise the card is left below nothing, and the till owes the shelf. */
+  eq("one that has been partly spent cannot", typeof unloadProblem(1500, 2500), "string");
+
+  eq("an amount is read the way it is typed", [giftCentsOf("25"), giftCentsOf("$1,000.50"), giftCentsOf(10.1), giftCentsOf(""), giftCentsOf("abc"), giftCentsOf("0"), giftCentsOf("-5")], [2500, 100050, 1010, null, null, null, null]);
+
+  const H = (at: string, kind: "LOAD" | "REDEEM", cents: number, voided = false) => ({ at, kind, cents, voided });
+  eq("a card's history runs oldest first, each line with what it held after",
+     giftHistory([H("2026-12-03T10:00:00Z", "REDEEM", 1000), H("2026-12-01T10:00:00Z", "LOAD", 2500), H("2026-12-02T10:00:00Z", "LOAD", 5000, true)]).map((r) => [r.entry.kind, r.balanceCents]),
+     [["LOAD", 2500], ["LOAD", 2500], ["REDEEM", 1500]]);
+
+  /* ---- The till's arithmetic. ---- */
+
+  /* A card is not cash: it must never be what change is made from. */
+  eq("a gift card pays its face toward the sale, and cash the rest", settle(4500, [{ kind: "cash", cents: 2000 }, { kind: "gift", cents: 3000 }]), [{ kind: "gift", amountCents: 3000, tenderedCents: 3000 }, { kind: "cash", amountCents: 1500, tenderedCents: 2000 }]);
+  eq("a gift card cannot be for more than the sale", typeof tenderProblem(500, [{ kind: "gift", cents: 900 }]), "string");
+  const drawer = { openingCents: 10_000, cashSalesCents: 4000, payInCents: 500, payOutCents: 300, dropCents: 2000 };
+  /* Left out, an honest drawer counts over by what the card cost. */
+  eq("cash that bought a gift card is in the drawer", [expectedDrawerCents({ ...drawer, giftCashCents: 2500 }), expectedDrawerCents({ ...drawer, giftCashCents: 2500, onAccountCashCents: 1000 }), expectedDrawerCents(drawer)], [14_700, 15_700, 12_200]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/giftcards/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/giftcards/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/giftAdmin.ts"), "utf8");
+  const books = readFileSync(join(root, "lib/register/giftBooks.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/giftcards.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const voidRoute = readFileSync(join(root, "app/api/register/sales/[id]/void/route.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/GiftCards.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261228090000_register_giftcards/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.indexOf(`export async function ${name}(`);
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* The list of cards is a list of numbers that spend like cash. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("the list of cards, a card's history, taking a load back and turning a card off ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the till's half can look one card up and put money on one, and nothing else", [(till.match(/await requireSession\(request\)/g) ?? []).length, /\bcards\(|voidLoad|historyFor|setCardActive/.test(till)], [2, false]);
+  /* A till that could list cards could be used to find one to spend. */
+  eq("a card is only ever found by its whole number", /prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(fn(admin, "lookUp")) && !/findMany|contains|startsWith/.test(fn(admin, "lookUp")), true);
+  /* There is no route that spends a card: only a sale does. */
+  eq("a card is spent by saving a sale, and nowhere else", [/kind: "REDEEM"/.test(admin), (server.match(/kind: "REDEEM"/g) ?? []).length], [false, 1]);
+
+  const sale = fn(server, "saveSale");
+  eq("the card a sale is paid with has to be this store's", /const code = cardCode\(body\?\.giftCode\);\s*gift = code \? await prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(sale) && /if \(!gift\) return \{ ok: false, status: 400, error: "[^"]+", giftRefused: true \};/.test(sale), true);
+  /* Two tills spending one card at once each read that the money is there. */
+  const lock = sale.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  const read = sale.indexOf("const held = await giftBalanceOf(tx, storeId, gift.id);");
+  eq("what a card holds is read behind the store's lock, inside the sale's own transaction", lock > 0 && read > lock && read < sale.indexOf("await tx.registerSale.create("), true);
+  eq("with the rule the till shows, from what it holds then", /const why = redeemProblem\(\{ active: gift\.active, balanceCents: held \}, giftCents\);\s*if \(why\) throw new GiftRefusal\(why\);/.test(sale), true);
+  eq("what comes off the card is what the card paid toward the sale, never a figure sent", /const giftCents = settled\.filter\(\(t\) => t\.kind === "gift"\)\.reduce\(\(s, t\) => s \+ t\.amountCents, 0\);/.test(sale), true);
+  eq("the spend is written with the sale or not at all", /await tx\.giftCardEntry\.create\(\{\s*data: \{ storeId, cardId: gift\.id, date, kind: "REDEEM", amount: toDollars\(giftCents\), saleId: id,/.test(sale) && sale.indexOf("await tx.giftCardEntry.create(") > sale.indexOf("await tx.registerSale.create(") && sale.indexOf("await tx.giftCardEntry.create(") < sale.indexOf("return made;"), true);
+  eq("a card that will not cover it stores nothing, and the till is told why", /if \(e instanceof GiftRefusal\) return \{ ok: false, status: 409, error: e\.message, giftRefused: true \};/.test(sale), true);
+  eq("one sale spends a card once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "GiftCardEntry_storeId_saleId_key" ON "GiftCardEntry"\("storeId", "saleId"\);/.test(sql), true);
+  /* The goods went back on the shelf and the card stayed empty. */
+  eq("voiding a sale puts its money back on the card, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),[\s\S]*?prisma\.giftCardEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),\s*\]\);/.test(voidRoute), true);
+  eq("the till can take a gift card at all", /const KINDS: TenderKind\[\] = \[[^\]]*"gift"[^\]]*\];/.test(server), true);
+
+  const put = fn(admin, "loadCard");
+  eq("a load carries an id of the till's, so sent twice it is one load", /const id = recordId\(body\?\.id\);\s*if \(!id\) return bad\(/.test(put) && /prisma\.giftCardEntry\.findUnique\(\{ where: \{ id \}/.test(put) && /repeat: true/.test(put), true);
+  eq("an id that is another store's, or another card's, is not found", /if \(existing\.storeId !== storeId \|\| existing\.card\.code !== code \|\| existing\.kind !== "LOAD"\) return bad\("Not found", 404\);/.test(put), true);
+  const putLock = put.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  /* Two tills selling the same new card would each make one. */
+  eq("the card is found or made, and what it holds read, behind the lock that writes the load", putLock > 0 && put.indexOf("await tx.giftCard.findUnique({ where: { storeId_code: { storeId, code } } })") > putLock && put.indexOf("const held = await giftBalanceOf(tx, storeId, card.id);") > putLock && /const why = loadProblem\(\{ active: card\.active, balanceCents: held \}, cents\);[\s\S]{0,140}if \(why\) throw new Refused\(why\);/.test(put), true);
+  eq("a new card belongs to the store that sold it", /tx\.giftCard\.create\(\{ data: \{ storeId, code \} \}\)/.test(put), true);
+  eq("how it was paid for is one of the three, never taken as sent", /const tender = LOAD_KINDS\.find\(\(k\) => k === body\?\.tender\);\s*if \(!tender\) return bad\(/.test(put), true);
+  /* Not EBT, and not a gift card bought with a gift card or put on a tab. */
+  eq("and the three are money", [...LOAD_KINDS], ["cash", "card", "check"]);
+  /* Whose drawer the cash went into is looked up, like a sale's. */
+  eq("cash for a card is filed against the cashier's own open shift, and needs one", /const shift = await currentShift\(storeId, who\.userId\);/.test(put) && /if \(tender === "cash" && !shift\) return bad\(/.test(put) && /shiftId: shift\?\.id \?\? null/.test(put), true);
+  eq("the drawer is expected to hold the cash that bought gift cards", /giftCashCents: s\.giftLoads\.cash,/.test(fn(server, "shiftReport")) && /giftLoadsTaken\(storeId, \{ shiftId: shift\.id \}\)/.test(fn(server, "shiftReport")), true);
+  eq("a day and a shift count the same loads the same way", (server.match(/summarize\(sales, events, departments, onAccount, giftLoads\)/g) ?? []).length, 2);
+
+  const back = fn(admin, "voidLoad");
+  eq("a load taken back is kept and stamped, once, and only this store's", /prisma\.giftCardEntry\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(back) && /updateMany\(\{ where: \{ id, storeId, kind: "LOAD", voidedAt: null \}, data: \{ voidedAt: new Date\(\), voidedBy:/.test(back) && /if \(entry\.voidedAt\) return bad\(/.test(back), true);
+  eq("a spend is not taken back here — its sale is voided", /if \(entry\.kind !== "LOAD"\) return bad\(/.test(back), true);
+  const backLock = back.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  /* The card could be at a till this second. */
+  eq("and only while the money is still on the card, read behind the lock", backLock > 0 && back.indexOf("unloadProblem(await giftBalanceOf(tx, storeId, entry.cardId), toCents(entry.amount))") > backLock && back.indexOf("tx.giftCardEntry.updateMany(") > back.indexOf("unloadProblem("), true);
+  eq("turning a card off or on touches this store's card only", /prisma\.giftCard\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setCardActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setCardActive")), true);
+  eq("a card's history is this store's card's", /prisma\.giftCard\.findFirst\(\{ where: \{ id: cardId, storeId \} \}\)/.test(fn(admin, "historyFor")), true);
+  const asks = [...admin.matchAll(/(prisma|tx)\.(giftCard|giftCardEntry|registerSale)\.(findFirst|findMany|updateMany|count|groupBy|findUnique)\(\{[\s\S]{0,120}/g), ...books.matchAll(/\.giftCardEntry\.(groupBy|findMany)\(\{[\s\S]{0,120}/g)].map((m) => m[0]);
+  /* The two that ask by a load's own id are followed by a storeId comparison, checked above. */
+  eq("every question the gift cards ask names the store", [asks.length >= 10, asks.filter((q) => !/storeId/.test(q) && !/giftCardEntry\.findUnique\(\{ where: \{ id \}/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("what a card holds leaves out what was voided, wherever it is summed", (books.match(/voidedAt: null/g) ?? []).length, 3);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|giftAdmin|giftBooks/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|giftAdmin|giftBooks|lib\/auth/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("a store that has sold no gift cards is not offered Gift card", /lines\.length > 0 && boot\.giftCards > 0 && \(/.test(reg) && /prisma\.giftCard\.count\(\{ where: \{ storeId \} \}\)/.test(server), true);
+  eq("the till names a card only when something was paid with one", /giftCode: paid\.some\(\(t\) => t\.kind === "gift"\) \? card\?\.code : undefined,/.test(reg), true);
+  /* Left as it was, the cashier could only press "Try again" for ever. */
+  eq("a card that will not cover it comes off the sale, and the rest is paid another way", /if \(r\.body\?\.giftRefused\) \{\s*setTenders\(paid\.filter\(\(t\) => t\.kind !== "gift"\)\);\s*setGiftCard\(null\);\s*setUnsaved\(null\);/.test(reg), true);
+  eq("the next sale is not paid with the last customer's card", (reg.match(/setGiftCard\(null\);/g) ?? []).length >= 4, true);
+  /* The server takes the whole gift part of a sale from one card. */
+  eq("one gift card a sale", /disabled=\{busy \|\| tenders\.some\(\(t\) => t\.kind === "gift"\)\} onClick=\{\(\) => setDialog\(\{ kind: "gift" \}\)\}/.test(reg), true);
+  eq("the till takes no more from a card than it holds or than is due", /const use = card \? Math\.min\(dueCents, card\.balanceCents\) : 0;/.test(screen) && /redeemProblem\(\{ active: card\.active, balanceCents: card\.balanceCents \}, use\)/.test(screen), true);
+  eq("a slip says which card, by its last four, and what is left on it", /\{r\.gift && \(/.test(reg) && /from gift card \{r\.gift\.tail\}/.test(reg) && /left on the card/.test(reg), true);
+  eq("a load keeps its id until the server has it", /const \[loadId, setLoadId\] = useState\(\(\) => newRecordId\(\)\);/.test(screen) && /id: loadId, code: card\.code, cents, tender, date/.test(screen) && /setLoadId\(newRecordId\(\)\);/.test(screen), true);
+  eq("the list of cards is asked for by an owner only", /useEffect\(\(\) => \{\s*if \(!owner\) return;[\s\S]{0,200}\/api\/register\/giftcards\/manage/.test(screen) && /\{owner && list && list\.length > 0 && \(/.test(screen), true);
+  eq("taking a load back asks first", /sure === l\.id \? \(/.test(screen) && /Yes, take it back/.test(screen), true);
+
+  /* ---- The close-out and the reports. ---- */
+
+  const apply = fn(server, "applyToCloseOut");
+  eq("a sale paid with a gift card is on the close-out with how the day was paid", /\[day\.tenders\.gift, \/gift\/i, undefined, "Gift cards"\],/.test(apply), true);
+  /* On Cash it would make today look like it sold more than it did. */
+  eq("money put on gift cards is said, not put on the cash line", /if \(day\.giftLoads\.cash \+ day\.giftLoads\.card \+ day\.giftLoads\.check > 0\) skipped\.push\("Gift cards sold"\);/.test(apply), true);
+  const shaped = shapeReport({ from: "2026-12-01", to: "2026-12-01", inclusive: false, days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [{ kind: "gift", amount: 12.5 }, { kind: "cash", amount: 3 }], events: [], previous: { count: 0, subtotal: 0 } } as ReportInput);
+  eq("the sales report counts what gift cards paid", [shaped.tenders.gift, shaped.tenders.cash], [1250, 300]);
+
+  /* ---- The migration. ---- */
+
+  eq("the gift card migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && (sql.match(/INDEX IF NOT EXISTS/g) ?? []).length === 5 && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!GiftCard|GiftCardEntry)/.test(sql), false);
+  eq("a store's card numbers are unique by store first", /"GiftCard_storeId_code_key" ON "GiftCard"\("storeId", "code"\)/.test(sql), true);
 }

@@ -188,6 +188,8 @@ model Store {
   timeEntries TimeEntry[]
   houseAccounts HouseAccount[]
   accountEntries AccountEntry[]
+  giftCards GiftCard[]
+  giftCardEntries GiftCardEntry[]
 }
 
 model User {
@@ -898,6 +900,54 @@ model AccountEntry {
 
   @@unique([storeId, saleId])
   @@index([storeId, accountId, createdAt])
+  @@index([storeId, date])
+  @@index([storeId, shiftId])
+}
+
+/// A gift card: money a customer has paid the store and not spent yet.
+/// What it holds is never stored — it is the sum of its entries.
+model GiftCard {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  /// The number on the card: capitals and digits, no spaces.
+  code   String
+  /// Off is a lost or stolen card: nothing more goes on or comes off.
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  entries GiftCardEntry[]
+
+  @@unique([storeId, code])
+}
+
+/// LOAD puts money on a card; REDEEM is a sale paid with it. Never
+/// deleted: one taken back is stamped voided and stays.
+model GiftCardEntry {
+  id      String   @id @default(cuid())
+  storeId String
+  store   Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cardId  String
+  card    GiftCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  date   String
+  kind   String
+  amount Float   @default(0)
+  saleId String?
+  /// How a LOAD was paid for: cash, card or check.
+  tender String  @default("")
+
+  userId  String?
+  cashier String  @default("")
+  shiftId String?
+
+  voidedAt  DateTime?
+  voidedBy  String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, saleId])
+  @@index([storeId, cardId, createdAt])
   @@index([storeId, date])
   @@index([storeId, shiftId])
 }

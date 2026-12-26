@@ -11,6 +11,7 @@ import { Deals } from "./Deals";
 import { SalesReports } from "./SalesReports";
 import { TimeClock } from "./TimeClock";
 import { AccountPick, Accounts } from "./Accounts";
+import { GiftCards, GiftPick } from "./GiftCards";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -95,6 +96,8 @@ interface Boot {
   deals: Deal[];
   /** How many customers have an open house account. None, and "On account" is not offered. */
   houseAccounts: number;
+  /** How many gift cards the store has sold. None, and "Gift card" is not offered. */
+  giftCards: number;
 }
 
 type Line = CartLine & { minAge: number };
@@ -116,6 +119,8 @@ interface Receipt {
   void?: boolean;
   /** Whose account part of it went on, and what they owe now. */
   account?: { name: string; chargedCents: number; owedCents: number };
+  /** The gift card part of it was paid with, and what is left on it. */
+  gift?: { tail: string; usedCents: number; leftCents: number };
 }
 
 interface JournalRow {
@@ -156,6 +161,8 @@ interface ShiftReport {
   tenders: Record<TenderKind, number>;
   /** Payments customers made on their accounts this shift. */
   onAccount?: { cash: number; card: number; check: number };
+  /** Money put on gift cards this shift. */
+  giftLoads?: { cash: number; card: number; check: number };
   moves: { kind: string; cents: number; note: string; at: string }[];
   expectedCents: number;
   countedCents?: number;
@@ -177,10 +184,11 @@ type Dialog =
   | { kind: "till" }
   | { kind: "deals" }
   | { kind: "account" }
+  | { kind: "gift" }
   | { kind: "pin"; why: "return" | "discount" | "notax" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
-const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account" };
+const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account", gift: "Gift card" };
 const MOVE_LABEL: Record<string, string> = { DROP: "Drop to safe", PAY_OUT: "Pay out", PAY_IN: "Pay in" };
 
 async function api<T>(url: string, init?: RequestInit): Promise<{ ok: true; body: T } | { ok: false; why: string; status: number; body: Record<string, unknown> | null }> {
@@ -298,9 +306,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift">(null);
   /** Whose account this sale is going on, once the cashier has picked. One per sale. */
   const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
+  /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
+  const [giftCard, setGiftCard] = useState<{ code: string; tail: string } | null>(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -466,6 +476,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setLines([]);
     setTenders([]);
     setChargeTo(null);
+    setGiftCard(null);
     setEntry("");
     setQty(1);
     setSelected(null);
@@ -480,11 +491,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   /* ---------------- paying ---------------- */
 
-  async function complete(paid: Tender[], pin?: string, acct?: { id: string; name: string }) {
+  async function complete(paid: Tender[], pin?: string, acct?: { id: string; name: string }, gift?: { code: string; tail: string }) {
     // Just picked, and so not in state yet — or picked earlier in this sale.
     const to = acct ?? chargeTo;
+    const card = gift ?? giftCard;
     setBusy(true);
-    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number } } }>(
+    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } } }>(
       "/api/register/sales",
       send("POST", {
         id: saleId,
@@ -503,6 +515,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         })),
         tenders: paid,
         accountId: paid.some((t) => t.kind === "account") ? to?.id : undefined,
+        giftCode: paid.some((t) => t.kind === "gift") ? card?.code : undefined,
         // What this till believes the sale comes to, so a deal that
         // changed under it is caught before the money is in the drawer.
         expectCents: totals.totalCents,
@@ -517,6 +530,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       if (r.body?.repriced) {
         await loadBoot();
         setTenders([]);
+        setGiftCard(null);
         setUnsaved(null);
         setDialog(null);
         return note(r.why, true);
@@ -528,6 +542,17 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       if (r.body?.accountRefused) {
         setTenders(paid.filter((t) => t.kind !== "account"));
         setChargeTo(null);
+        setUnsaved(null);
+        setDialog(null);
+        return note(r.why, true);
+      }
+      /* The gift card would not cover it: spent at another till a moment
+         ago, turned off, or not this store's. What was taken from the card
+         comes off; anything else already taken stays, and the rest is paid
+         another way. Same sale id, so nothing is rung twice. */
+      if (r.body?.giftRefused) {
+        setTenders(paid.filter((t) => t.kind !== "gift"));
+        setGiftCard(null);
         setUnsaved(null);
         setDialog(null);
         return note(r.why, true);
@@ -567,8 +592,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       tenders: paid.map((t) => ({ kind: t.kind, cents: t.cents })),
       changeCents: s.changeCents,
       account: s.account,
+      gift: s.gift,
     };
     setChargeTo(null);
+    setGiftCard(null);
     setDone(receipt);
     setPrinting({ receipt });
     // A till set to print every receipt does, once React has drawn it.
@@ -588,7 +615,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     refocus();
   }
 
-  function tender(kind: TenderKind, cents?: number, acct?: { id: string; name: string }) {
+  function tender(kind: TenderKind, cents?: number, acct?: { id: string; name: string }, gift?: { code: string; tail: string }) {
     if (lines.length === 0) return note("Nothing has been rung.", true);
     if (busy) return;
     // What was typed, or else what is owed. A card can never be for more
@@ -598,7 +625,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     if (amount <= 0) return;
     const next = [...tenders, { kind, cents: amount }];
     setEntry("");
-    if (paidCents(next) >= totals.totalCents) return void complete(next, undefined, acct);
+    if (paidCents(next) >= totals.totalCents) return void complete(next, undefined, acct, gift);
     setTenders(next);
     note(`${fmt(amount)} ${TENDER_LABEL[kind].toLowerCase()} taken. ${fmt(totals.totalCents - paidCents(next))} still due.`);
     refocus();
@@ -744,6 +771,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /* The time clock is everybody's, and comes before the drawer: somebody
      clocks in when they walk in, not when they first ring a sale. Whose
      punch it is, is the employee's PIN — not who is signed in here. */
+  if (office === "gift") {
+    return (
+      <GiftCards
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          // The first card sold is what puts "Gift card" on the pay row.
+          void loadBoot();
+          refocus();
+        }}
+      />
+    );
+  }
   if (office === "accounts") {
     return (
       <Accounts
@@ -839,6 +881,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         </button>
         <button className="reg-link" onClick={() => setOffice("accounts")}>
           Accounts
+        </button>
+        <button className="reg-link" onClick={() => setOffice("gift")}>
+          Gift cards
         </button>
         {isOwner && (
           <button className="reg-link" onClick={() => setOffice("reports")}>
@@ -1166,6 +1211,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                 On account{chargeTo ? ` — ${chargeTo.name}` : ""}
               </button>
             )}
+            {/* Only where the store has sold a gift card at all. One card
+                a sale: the server takes the whole gift part from one card. */}
+            {lines.length > 0 && boot.giftCards > 0 && (
+              <button className="reg-key reg-tender" disabled={busy || tenders.some((t) => t.kind === "gift")} onClick={() => setDialog({ kind: "gift" })}>
+                Gift card{giftCard && tenders.some((t) => t.kind === "gift") ? ` ${giftCard.tail}` : ""}
+              </button>
+            )}
           </>
         )}
       </footer>
@@ -1181,6 +1233,19 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               setChargeTo(to);
               setDialog(null);
               tender("account", undefined, to);
+            }}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === "gift" && (
+        <Modal title="Pay with a gift card" onClose={close}>
+          <GiftPick
+            dueCents={Math.min(entryCents > 0 ? entryCents : due, due)}
+            onPick={(card, cents) => {
+              setGiftCard(card);
+              setDialog(null);
+              tender("gift", cents, undefined, card);
             }}
           />
         </Modal>
@@ -1959,6 +2024,12 @@ function EndShift({
                   <td>{fmt(report.onAccount?.cash ?? 0)}</td>
                 </tr>
               )}
+              {(report.giftLoads?.cash ?? 0) > 0 && (
+                <tr>
+                  <td>Cash for gift cards</td>
+                  <td>{fmt(report.giftLoads?.cash ?? 0)}</td>
+                </tr>
+              )}
               <tr>
                 <td>Paid in</td>
                 <td>{fmt(report.payInCents)}</td>
@@ -2398,6 +2469,15 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
           <p className="reg-slipsign">Signed</p>
         </div>
       )}
+      {/* The customer keeps the card, so the slip says what is left on it. */}
+      {r.gift && (
+        <div className="reg-slipacct">
+          <p>
+            {fmt(r.gift.usedCents)} from gift card {r.gift.tail}
+          </p>
+          <p>{r.gift.leftCents > 0 ? `${fmt(r.gift.leftCents)} left on the card` : "Nothing left on the card"}</p>
+        </div>
+      )}
       <p>Thank you</p>
     </div>
   );
@@ -2438,6 +2518,10 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {(r.onAccount?.cash ?? 0) > 0 && row("Paid on accounts, cash", fmt(r.onAccount?.cash ?? 0))}
           {(r.onAccount?.card ?? 0) > 0 && row("Paid on accounts, card", fmt(r.onAccount?.card ?? 0))}
           {(r.onAccount?.check ?? 0) > 0 && row("Paid on accounts, check", fmt(r.onAccount?.check ?? 0))}
+          {(r.tenders.gift ?? 0) !== 0 && row("Gift cards spent", fmt(r.tenders.gift))}
+          {(r.giftLoads?.cash ?? 0) > 0 && row("Gift cards sold, cash", fmt(r.giftLoads?.cash ?? 0))}
+          {(r.giftLoads?.card ?? 0) > 0 && row("Gift cards sold, card", fmt(r.giftLoads?.card ?? 0))}
+          {(r.giftLoads?.check ?? 0) > 0 && row("Gift cards sold, check", fmt(r.giftLoads?.check ?? 0))}
           {row("Opening cash", fmt(r.shift.openingCents), true)}
           {row("Paid in", fmt(r.payInCents))}
           {row("Paid out", `-${fmt(r.payOutCents)}`)}

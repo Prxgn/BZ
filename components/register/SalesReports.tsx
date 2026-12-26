@@ -91,7 +91,7 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
   // Only the hours the store was actually ringing, with one either side.
   const open = r ? r.byHour.filter((h) => h.sales > 0).map((h) => h.hour) : [];
   const hours = r && open.length ? r.byHour.slice(Math.max(0, Math.min(...open) - 1), Math.min(24, Math.max(...open) + 2)) : [];
-  const taken = r ? r.tenders.cash + r.tenders.card + r.tenders.ebt + r.tenders.check + r.tenders.account : 0;
+  const taken = r ? r.tenders.cash + r.tenders.card + r.tenders.ebt + r.tenders.check + r.tenders.account + r.tenders.gift : 0;
 
   return (
     <div className="reg reg-rep" onClick={(e) => e.stopPropagation()}>
@@ -252,6 +252,7 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
                           ["EBT", r.tenders.ebt],
                           ["Check", r.tenders.check],
                           ["On account", r.tenders.account],
+                          ["Gift card", r.tenders.gift],
                         ] as const
                       ).map(([k, v]) => (
                         <tr key={k}>
