@@ -30,6 +30,7 @@ import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
+import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
 import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
@@ -9925,4 +9926,152 @@ section("The register: deals");
      (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) &&
      (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
   eq("a sale already on file had no deal", (sql.match(/"dealDiscount" DOUBLE PRECISION NOT NULL DEFAULT 0/g) ?? []).length === 2 && /"dealName" TEXT NOT NULL DEFAULT ''/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: sales reports.
+
+   An owner's reading of what the till sold over a range of days. Nothing
+   is stored and nothing is typed, so what can go wrong is what it SAYS:
+   a void counted as money, a return counted as a sale, a closed day
+   missing from the week, one store reading another's till, a cashier
+   reading everybody's.
+--------------------------------------------------------- */
+section("The register: sales reports");
+
+{
+  const G = (over: Partial<{ status: string; count: number; subtotal: number; tax: number; total: number; discount: number; dealDiscount: number }> = {}) => ({
+    status: "DONE", count: 1, subtotal: 0, tax: 0, total: 0, discount: 0, dealDiscount: 0, ...over,
+  });
+  const IN = (over: Partial<ReportInput> = {}): ReportInput => ({
+    from: "2026-12-20", to: "2026-12-26", inclusive: false,
+    days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [], events: [],
+    previous: { count: 0, subtotal: 0 }, ...over,
+  });
+
+  /* ---- Which days. ---- */
+
+  eq("a report needs both days", [rangeProblem(null, "2026-12-26"), rangeProblem("2026-12-26", ""), rangeProblem("yesterday", "2026-12-26")].every((w) => typeof w === "string"), true);
+  eq("and they have to be in order", typeof rangeProblem("2026-12-26", "2026-12-25"), "string");
+  eq("one day is a range", rangeProblem("2026-12-26", "2026-12-26"), null);
+  eq("a quarter is the most one report covers", [rangeProblem("2026-09-26", "2026-12-26"), typeof rangeProblem("2026-09-25", "2026-12-26")], [null, "string"]);
+  eq("days are counted with both ends", [daysIn("2026-12-26", "2026-12-26"), daysIn("2026-12-20", "2026-12-26"), daysIn("2026-12-01", "2027-01-01")], [1, 7, 32]);
+  /* The night the clocks change is still one day on the calendar. */
+  eq("a day on is a day on, across a month, a year and a clock change", [addDay("2026-12-31", 1), addDay("2026-03-01", -1), addDay("2026-03-07", 1), addDay("2026-03-08", 1), addDay("2026-11-01", 1)], ["2027-01-01", "2026-02-28", "2026-03-08", "2026-03-09", "2026-11-02"]);
+  eq("it is compared with the same number of days just before", [previousRange("2026-12-20", "2026-12-26"), previousRange("2026-12-26", "2026-12-26")], [{ from: "2026-12-13", to: "2026-12-19" }, { from: "2026-12-25", to: "2026-12-25" }]);
+  eq("a time zone that is not one never reaches the query", [safeZone("America/Chicago"), safeZone("UTC'; DROP TABLE x; --"), safeZone("Mars/Olympus"), safeZone(null), safeZone("")], ["America/Chicago", "America/New_York", "America/New_York", "America/New_York", "America/New_York"]);
+
+  /* ---- What it says. ---- */
+
+  const week = shapeReport(IN({
+    days: [
+      { date: "2026-12-20", ...G({ count: 3, subtotal: 30, tax: 1.8, total: 31.8, discount: 1, dealDiscount: 0.5 }) },
+      { date: "2026-12-20", ...G({ status: "VOID", count: 2, subtotal: 100, tax: 6, total: 106 }) },
+      { date: "2026-12-23", ...G({ count: 1, subtotal: 10.1, tax: 0.61, total: 10.71 }) },
+    ],
+    cashiers: [
+      { cashier: "Sam", ...G({ count: 3, subtotal: 30, discount: 1 }) },
+      { cashier: "Sam", ...G({ status: "VOID", count: 2, total: 106 }) },
+      { cashier: "Dana", ...G({ count: 1, subtotal: 10.1 }) },
+    ],
+    hours: [{ hour: 7, count: 3, subtotal: 30 }, { hour: 19, count: 1, subtotal: 10.1 }],
+    departments: [{ departmentId: "d1", amount: 55.1 }, { departmentId: "d2", amount: -15 }, { departmentId: null, amount: 0 }],
+    deptNames: [{ id: "d1", name: "Grocery", code: "1" }, { id: "d2", name: "Lottery Paidout", code: "5" }],
+    items: [
+      { itemId: "pepsi", description: "Pepsi", refund: false, qty: 3, amount: 7.47 },
+      { itemId: "pepsi", description: "Pepsi", refund: true, qty: 1, amount: -2.49 },
+      { itemId: null, description: "Grocery", refund: false, qty: 2, amount: 50.12 },
+      { itemId: null, description: "Lottery Paidout", refund: false, qty: 4, amount: -15 },
+    ],
+    refundsByCashier: [{ cashier: "Sam", sales: 1, amount: 2.49 }],
+    tenders: [{ kind: "cash", amount: 30.01 }, { kind: "card", amount: 12.5 }, { kind: "bitcoin", amount: 999 }],
+    events: [{ cashier: "Dana", kind: "NO_SALE", count: 4, amount: 0 }, { cashier: "Sam", kind: "DROP", count: 2, amount: 300 }, { cashier: "Sam", kind: "PAY_OUT", count: 1, amount: 35.5 }],
+    previous: { count: 9, subtotal: 32.08 },
+  }));
+  const T = week.totals;
+
+  /* A voided sale is counted, and is in no money figure: not the sales,
+     not the tax, not the average. $100 of voids on a $40 week would
+     otherwise read as a $140 week. */
+  eq("a voided sale is counted and is in no money figure", [T.sales, T.salesCents, T.taxCents, T.rangCents, T.voids, T.voidCents], [4, 4010, 241, 4251, 2, 10600]);
+  eq("the average sale is over the sales that stood", T.averageCents, 1003);
+  eq("deals and discounts are told apart", [T.dealCents, T.discountCents], [50, 100]);
+  /* A closed Sunday is part of the week. */
+  eq("every day asked for is there, in order, sold or not", [week.days, week.byDay.map((d) => d.date.slice(8)).join(" "), week.byDay.map((d) => d.cents)], [7, "20 21 22 23 24 25 26", [3000, 0, 0, 1010, 0, 0, 0]]);
+  eq("the days add up to the sales", week.byDay.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("every hour of the clock is there", [week.byHour.length, week.byHour[7], week.byHour[19], week.byHour[3]], [24, { hour: 7, sales: 3, cents: 3000 }, { hour: 19, sales: 1, cents: 1010 }, { hour: 3, sales: 0, cents: 0 }]);
+  /* Three sold and one brought back is two sold. */
+  const pepsi = week.items.find((i) => i.key === "pepsi");
+  eq("a return comes back out of what sold", [pepsi?.qty, pepsi?.cents], [2, 498]);
+  eq("something rung under a department key says so", week.items.find((i) => i.description === "Grocery"), { key: "dept:Grocery", description: "Grocery", byDepartment: true, qty: 2, cents: 5012 });
+  /* A lottery prize handed over is not a best seller. */
+  eq("money paid out is not among what sold", [week.items.some((i) => /Paidout/.test(i.description)), T.units], [false, 4]);
+  eq("but it is in the departments, where it nets", week.departments, [{ name: "Grocery", code: "1", cents: 5510 }, { name: "Lottery Paidout", code: "5", cents: -1500 }]);
+  eq("the departments add up to the sales", week.departments.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("each cashier's sales, returns, voids and drawer openings are their own", week.cashiers, [
+    { cashier: "Sam", sales: 3, salesCents: 3000, discountCents: 100, refunds: 1, refundCents: 249, voids: 2, voidCents: 10600, noSales: 0 },
+    { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
+  ]);
+  eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0 });
+  eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
+  /* "Up 100%" from nothing reads like good news and means nothing. */
+  eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
+  eq("a worse stretch is a fall", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }], previous: { count: 3, subtotal: 80 } })).previous.changePct, -37.5);
+  const empty = shapeReport(IN());
+  eq("a range with nothing rung is all noughts, not an error", [empty.totals.sales, empty.totals.salesCents, empty.totals.averageCents, empty.byDay.length, empty.items, empty.cashiers, empty.departments], [0, 0, 0, 7, [], [], []]);
+  /* The best by money and the best by how many are both carried: a
+     store's top seller by count is rarely in its top by dollars. */
+  const many = shapeReport(IN({ items: [
+    ...Array.from({ length: TOP_ITEMS + 10 }, (_, i) => ({ itemId: `big${i}`, description: `Big ${i}`, refund: false, qty: 1, amount: 100 + i })),
+    { itemId: "gum", description: "Gum", refund: false, qty: 500, amount: 5 },
+  ] }));
+  eq("the best by how many is there even when it is not among the best by money", [many.items.some((i) => i.key === "gum"), many.items.length <= TOP_ITEMS * 2, many.totals.units], [true, true, TOP_ITEMS + 10 + 500]);
+
+  /* ---- Who may read it, and whose it is. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/report/route.ts"), "utf8");
+  const queries = readFileSync(join(root, "lib/register/report.ts"), "utf8");
+  const shape = readFileSync(join(root, "lib/register/reportShape.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/SalesReports.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+
+  /* Everything under /api/register/ is reachable by a clerk. What every
+     cashier rang, voided and gave away is the owner's to read. */
+  eq("the report asks for the owner", [/const \{ session, response \} = await requireOwner\(request\);/.test(route), /requireSession/.test(route)], [true, false]);
+  eq("the range is checked before anything is asked of the database", /const why = rangeProblem\(from, to\);\s*if \(why\) return NextResponse\.json\(\{ error: why \}, \{ status: 400 \}\);\s*return NextResponse\.json\(\{ report: await salesReport\(session\.storeId,/.test(route), true);
+  eq("the time zone goes through the guard", /safeZone\(params\.get\("tz"\)\)/.test(route), true);
+  /* Each question names the store: the typed ones in their `where`, the
+     written-out ones in their WHERE. */
+  const asked = queries.split(/(?=prisma\.\w+\.(?:groupBy|findMany|aggregate|findUniqueOrThrow)\(\{)/).slice(1);
+  eq("every question it asks names the store", [asked.length >= 8, asked.filter((q) => !/^where: (\{ (id: )?storeId\b|ofSale\b)/.test(q.match(/where: [^\n]{0,24}/)?.[0] ?? "")).map((q) => q.slice(0, 40))], [true, []]);
+  eq("a line or a tender is the store's own, of the store's own sale", /const ofSale = \{ storeId, sale: \{ storeId, date: days, status: "DONE" \} \};/.test(queries), true);
+  const raw = queries.split("$queryRaw").slice(1).map((q) => q.slice(0, q.indexOf("`,")));
+  eq("the questions written out by hand name it too", [raw.length, raw.every((q) => /"storeId" = \$\{storeId\}/.test(q)), /s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(queries)], [2, true, true]);
+  eq("and are never built from text", [/\$queryRawUnsafe|\$executeRaw|Prisma\.raw|Prisma\.sql/.test(queries), /\$queryRaw</.test(queries)], [false, true]);
+  eq("a voided sale's hour is not a busy hour", raw.every((q) => /"status" = 'DONE'/.test(q)), true);
+  /* A quarter of a busy till is tens of thousands of sales. */
+  eq("the database does the adding up", /registerSale\.findMany|registerSaleLine\.findMany|registerTender\.findMany|registerEvent\.findMany/.test(queries), false);
+  eq("the report's arithmetic reaches no database", [/from "\.\/cart"/.test(shape), /prisma|node:|\.\/server|\.\/report"/.test(shape)], [true, false]);
+  eq("nor does its screen", /lib\/prisma|register\/server|register\/report"|dealAdmin/.test(screen), false);
+
+  /* ---- The screen. ---- */
+
+  eq("Reports is offered to an owner only, on the till", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setOffice\("reports"\)\}>/.test(reg), true);
+  eq("and opens for an owner only", /if \(office === "reports" && boot\.role === "OWNER"\) \{/.test(reg), true);
+  /* An owner reading last week's sales at home has no drawer to count. */
+  const beforeShift = reg.indexOf('if (office === "reports" && boot.role === "OWNER")');
+  eq("it opens without a shift being started", beforeShift > 0 && beforeShift < reg.indexOf("if (!boot.shift) {"), true);
+  eq("a clerk starting a shift is offered neither reports nor deals", /office=\{boot\.role === "OWNER" \? setOffice : null\}/.test(reg) && /\{office && \(/.test(reg) && /office === "deals" && boot\.role === "OWNER" \?/.test(reg), true);
+  /* On a slow line "Last month" can arrive after "Today" was tapped. */
+  eq("an answer to a range since changed is dropped", /if \(stale\) return;/.test(screen) && /return \(\) => \{\s*stale = true;\s*\};/.test(screen), true);
+  eq("and a report is shown only under the days it is for", /report && report\.from === range\.from && report\.to === range\.to && !problem \? report : null/.test(screen), true);
+  eq("the screen uses the server's own rule for a range", /const problem = rangeProblem\(range\.from, range\.to\);/.test(screen) && /if \(problem\) return;/.test(screen), true);
+  eq("it changes nothing: it only ever reads", /method:|"POST"|"DELETE"|"PUT"/.test(screen), false);
+  /* Seven columns do not fit a phone: the table scrolls, the page does not. */
+  eq("the cashier table scrolls inside its own card", /\.reg-repscroll\{[^}]*overflow-x:auto/.test(css) && /<div className="reg-repscroll">\s*<table className="[^"]*reg-repwho/.test(screen), true);
+  eq("the report can be read and copied, unlike the till", /\.reg-rep\{[^}]*user-select:text/.test(css), true);
+  eq("printed, the buttons are left off and the report is not hidden", /@media print\{\s*\.reg\.reg-rep > \*\{display:block !important;\}/.test(css) && /\.reg-rep \.reg-repranges,[^{]*\{display:none !important;\}/.test(css), true);
 }

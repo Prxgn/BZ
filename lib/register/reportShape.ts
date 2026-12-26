@@ -52,6 +52,21 @@ export function previousRange(from: string, to: string): { from: string; to: str
   return { from: addDay(from, -n), to: addDay(from, -1) };
 }
 
+/** The viewer's time zone, if it is one. Sales are stamped in UTC and
+    filed under the till's own day; "busiest hour" needs the hour on the
+    wall, and the app keeps no zone for a store — so the browser says where
+    it is. Anything that is not a real zone falls back to Eastern, where
+    these stores are, rather than reaching the query as text. */
+export function safeZone(tz: unknown): string {
+  if (typeof tz !== "string" || !/^[A-Za-z_+\-/0-9]{1,64}$/.test(tz)) return "America/New_York";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return "America/New_York";
+  }
+}
+
 interface SaleGroup {
   status: string;
   count: number;
