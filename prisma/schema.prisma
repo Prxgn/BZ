@@ -184,6 +184,7 @@ model Store {
   registerEvents RegisterEvent[]
   registerHolds  RegisterHold[]
   registerShifts RegisterShift[]
+  deals          Deal[]
 }
 
 model User {
@@ -939,6 +940,7 @@ model Item {
   updatedAt    DateTime    @updatedAt
 
   priceChanges PriceChange[]
+  dealItems    DealItem[]
   invoiceLines VendorInvoiceLine[]
 
   @@unique([storeId, upc])
@@ -1527,6 +1529,8 @@ model RegisterSale {
   /// Who signed off a sale that needed a manager: a return, or a discount
   /// past what a clerk may give. Blank on an ordinary sale.
   approvedBy String  @default("")
+  /// Everything deals took off this sale. Not part of `discount`.
+  dealDiscount Float @default(0)
 
   lines   RegisterSaleLine[]
   tenders RegisterTender[]
@@ -1559,6 +1563,12 @@ model RegisterSaleLine {
   discount  Float   @default(0)
   /// A return: the line is money going back to the customer.
   refund    Boolean @default(false)
+  /// What a deal ("2 for $5") took off this line, and which deal. Kept
+  /// apart from `discount`, which is what a cashier chose to give: the
+  /// one is the owner's price and the other is what gets audited.
+  /// `amount` is net of both.
+  dealDiscount Float  @default(0)
+  dealName     String @default("")
 
   @@index([saleId])
   @@index([storeId, departmentId])
@@ -1642,4 +1652,47 @@ model RegisterShift {
 
   @@index([storeId, userId, closedAt])
   @@index([storeId, date])
+}
+
+/// A price for buying more than one: "2 for $5", or "buy 2 get 1 free".
+///
+/// The till works a deal out from what is on the sale (lib/register/deals);
+/// nobody types one at the register. Switched off rather than deleted when
+/// it is over, so the owner can run it again next month.
+model Deal {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name String @default("")
+  /// PRICE: `buyQty` for `price`. FREE: buy `buyQty`, get `getQty` at
+  /// `percentOff` (100 is free).
+  kind       String @default("PRICE")
+  buyQty     Int    @default(2)
+  price      Float  @default(0)
+  getQty     Int    @default(1)
+  percentOff Int    @default(100)
+  /// First and last day, YYYY-MM-DD in the store's own time. Empty: no limit.
+  startDate String @default("")
+  endDate   String @default("")
+
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  items DealItem[]
+
+  @@index([storeId])
+}
+
+/// One thing a deal is on.
+model DealItem {
+  id      String @id @default(cuid())
+  dealId  String
+  deal    Deal   @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  storeId String
+  itemId  String
+  item    Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, dealId, itemId])
+  @@index([storeId, itemId])
 }
