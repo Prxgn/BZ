@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireOwner } from "@/lib/auth/require";
-import { safeZone, salesReport } from "@/lib/register/report";
-import { rangeProblem } from "@/lib/register/reportShape";
+import { salesReport } from "@/lib/register/report";
+import { rangeProblem, safeZone } from "@/lib/register/reportShape";
 
 /* The register's sales report, for a range of days.
  *

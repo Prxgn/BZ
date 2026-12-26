@@ -153,6 +153,17 @@ deal changed under it the sale is refused (`repriced`) rather than stored
 at a total nobody was charged. `/api/register/deals` asks for the owner
 on every verb, and one item cannot be on two running deals.
 
+**Sales reports** (`Reports`, owner only) read a range of days from the
+sales already on file: nothing is stored. `lib/register/report.ts` asks
+the database — every question a GROUP BY that names the store, so a
+quarter of a busy till comes back as a few rows — and
+`lib/register/reportShape.ts` (pure, like the cart) turns the answers into
+what is read: voids counted but in no money figure, returns taken back
+out of what sold, every day of the range present. The route asks for the
+owner itself; a clerk sees their own shift report and no more. The hour a
+sale was rung is worked out in the viewer's time zone, which goes through
+`safeZone` before it is anywhere near a query.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not
