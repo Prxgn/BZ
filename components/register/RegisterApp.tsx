@@ -9,6 +9,7 @@ import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
 import { applyDeals, type Deal } from "@/lib/register/deals";
 import { Deals } from "./Deals";
 import { SalesReports } from "./SalesReports";
+import { TimeClock } from "./TimeClock";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -289,7 +290,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock">(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -713,6 +714,23 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     );
   }
 
+  /* The time clock is everybody's, and comes before the drawer: somebody
+     clocks in when they walk in, not when they first ring a sale. Whose
+     punch it is, is the employee's PIN — not who is signed in here. */
+  if (office === "clock") {
+    return (
+      <TimeClock
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+      />
+    );
+  }
+
   /* A shift starts with what is in the drawer. Nothing can be rung until
      it has, because a drawer nobody counted in cannot be counted out. */
   if (!boot.shift) {
@@ -724,6 +742,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         // counted drawer — so they are offered here too, not only on the
         // till behind this screen.
         office={boot.role === "OWNER" ? setOffice : null}
+        onClock={() => setOffice("clock")}
         deals={
           office === "deals" && boot.role === "OWNER" ? (
             <Deals
@@ -773,6 +792,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           Receipts
         </button>
         {/* The owner's alone, and locked again at the route: a deal is a price. */}
+        <button className="reg-link" onClick={() => setOffice("clock")}>
+          Time clock
+        </button>
         {isOwner && (
           <button className="reg-link" onClick={() => setOffice("reports")}>
             Reports
@@ -1398,6 +1420,7 @@ function StartShift({
   cashier,
   onStart,
   office,
+  onClock,
   deals,
 }: {
   storeName: string;
@@ -1405,6 +1428,8 @@ function StartShift({
   onStart: (openingCents: number) => Promise<string | null>;
   /** For an owner: open the reports or the deals. Null for a clerk. */
   office: ((which: "reports" | "deals") => void) | null;
+  /** Open the time clock. For everybody. */
+  onClock: () => void;
   /** The deals editor, when it is open. */
   deals: React.ReactNode;
 }) {
@@ -1433,6 +1458,9 @@ function StartShift({
           {busy ? "Starting…" : `Start with ${fmt(padCents(digits))} in the drawer`}
         </button>
         <div className="reg-startlinks">
+          <button className="reg-link" onClick={onClock}>
+            Time clock
+          </button>
           {office && (
             <>
               <button className="reg-link" onClick={() => office("reports")}>

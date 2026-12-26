@@ -31,6 +31,7 @@ import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNa
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { PIN_LOCK_MINUTES, PIN_TRIES, STALE_HOURS, actionsFor, breakMinutes, decimalHours, hoursText, isStale, normalizeEmployeePin, overlaps, punchProblem, stateOf, timesheet, workedMinutes, type Break, type Punch, type SheetEntry } from "../lib/register/timeclock";
 import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
@@ -10074,4 +10075,151 @@ section("The register: sales reports");
   eq("the cashier table scrolls inside its own card", /\.reg-repscroll\{[^}]*overflow-x:auto/.test(css) && /<div className="reg-repscroll">\s*<table className="[^"]*reg-repwho/.test(screen), true);
   eq("the report can be read and copied, unlike the till", /\.reg-rep\{[^}]*user-select:text/.test(css), true);
   eq("printed, the buttons are left off and the report is not hidden", /@media print\{\s*\.reg\.reg-rep > \*\{display:block !important;\}/.test(css) && /\.reg-rep \.reg-repranges,[^{]*\{display:none !important;\}/.test(css), true);
+}
+
+/* ---------------------------------------------------------
+   The register: the time clock.
+
+   Employees clock in and out with a PIN of their own; the owner reads
+   the hours. A timesheet is money, so what matters is what it cannot be
+   made to say: hours nobody worked, a shift paid twice, a break paid,
+   one store's staff on another's clock, a clerk writing their own hours.
+--------------------------------------------------------- */
+section("The register: the time clock");
+
+{
+  const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 21, h, m)).toISOString();
+  const P = (over: Partial<Punch> = {}): Punch => ({ clockIn: at(9), clockOut: at(17), missed: false, breaks: [], ...over });
+  const NOW = at(23);
+
+  /* ---- Where somebody stands, and what they may do. ---- */
+
+  eq("with no shift open, somebody is out", [stateOf(null), stateOf(P()), stateOf(P({ clockOut: null, missed: true }))], ["out", "out", "out"]);
+  eq("clocked in, and not on a break, is in", stateOf(P({ clockOut: null })), "in");
+  eq("a break still running is on break", [stateOf(P({ clockOut: null, breaks: [{ start: at(12), end: null }] })), stateOf(P({ clockOut: null, breaks: [{ start: at(12), end: at(12, 30) }] }))], ["break", "in"]);
+  eq("what may be done follows from where they stand", [actionsFor("out"), actionsFor("in"), actionsFor("break")], [["in"], ["break", "out"], ["resume", "out"]]);
+
+  /* ---- What a shift comes to. ---- */
+
+  eq("in at nine and out at five is eight hours", workedMinutes(P(), NOW), 480);
+  /* Breaks are unpaid. */
+  eq("a break comes off", [workedMinutes(P({ breaks: [{ start: at(12), end: at(12, 30) }] }), NOW), breakMinutes(P({ breaks: [{ start: at(12), end: at(12, 30) }] }), NOW)], [450, 30]);
+  eq("two breaks both come off", workedMinutes(P({ breaks: [{ start: at(11), end: at(11, 15) }, { start: at(14), end: at(14, 45) }] }), NOW), 420);
+  eq("a shift still running counts up to now", workedMinutes(P({ clockOut: null }), at(12)), 180);
+  eq("and a break still running comes off up to now", workedMinutes(P({ clockOut: null, breaks: [{ start: at(11), end: null }] }), at(12)), 120);
+  /* A break written in by hand cannot take off more than was worked. */
+  eq("only the part of a break inside the shift counts", [breakMinutes(P({ breaks: [{ start: at(8), end: at(9, 30) }] }), NOW), workedMinutes(P({ breaks: [{ start: at(6), end: at(20) }] }), NOW)], [30, 0]);
+  /* Every guess at when somebody left is wrong, and a guess of sixteen
+     hours is wrong expensively. */
+  eq("a shift nobody clocked out of counts nothing", [workedMinutes(P({ clockOut: null, missed: true }), NOW), breakMinutes(P({ clockOut: null, missed: true, breaks: [{ start: at(12), end: null }] }), NOW)], [0, 0]);
+  eq("an open shift is stale once it is longer than anybody works", [isStale(P({ clockOut: null }), at(9 + STALE_HOURS)), isStale(P({ clockOut: null }), new Date(Date.parse(at(9 + STALE_HOURS)) + 60_000).toISOString()), isStale(P(), NOW), isStale(P({ clockOut: null, missed: true }), NOW)], [false, true, false, false]);
+  eq("hours read as hours and minutes", [hoursText(0), hoursText(45), hoursText(60), hoursText(450), hoursText(-5)], ["0m", "45m", "1h 00m", "7h 30m", "0m"]);
+  eq("and as the decimal payroll types", [decimalHours(450), decimalHours(2295), decimalHours(0)], ["7.50", "38.25", "0.00"]);
+
+  /* ---- A PIN. ---- */
+
+  eq("a clock-in PIN is four to six digits", [normalizeEmployeePin("4821"), normalizeEmployeePin(" 482193 "), normalizeEmployeePin("123"), normalizeEmployeePin("1234567"), normalizeEmployeePin("12a4"), normalizeEmployeePin(""), normalizeEmployeePin(null), normalizeEmployeePin(4821)], ["4821", "482193", null, null, null, null, null, "4821"]);
+  eq("guessing one is a year's work", [PIN_TRIES <= 5, PIN_LOCK_MINUTES >= 10], [true, true]);
+
+  /* ---- A shift written by hand. ---- */
+
+  const why = (over: Partial<{ clockIn: string; clockOut: string | null; breaks: Break[] }>) => punchProblem({ clockIn: at(9), clockOut: at(17), breaks: [], ...over }, NOW);
+  eq("a plain shift can be kept", why({}), null);
+  eq("it needs an end", typeof why({ clockOut: null }), "string");
+  eq("and the end after the start", [typeof why({ clockOut: at(9) }), typeof why({ clockOut: at(8) })], ["string", "string"]);
+  eq("nobody is paid for a shift that has not happened", [typeof why({ clockIn: at(23, 30), clockOut: at(23, 59) }), typeof punchProblem({ clockIn: at(9), clockOut: at(17), breaks: [] }, at(12))], ["string", "string"]);
+  eq("one shift is at most a day", [why({ clockIn: at(0), clockOut: at(22) }), typeof punchProblem({ clockIn: at(-10), clockOut: at(15), breaks: [] }, NOW)], [null, "string"]);
+  eq("a break has to be inside the shift, and end after it starts", [why({ breaks: [{ start: at(12), end: at(12, 30) }] }), typeof why({ breaks: [{ start: at(8), end: at(9, 30) }] }), typeof why({ breaks: [{ start: at(16), end: at(18) }] }), typeof why({ breaks: [{ start: at(13), end: at(12) }] }), typeof why({ breaks: [{ start: at(13), end: null }] })], [null, "string", "string", "string", "string"]);
+  eq("a time that is not one is refused, not stored", [typeof why({ clockIn: "yesterday" }), typeof why({ clockOut: "later" })], ["string", "string"]);
+  /* Two shifts that share any time would both be paid. */
+  eq("two shifts that share time overlap", [overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(16), clockOut: at(20) }, NOW), overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(10), clockOut: at(11) }, NOW), overlaps({ clockIn: at(9), clockOut: null }, { clockIn: at(20), clockOut: at(21) }, NOW)], [true, true, true]);
+  eq("out at five and back in at five is two shifts", [overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(17), clockOut: at(20) }, NOW), overlaps({ clockIn: at(9), clockOut: at(12) }, { clockIn: at(13), clockOut: at(17) }, NOW)], [false, false]);
+
+  /* ---- The timesheet. ---- */
+
+  const E = (id: string, cashierId: string, date: string, over: Partial<Punch> = {}): SheetEntry => ({ id, cashierId, date, note: "", editedBy: "", ...P(over) });
+  const sheet = timesheet(
+    [{ id: "b", name: "Bo" }, { id: "a", name: "Ana" }, { id: "c", name: "Cy" }],
+    [
+      E("2", "a", "2026-12-21", { clockIn: at(13), clockOut: at(17) }),
+      E("1", "a", "2026-12-21", { clockIn: at(8), clockOut: at(12), breaks: [{ start: at(10), end: at(10, 15) }] }),
+      E("3", "a", "2026-12-22", { clockIn: at(33), clockOut: at(41) }),
+      E("4", "b", "2026-12-21", { clockIn: at(9), clockOut: null, missed: true }),
+      E("5", "b", "2026-12-21", { clockIn: at(20), clockOut: null }),
+    ],
+    NOW
+  );
+  eq("everybody on the list is on the timesheet, by name, hours or not", sheet.map((p) => [p.name, p.minutes, p.toFix]), [["Ana", 225 + 240 + 480, 0], ["Bo", 180, 1], ["Cy", 0, 0]]);
+  eq("a day's shifts are in the order they were worked, and add up", [sheet[0].days.map((d) => [d.date, d.minutes, d.entries.map((e) => e.id).join("")]), sheet[0].days[0].entries[0].breakMin], [[["2026-12-21", 465, "12"], ["2026-12-22", 480, "3"]], 15]);
+  eq("a shift still running says so; one never ended is to fix", sheet[1].days[0].entries.map((e) => [e.id, e.minutes, e.running, e.missed]), [["4", 0, false, true], ["5", 180, true, false]]);
+  eq("the people's hours add up to their days'", sheet.every((p) => p.minutes === p.days.reduce((t, d) => t + d.minutes, 0) && p.days.every((d) => d.minutes === d.entries.reduce((t, e) => t + e.minutes, 0))), true);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/timeclock/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/timeclock/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/timeclockAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/timeclock.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/TimeClock.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261227090000_register_timeclock/migration.sql"), "utf8");
+  const fn = (name: string) => {
+    const from = admin.indexOf(`export async function ${name}(`);
+    const next = admin.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : admin.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A clerk who could write a shift could write their own pay. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("hours, PINs and the employee list ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the clock itself is anybody's who is signed in", [(till.match(/await requireSession\(request\)/g) ?? []).length, /saveEmployee|saveEntry|removeEntry|sheet\(/.test(till)], [2, false]);
+  eq("the board tells a clerk names and states, never hours", /minutes|workedMinutes|timesheet/.test(fn("board")), false);
+
+  const punch = fn("punch");
+  /* One clerk login is often shared by a whole shift: who is signed in
+     to the till proves nothing about whose punch it is. */
+  eq("a punch is for one of this store's employees who still works here", /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId, active: true \}/.test(punch), true);
+  eq("and is proved by their own PIN, before anything is read or written about their shift", punch.indexOf("verifyPassword(pin, person.pinHash)") > 0 && punch.indexOf("verifyPassword(pin, person.pinHash)") < punch.indexOf("prisma.timeEntry."), true);
+  eq("somebody with no PIN cannot be clocked in by anybody", punch.indexOf("if (!person.pinHash) return bad(") > 0 && punch.indexOf("if (!person.pinHash) return bad(") < punch.indexOf("verifyPassword("), true);
+  /* Counted on the row: memory is forgotten whenever another process
+     starts, which on this host is most of the time. */
+  eq("wrong tries are counted where they survive, and lock the PIN", /const fails = person\.pinFails \+ 1;\s*const locked = fails >= PIN_TRIES;/.test(punch) && /pinLockedUntil: locked \? new Date\(now\.getTime\(\) \+ PIN_LOCK_MINUTES \* 60_000\) : null/.test(punch), true);
+  eq("a locked PIN is refused before it is even compared", punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") > 0 && punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") < punch.indexOf("verifyPassword("), true);
+  /* A till's clock is whatever somebody set it to. */
+  eq("the time of a punch is the server's, never sent", [/const now = new Date\(\);/.test(punch), /body\?\.(at|time|clockIn|clockOut|now)\b/.test(punch)], [true, false]);
+  eq("what state they are in is looked up, never sent", /const open = await prisma\.timeEntry\.findFirst\(\{ where: \{ storeId, cashierId: person\.id, clockOut: null, missed: false \}/.test(punch) && !/body\?\.state/.test(punch), true);
+  /* Closing it at "now" would pay for the night. */
+  eq("a shift open too long is set aside for the owner, not closed at now", /if \(current && isStale\(punchOf\(current\), at\)\) \{\s*await prisma\.timeEntry\.updateMany\(\{ where: \{ id: current\.id, storeId, clockOut: null \}, data: \{ missed: true \} \}\);/.test(punch), true);
+  eq("every change to a shift names it as still open", [/const stillOpen = \{ id: current\.id, storeId, clockOut: null, missed: false \};/.test(punch), (punch.match(/updateMany\(\{ where: stillOpen,/g) ?? []).length], [true, 3]);
+  eq("clocking out ends a break that is still running", /const breaks = mine\.breaks\.map\(\(b\) => \(b\.end === null \? \{ \.\.\.b, end: at \} : b\)\);\s*const n = await prisma\.timeEntry\.updateMany\(\{ where: stillOpen, data: \{ clockOut: now, breaks: stored\(breaks\) \} \}\);/.test(punch), true);
+  /* Both tills read before either writes: only the database can say no. */
+  eq("one person is clocked in once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "TimeEntry_storeId_cashierId_open_key" ON "TimeEntry"\("storeId", "cashierId"\) WHERE "clockOut" IS NULL AND "missed" = false;/.test(sql) && /code === "P2002"\) return bad\(/.test(punch), true);
+
+  eq("an employee named by the request has to be this store's", /prisma\.cashier\.findFirst\(\{ where: \{ id, storeId \}/.test(fn("saveEmployee")) && /prisma\.cashier\.updateMany\(\{ where: \{ id, storeId \}/.test(fn("saveEmployee")) && /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId \}/.test(fn("saveEntry")), true);
+  eq("so does a shift", /prisma\.timeEntry\.findFirst\(\{ where: \{ id, storeId \}/.test(fn("saveEntry")) && /prisma\.timeEntry\.updateMany\(\{ where: \{ id, storeId \}, data \}\)/.test(fn("saveEntry")) && /prisma\.timeEntry\.deleteMany\(\{ where: \{ id, storeId \} \}\)/.test(fn("removeEntry")), true);
+  const asks = admin.match(/prisma\.(cashier|timeEntry)\.\w+\(\{[\s\S]{0,90}/g) ?? [];
+  eq("every question the time clock asks names the store", [asks.length >= 14, asks.filter((q) => !/storeId|where: stillOpen/.test(q)).map((q) => q.slice(0, 50))], [true, []]);
+  eq("a PIN is stored hashed and never sent back", [/pinHash: hashPassword\(pin\)/.test(admin), /hasPin: Boolean\(/.test(admin), /pinHash: (p|r|person|e)\.pinHash\b/.test(admin), /pin(Hash)?:/.test(fn("board").replace(/pinHash: true/g, "").replace(/hasPin: Boolean\(p\.pinHash\)/g, ""))], [true, true, false, false]);
+  eq("a shift written by hand uses the form's own rules, and says who wrote it", /const why = punchProblem\(draft, now\);\s*if \(why\) return bad\(why\);/.test(fn("saveEntry")) && /editedBy: editor\.slice\(0, 80\)/.test(fn("saveEntry")) && /punchProblem\(/.test(screen), true);
+  eq("and is refused if it shares time with another of theirs", /const clash = near\.find\(\(n\) => overlaps\(draft,/.test(fn("saveEntry")) && /if \(clash\) return bad\(/.test(fn("saveEntry")), true);
+  eq("somebody clocked in is not taken off the list with their hours left open", /if \(id && !active\) \{\s*const working = await prisma\.timeEntry\.count\(\{ where: \{ storeId, cashierId: id, clockOut: null, missed: false \} \}\);\s*if \(working\) return bad\(/.test(fn("saveEmployee")), true);
+  eq("the arithmetic reaches no database and reads no clock", [/prisma|node:|\.\/server|timeclockAdmin/.test(pure), /Date\.now\(\)|new Date\(\)/.test(pure)], [false, false]);
+  eq("nor does the screen reach one", /lib\/prisma|register\/server|timeclockAdmin|lib\/auth/.test(screen), false);
+
+  /* ---- The screen. ---- */
+
+  /* Somebody clocks in when they walk in, not when they first ring a sale. */
+  const clockAt = reg.indexOf('if (office === "clock") {');
+  eq("the time clock opens for everybody, before a drawer is counted", [clockAt > 0 && clockAt < reg.indexOf("if (!boot.shift) {"), /onClock=\{\(\) => setOffice\("clock"\)\}/.test(reg), /<button className="reg-link" onClick=\{onClock\}>/.test(reg)], [true, true, true]);
+  eq("the owner's tabs are offered to an owner only", /\{owner && \(\s*<div className="reg-tabs reg-repranges">/.test(screen) && /\{tab === "hours" && owner && <Hours/.test(screen) && /\{tab === "staff" && owner && <Staff/.test(screen) && /owner=\{boot\.role === "OWNER"\}/.test(reg), true);
+  eq("the buttons offered are the ones the rules allow", /actionsFor\(person\.state\)\.map\(/.test(screen), true);
+  eq("a PIN is typed hidden, and cleared after every press", /className="reg-pin"\s+type="password"/.test(screen) && /setBusy\(false\);\s*setPin\(""\);/.test(screen), true);
+  eq("deleting a shift asks first", /sure === draft\.id \? \(/.test(screen) && /Yes, delete it/.test(screen), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the time clock migration can be run twice", /CREATE TABLE IF NOT EXISTS "TimeEntry"/.test(sql) && (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 2, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), false);
+  eq("an employee already on file has no PIN and no wrong tries", /"pinHash" TEXT;/.test(sql) && /"pinFails" INTEGER NOT NULL DEFAULT 0;/.test(sql), true);
 }

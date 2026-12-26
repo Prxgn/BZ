@@ -164,6 +164,20 @@ owner itself; a clerk sees their own shift report and no more. The hour a
 sale was rung is worked out in the viewer's time zone, which goes through
 `safeZone` before it is anywhere near a query.
 
+**The time clock** (`Time clock`, everybody) is hours, which are money.
+An employee is a `Cashier` with a PIN of their own; a punch is proved by
+that PIN, never by who is signed in to the till, because one clerk login
+is often the whole shift's. `lib/register/timeclock.ts` (pure, and it
+never reads the clock — "now" is handed in) says what state somebody is
+in and what a shift comes to; `timeclockAdmin.ts` writes. The time of a
+punch is the server's. One open shift per person is a partial unique
+index in the migration, not a check in code. A shift nobody clocked out
+of is marked `missed` and counts **nothing** until the owner says when it
+ended — never closed at "now". Wrong PINs are counted on the row. Hours,
+PINs and the employee list are `/api/register/timeclock/manage`, which
+asks for the owner on every verb; the board a clerk sees is names and
+states only.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

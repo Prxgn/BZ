@@ -4589,6 +4589,39 @@ select.reg-text{appearance:auto;}
   .reg-rep .reg-reptiles .big i.up,.reg-rep .reg-reptiles .big i.down{color:#000;}
 }
 
+/* The time clock. Names big enough to hit with a thumb on the way in. */
+.reg-clockppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;}
+.reg-clockp{display:flex;flex-direction:column;gap:4px;align-items:flex-start;min-height:84px;padding:14px 16px;border-radius:12px;border:1px solid var(--r-line);border-left:6px solid var(--r-key-hi);background:var(--r-panel);color:var(--r-ink);font:inherit;text-align:left;cursor:pointer;}
+.reg-clockp b{font-size:19px;}
+.reg-clockp span{font-size:13.5px;color:var(--r-soft);}
+.reg-clockp.in{border-left-color:var(--r-go);}
+.reg-clockp.break{border-left-color:var(--r-gold);}
+.reg-clockone{display:flex;flex-direction:column;gap:12px;width:100%;max-width:460px;margin:0 auto;box-sizing:border-box;}
+.reg-clockone h2{margin:0;font-size:26px;}
+.reg-clockone > *{flex:none;}
+.reg-clockstate{margin:0;font-size:15px;color:var(--r-soft);}
+.reg-clockstate.in{color:#7fdcaa;}
+.reg-clockstate.break{color:var(--r-gold);}
+.reg-clockacts{display:flex;gap:10px;}
+.reg-clockacts .reg-key{flex:1 1 0;min-height:60px;font-size:17px;}
+.reg-key.reg-warnkey{background:var(--r-warn);color:#fff;}
+.reg-clocksaid{margin:0;padding:12px 14px;border-radius:10px;background:#1f3a2c;color:#bff0d3;font-size:16px;font-weight:600;}
+.reg-clockform{display:flex;flex-direction:column;gap:10px;}
+.reg-clockform > *{flex:none;}
+.reg-clockworks{display:flex;gap:10px;align-items:center;font-size:15px;min-height:44px;cursor:pointer;}
+.reg-clockworks input{width:22px;height:22px;flex:none;}
+.reg-clock input[type="datetime-local"],.reg-clock input[type="date"]{color-scheme:dark;}
+.reg-clockadd{min-height:36px;padding:0 12px;font-size:12.5px;text-transform:none;letter-spacing:0;flex:none;}
+.reg-clock .reg-repcard h3 > span{text-transform:none;letter-spacing:0;font-size:16px;color:var(--r-ink);}
+.reg-clockdec{font-style:normal;font-family:var(--mono);color:var(--r-soft);}
+.reg-clockover{font-style:normal;color:var(--r-neg);}
+.reg-clocktable{min-width:520px;}
+.reg-clocktable td:last-child{width:1%;}
+.reg-clocktable tr.gone td{opacity:.55;}
+@media print{
+  .reg-clock .reg-clockadd,.reg-clock .reg-clockform{display:none !important;}
+}
+
 /* On the close-out: the register has figures for this day. */
 .regfig{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 10px;padding:9px 14px;border:1px solid var(--gold);border-radius:var(--radius);background:var(--gold-bg);color:var(--gold-ink);font-size:13.5px;}
 .regfig strong{font-weight:800;}

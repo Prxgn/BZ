@@ -185,6 +185,7 @@ model Store {
   registerHolds  RegisterHold[]
   registerShifts RegisterShift[]
   deals          Deal[]
+  timeEntries TimeEntry[]
 }
 
 model User {
@@ -838,9 +839,50 @@ model Cashier {
   active     Boolean  @default(true)
   createdAt  DateTime @default(now())
 
-  shifts Shift[]
+  /// The register's time clock. A PIN of the employee's own, hashed; wrong
+  /// tries are counted here, not in memory, so they survive a new process.
+  pinHash        String?
+  pinFails       Int       @default(0)
+  pinLockedUntil DateTime?
+
+  shifts      Shift[]
+  timeEntries TimeEntry[]
 
   @@index([storeId])
+}
+
+/// One stretch of work: clocked in, clocked out, breaks between.
+///
+/// Times are the server's, never the browser's. `date` is the day the
+/// employee clocked in on, as the till saw it, and is what a timesheet is
+/// read by. An entry nobody clocked out of is not left open for ever and
+/// is not guessed at: it is marked `missed`, counts no hours, and waits
+/// for the owner to say when the shift really ended.
+///
+/// One open entry per person is kept by a partial unique index
+/// (storeId, cashierId WHERE clockOut IS NULL AND NOT missed) that lives in
+/// the migration — the schema language cannot say it.
+model TimeEntry {
+  id        String  @id @default(cuid())
+  storeId   String
+  store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cashierId String
+  cashier   Cashier @relation(fields: [cashierId], references: [id], onDelete: Cascade)
+
+  date     String
+  clockIn  DateTime
+  clockOut DateTime?
+  missed   Boolean   @default(false)
+  /// [{ start, end }] in ISO time; `end` null while the break is running.
+  breaks   Json      @default("[]")
+
+  /// Set when an owner wrote or changed this by hand, and why.
+  note      String   @default("")
+  editedBy  String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([storeId, date])
+  @@index([storeId, cashierId, clockIn])
 }
 
 model Shift {
