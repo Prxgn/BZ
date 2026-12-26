@@ -35,6 +35,7 @@ import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNa
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { MAX_LEVELS, MAX_LEVEL_CENTS, MAX_LEVEL_ITEMS, atLevel, levelCents, levelCentsOf, levelItemProblem, levelNameOf, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "../lib/register/levels";
 import { MAX_TAG_CENTS, NO_TAGS, feeProblem, linkProblem, tagAlongCents, tagCentsOf, tagName, withTagAlongs, type TagCandidate, type TagItem, type TagLine, type TagLinks } from "../lib/register/tagalong";
 import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
 import { MAX_ACCOUNT_CENTS, PAY_KINDS, accountName, availableCents, balanceCents, chargeProblem, limitCentsOf, paymentProblem, statement } from "../lib/register/accounts";
@@ -9793,7 +9794,7 @@ section("The register");
   const saleFn = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   eq("saveSale was found", saleFn.length > 2000, true);
   eq("a discount from the browser is held to its line", /Math\.min\(Math\.max\(asked, 0\), grossCents\(\{ qty, unitCents \}\)\)/.test(saleFn), true);
-  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
+  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\)[;\s]/.test(saleFn), true);
   eq("an owner or the manager PIN, nothing else",
      /if \(gate\) \{\s*if \(who\.role === "OWNER"\) approvedBy = who\.cashier;\s*else \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(saleFn), true);
   eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines, store.rates)") > 0 && saleFn.indexOf("needsManager(lines, store.rates)") < saleFn.indexOf("tx.registerSale.create"), true);
@@ -9913,7 +9914,7 @@ section("The register: no tax, a new item, the journal, this till");
   /* Milk on a no-tax sale, where milk is not taxed, was not waived. Kept
      as waived it was stored exempt and counted in the shift's "no tax". */
   eq("and keeps it only where it takes tax off", waivesTax(L({ taxClass: "FOOD", noTax: true }), PA), false);
-  eq("the lock on it is worked out with the store's own rates", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
+  eq("the lock on it is worked out with the store's own rates", /const gate = needsManager\(lines, store\.rates\)[;\s]/.test(saleFn), true);
   eq("a waived line is stored as it was actually taxed", /taxClass: taxedAs\(l\)/.test(saleFn), true);
   eq("where prices already include the tax it is refused, not half done",
      /if \(store\.inclusive && lines\.some\(\(l\) => l\.noTax\)\) \{\s*return refuse\(/.test(saleFn) &&
@@ -10117,11 +10118,11 @@ section("The register: deals");
   const sale = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   const built = sale.slice(sale.indexOf("const rung:"), sale.indexOf("const lines = applyDeals"));
 
-  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\((rung|withTagAlongs\(rung, tagLinks\)), deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
+  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\((rung|withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)), deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
   /* Nothing about a deal is read from the request while the lines are
      built; the only deal figures are the ones applyDeals writes. */
   eq("nothing about a deal is read from the browser", built.length > 500 && !/deal/i.test(built.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), true);
-  eq("deals are worked in before the manager lock is decided", sale.indexOf("const lines = applyDeals") > 0 && sale.indexOf("const lines = applyDeals") < sale.indexOf("const gate = needsManager(lines, store.rates);"), true);
+  eq("deals are worked in before the manager lock is decided", sale.indexOf("const lines = applyDeals") > 0 && sale.indexOf("const lines = applyDeals") < sale.indexOf("const gate = needsManager(lines, store.rates)"), true);
   eq("what a deal took off is stored apart from what a cashier gave",
      /dealDiscount: toDollars\(totals\.dealCents\)/.test(sale) && /dealDiscount: toDollars\(lineDealCents\(l\)\)/.test(sale) && /discount: toDollars\(lineDiscountCents\(l\)\)/.test(sale), true);
   /* A till holding yesterday's deals has just taken the wrong money.
@@ -10146,7 +10147,7 @@ section("The register: deals");
 
   /* ---- The screen. ---- */
 
-  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\((rung|withTagAlongs\(rung, tagLinks\)), deals \?\? \[\], date\), \[rung, (tagLinks, )?deals, date\]\);/.test(reg), true);
+  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\((rung|withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)), deals \?\? \[\], date\), \[rung, (level, )?(tagLinks, )?deals, date\]\);/.test(reg), true);
   eq("the till says what it believes the sale comes to", /expectCents: totals\.totalCents,/.test(reg), true);
   eq("told the price changed, it fetches the deals again and keeps no tender", /if \(r\.body\?\.repriced\) \{\s*await loadBoot\(\);\s*setTenders\(\[\]\);/.test(reg), true);
   eq("Deals is offered to an owner only", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setDialog\(\{ kind: "deals" \}\)\}>/.test(reg), true);
@@ -10876,7 +10877,7 @@ section("The register: tag-alongs");
 
   const sale = fn(server, "saveSale");
   /* The lock. Everything on the screen is a courtesy; this is what puts the deposit on. */
-  eq("the server puts the charges on itself, before the sale is priced", /const lines = applyDeals\(withTagAlongs\(rung, tagLinks\), deals, date\);/.test(sale) && sale.indexOf("withTagAlongs(rung, tagLinks)") < sale.indexOf("const totals = cartTotals(lines"), true);
+  eq("the server puts the charges on itself, before the sale is priced", /const lines = applyDeals\(withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\), deals, date\);/.test(sale) && sale.search(/withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)/) < sale.indexOf("const totals = cartTotals(lines"), true);
   eq("from the store's own links, for the items it has proved are the store's", /const tagLinks = await tagLinksFor\(storeId, itemIds\);/.test(sale) && sale.indexOf("await tagLinksFor(storeId, itemIds)") > sale.indexOf("if (items.length !== itemIds.length) return refuse("), true);
   /* Sent as well as built, the customer pays the deposit twice. */
   eq("a tag line that was sent is not read", /for \(const \[i, l\] of rawLines\.entries\(\)\) \{[\s\S]{0,260}if \(l\.tagOf\) continue;/.test(sale), true);
@@ -10890,7 +10891,7 @@ section("The register: tag-alongs");
   eq("an item whose charge was not found rings nothing", /if \(c\.tagAlongId && links\.items\[c\.tagAlongId\]\) links\.of\[c\.id\] = c\.tagAlongId;/.test(linksFor), true);
   eq("the charge is taxed by its department, in use or not, as a sale would", /prisma\.department\.findMany\(\{ where: \{ storeId, id: \{ in: deptIds \} \} \}\)/.test(linksFor), true);
   /* Two copies of the rule would drift, and the till would be refused its own total. */
-  eq("the till is handed the same links the server prices with", (server.match(/tagLinksFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /tagLinksFor\(storeId\),\n  \]\);/.test(fn(server, "bootFor")) && /\n    tagAlongs,\n/.test(fn(server, "bootFor")), true);
+  eq("the till is handed the same links the server prices with", (server.match(/tagLinksFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /\n    tagLinksFor\(storeId\),\n/.test(fn(server, "bootFor")) && /\n    tagAlongs,\n/.test(fn(server, "bootFor")), true);
 
   const link = fn(admin, "linkItems");
   eq("a charge named by the request has to be this store's", /const charge = await candidate\(storeId, chargeId\);\s*if \(!charge\) return bad\("[^"]+", 404\);/.test(link) && /prisma\.item\.findFirst\(\{ where: \{ id, storeId \}, include: \{ department: true \} \}\)/.test(fn(admin, "candidate")), true);
@@ -10911,14 +10912,14 @@ section("The register: tag-alongs");
   eq("a new price leaves a dated row, like any other", (save.match(/priceChange\.create\(/g) ?? []).length, 2);
   eq("it is made with a code no scanner reads, in this store", /data: \{ storeId, upc: `\$\{TAG_CODE\}\$\{randomBytes\(5\)\.toString\("hex"\)\.toUpperCase\(\)\}`,/.test(save) && /export const TAG_CODE = "TAG-";/.test(admin), true);
   eq("switching one off or on touches this store's item only", /prisma\.item\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setChargeActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setChargeActive")), true);
-  const asks = [...admin.matchAll(/(prisma|tx)\.(item|department|priceChange)\.(findFirst|findMany|updateMany|count|groupBy|create)\(\{[\s\S]{0,140}/g)].map((m) => m[0]);
+  const asks = [...admin.matchAll(/(prisma|tx)\.(item|department|priceChange)\.(findFirst|findMany|updateMany|count|groupBy|create)\(\{(?=([^\n]{0,140}\n?[^\n]{0,90}))/g)].map((m) => m[0] + m[4]);
   eq("every question the tag-alongs ask names the store", [asks.length >= 14, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
   eq("the arithmetic reaches no database", /prisma|node:|\.\/server|tagAdmin/.test(pure), false);
   eq("nor does the screen", /lib\/prisma|register\/server|tagAdmin|lib\/auth|node:/.test(screen), false);
 
   /* ---- The till. ---- */
 
-  eq("the till builds the sale's charges the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\(rung, tagLinks\), deals \?\? \[\], date\), \[rung, tagLinks, deals, date\]\);/.test(reg), true);
+  eq("the till builds the sale's charges the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\), deals \?\? \[\], date\), \[rung, (level, )?tagLinks, deals, date\]\);/.test(reg), true);
   eq("it does not send them", /lines: lines\.filter\(\(l\) => !l\.tagOf\)\.map\(\(l\) => \(\{\s*description: l\.description,/.test(reg), true);
   eq("nor hold them", /totalCents: totals\.totalCents, lines: lines\.filter\(\(l\) => !l\.tagOf\) \}\)/.test(reg), true);
   /* A percentage off the sale would otherwise be worked on the deposits too, and then not given. */
@@ -10927,7 +10928,7 @@ section("The register: tag-alongs");
   eq("a receipt brought back as a return does not bring its tag lines too", /\.filter\(\(l\) => !l\.refund && l\.amount > 0 && !l\.tagAlong\)/.test(reg), true);
   eq("a tag line cannot be tapped, so it cannot be removed or changed on its own", /onClick=\{l\.tagOf \? undefined : \(\) => setSelected\(selected === l\.key \? null : l\.key\)\}/.test(reg), true);
   eq("six bottles are six items, not twelve", /lines\.reduce\(\(n, l\) => \(l\.tagOf \? n : n \+ l\.qty\), 0\)/.test(reg), true);
-  eq("the tag-alongs screen is the owner's, and the till fetches its links again after a change", /if \(office === "tags" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg), true);
+  eq("the tag-alongs screen is the owner's, and the till fetches its links again after a change", /if \(office === "tags" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg.slice(reg.indexOf("<TagAlongs"), reg.indexOf("/>", reg.indexOf("<TagAlongs")))), true);
   eq("taking a charge off everything asks first", /sure \? \(/.test(screen) && /Yes, take it off all/.test(screen), true);
 
   /* ---- The migration. ---- */
@@ -10936,4 +10937,152 @@ section("The register: tag-alongs");
   /* A default that is a constant does not rewrite a table the till is writing to. */
   eq("what it adds is empty or a constant, so nothing on file changes", /"tagAlongId" TEXT;/.test(sql) && /"tagAlong" BOOLEAN NOT NULL DEFAULT false;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "|CREATE TABLE/.test(sql), true);
   eq("removing a charge from the price book takes it off its items, not the items with it", /FOREIGN KEY \("tagAlongId"\) REFERENCES "Item"\("id"\) ON DELETE SET NULL/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: price levels.
+
+   A second price list — wholesale, staff. It is money off for whoever
+   the cashier says is entitled to it, so what matters is what cannot
+   happen: a price the store did not set, a level used without the
+   manager it takes, a level's price kept by a sale that is no longer on
+   the level, a deal stacked on a special price, one store's wholesale
+   price ringing in another, a clerk writing a price list.
+--------------------------------------------------------- */
+section("The register: price levels");
+
+{
+  const line = (key: string, itemId: string | null, extra: Partial<CartLine> = {}): CartLine => ({ key, description: key, departmentId: "d1", itemId, upc: "", qty: 1, unitCents: 249, taxClass: "STANDARD", negative: false, restricted: false, ...extra });
+  const ws: PriceLevel = { id: "ws", name: "Wholesale", clerkOk: false, prices: { cola: 195, crisps: 300, free: 0, half: 1.5, silly: MAX_LEVEL_CENTS + 1 } };
+  const staff: PriceLevel = { ...ws, id: "st", name: "Staff", clerkOk: true };
+  const rung = [line("a", "cola", { qty: 3 }), line("b", "milk"), line("c", null)];
+  const on = atLevel(rung, ws);
+
+  /* ---- What a level does to a sale. ---- */
+
+  eq("an item the level prices rings at the level's price", [on[0].unitCents, on[0].levelName, on[0].shelfCents], [195, "Wholesale", 249]);
+  eq("everything else is left exactly as it was rung", [on[1], on[2]], [rung[1], rung[2]]);
+  eq("no level, and nothing changes", [atLevel(rung, null), atLevel(rung, undefined)], [rung, rung]);
+  eq("a level can be dearer than the shelf", atLevel([line("d", "crisps")], ws)[0].unitCents, 300);
+  /* A level's list is the store's; these would each be a price nobody meant. */
+  eq("a price of nothing, a fraction of a cent or past the most is no price", atLevel([line("f", "free"), line("h", "half"), line("s", "silly")], ws).map((l) => [l.unitCents, l.levelName]), [[249, undefined], [249, undefined], [249, undefined]]);
+  eq("a name that is only on the list's prototype is not an item", levelCents(ws, line("p", "toString")), null);
+  /* What comes back is what was paid, and the receipt says what that was. */
+  eq("a return is not re-priced", atLevel([line("r", "cola", { refund: true })], ws)[0], line("r", "cola", { refund: true }));
+  eq("nor a paidout, nor a tag-along", atLevel([line("n", "cola", { negative: true }), line("t", "cola", { tagOf: "a" })], ws).map((l) => l.unitCents), [249, 249]);
+  eq("the level is applied afresh: twice is once", atLevel(on, ws), on);
+  eq("switching it off puts every price back", atLevel(on, null), rung);
+  eq("changing level re-prices from the shelf, not from the last level", atLevel(on, { ...ws, name: "Other", prices: { cola: 220 } }).map((l) => [l.unitCents, l.shelfCents, l.levelName])[0], [220, 249, "Other"]);
+  /* A line that arrives SAYING it is on a level. */
+  eq("a level a line only claims counts for nothing", atLevel([line("x", "milk", { levelName: "Wholesale" })], ws)[0], line("x", "milk"));
+  eq("a claimed level with a shelf price beside it goes back to that shelf price", atLevel([line("y", "milk", { levelName: "Wholesale", shelfCents: 419, unitCents: 1 })], null)[0].unitCents, 419);
+  eq("a discount already on the line is held to what the line now comes to", [atLevel([line("z", "cola", { discountCents: 249 })], ws)[0].discountCents, atLevel([line("z", "cola", { discountCents: 20 })], ws)[0].discountCents], [195, 20]);
+  eq("whether a level priced anything", [onLevel(on), onLevel(atLevel([line("b", "milk")], ws)), onLevel(rung)], [true, false, false]);
+  eq("and what it took off the shelf prices", [levelSavingCents(on), levelSavingCents(atLevel([line("d", "crisps", { qty: 2 })], ws)), levelSavingCents(rung)], [3 * 54, -102, 0]);
+  eq("the sale is totalled at the level's prices by the same code as any other", cartTotals(on, { standard: 6, food: 0 }, false).subtotalCents, 3 * 195 + 249 + 249);
+
+  /* A special price is the whole of what that customer was promised. */
+  const twoFor: Deal = { id: "d", name: "2 for $3", kind: "PRICE", buyQty: 2, priceCents: 300, getQty: 1, percentOff: 100, startDate: "2026-01-01", endDate: "2026-12-31", itemIds: ["cola"] };
+  eq("a deal is not stacked on a level's price", [applyDeals(atLevel([line("a", "cola", { qty: 2 })], ws), [twoFor], "2026-06-01")[0].dealCents ?? 0, applyDeals([line("a", "cola", { qty: 2 })], [twoFor], "2026-06-01")[0].dealCents], [0, 198]);
+
+  /* ---- Who may use one. ---- */
+
+  eq("a level takes a manager unless the owner said cashiers may use it", [levelTakesManager(ws, on), levelTakesManager(staff, atLevel(rung, staff))], [true, false]);
+  eq("but only when it priced something", [levelTakesManager(ws, atLevel([line("b", "milk")], ws)), levelTakesManager(null, rung), levelTakesManager(undefined, on)], [false, false, false]);
+
+  /* ---- What can be on a list. ---- */
+
+  eq("an ordinary item can be priced on a level", levelItemProblem({ active: true, isTag: false, negative: false }), null);
+  eq("not one switched off, a tag-along, or money going out", [typeof levelItemProblem({ active: false, isTag: false, negative: false }), typeof levelItemProblem({ active: true, isTag: true, negative: false }), typeof levelItemProblem({ active: true, isTag: false, negative: true })], ["string", "string", "string"]);
+  eq("a name is one short line", [levelNameOf("  Whole   sale \n"), levelNameOf("x".repeat(60)).length, levelNameOf(7), levelNameOf(null)], ["Whole sale", 24, "", ""]);
+  eq("a price is read the way it is typed, up to the most", [levelCentsOf("21.50"), levelCentsOf("$1,021.50"), levelCentsOf(0.1), levelCentsOf("0"), levelCentsOf("-1"), levelCentsOf("five"), levelCentsOf(""), levelCentsOf(String(MAX_LEVEL_CENTS / 100)), levelCentsOf(String(MAX_LEVEL_CENTS / 100 + 0.01))], [2150, 102150, 10, null, null, null, null, MAX_LEVEL_CENTS, null]);
+  eq("a store has a handful of levels and a level a bounded list", [MAX_LEVELS <= 6, MAX_LEVEL_ITEMS <= 1000], [true, true]);
+
+  /* ---- The server. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/levels/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/levelAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/levels.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/PriceLevels.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261229090000_register_pricelevels/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.search(new RegExp(`(export )?async function ${name}\\(`));
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* This is the price book. A clerk who could write a level could sell anything at any price. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("making a level, and pricing an item on one, ask for the owner on every verb", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [4, 4, false]);
+
+  const sale = fn(server, "saveSale");
+  /* The lock: which level is all the till says. */
+  eq("the server prices the sale on the level itself, before tag-alongs, deals and totals", /const lines = applyDeals\(withTagAlongs\(atLevel\(rung, level\), tagLinks\), deals, date\);/.test(sale) && sale.indexOf("atLevel(rung, level)") < sale.indexOf("const totals = cartTotals(lines"), true);
+  eq("from the store's own levels, in use, for the items it has proved are the store's", /const level = levelId \? \(await levelsFor\(storeId, itemIds\)\)\.find\(\(l\) => l\.id === levelId\) \?\? null : null;/.test(sale) && sale.indexOf("await levelsFor(storeId, itemIds)") > sale.indexOf("if (items.length !== itemIds.length) return refuse("), true);
+  /* Rung at shelf prices instead, the customer is charged more than the total they were just told. */
+  eq("a level that is not there any more refuses the sale rather than ringing it some other way", /if \(levelId && !level\) \{\s*return \{ ok: false, status: 409, error: "[^"]+", repriced: true \};/.test(sale), true);
+  eq("nothing a line says about a level is read from the request", /levelName: l\.|shelfCents: l\.|levelName: String|shelfCents: Number/.test(sale.slice(0, sale.indexOf("const lines = applyDeals("))), false);
+  eq("a sale on a level takes a manager, decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\) \?\? \(levelTakesManager\(level, lines\) \? \("level" as const\) : null\);/.test(sale) && /level: "That price level takes a manager\.",/.test(server), true);
+  eq("the level is written on the sale by the name it had, only when it priced something", /priceLevel: level && onLevel\(lines\) \? level\.name : "",/.test(sale), true);
+  eq("and what a line would have cost is taken from the price book, not from the till", /shelfPrice: l\.levelName \? toDollars\(toCents\(itemById\.get\(l\.itemId \?\? ""\)\?\.retailPrice \?\? 0\) \|\| \(l\.shelfCents \?\? l\.unitCents\)\) : null,/.test(sale), true);
+
+  const lf = fn(server, "levelsFor");
+  eq("the levels are asked of this store, and only the ones in use", /prisma\.priceLevel\.findMany\(\{ where: \{ storeId, active: true \}, orderBy: \{ createdAt: "asc" \} \}\)/.test(lf), true);
+  /* A price row hangs off its level by a plain foreign key. */
+  eq("their prices are asked of this store too, not only of the level", /where: \{ storeId, levelId: \{ in: levels\.map\(\(l\) => l\.id\) \}, \.\.\.\(itemIds \? \{ itemId: \{ in: itemIds \} \} : \{\}\) \},/.test(lf), true);
+  /* Two copies of the rule would drift, and the till would be refused its own total. */
+  eq("the till is handed the same levels the server prices with", (server.match(/levelsFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /levelsFor\(storeId\),\n  \]\);/.test(fn(server, "bootFor")) && /\n    levels,\n/.test(fn(server, "bootFor")), true);
+
+  /* Kept at the level's price, a held sale comes back cheap with nothing
+     to say why, and is rung that way with no manager asked. */
+  const hold = fn(server, "saveHold");
+  eq("a held line that was on a level is parked at its shelf price, with the level's name", /unitCents: Math\.round\(Number\(typeof l\.levelName === "string" && l\.levelName && Number\.isFinite\(Number\(l\.shelfCents\)\) \? l\.shelfCents : l\.unitCents\)\) \|\| 0,/.test(hold) && /\.\.\.\(typeof l\.levelName === "string" && l\.levelName \? \{ levelName: l\.levelName\.slice\(0, 24\) \} : \{\}\),/.test(hold) && !/shelfCents:/.test(hold), true);
+
+  /* ---- The owner's half. ---- */
+
+  const setP = fn(admin, "setLevelPrice");
+  eq("a level named by the request has to be this store's", /prisma\.priceLevel\.findFirst\(\{ where: \{ id: levelId, storeId \}, select: \{ id: true \} \}\)/.test(setP) && /if \(!level\) return bad\("[^"]+", 404\);/.test(setP), true);
+  eq("and so does the item", /prisma\.item\.findFirst\(\{ where: \{ id: itemId, storeId \}, include: \{ department: true \} \}\)/.test(setP) && /if \(!item\) return bad\("[^"]+", 404\);/.test(setP), true);
+  eq("what may be priced is decided by the rule the screen shows", /const why = levelItemProblem\(\{ active: item\.active, isTag: carried > 0 \|\| item\.upc\.startsWith\(TAG_CODE\), negative: Boolean\(item\.department\?\.negative\) \}\);\s*if \(why\) return bad\(why, 409\);/.test(setP), true);
+  eq("the price has to be one a level can hold", /const cents = levelCentsOf\(body\?\.price\);\s*if \(cents === null\) return bad\(/.test(setP), true);
+  eq("the row is written under the store's own key", /where: \{ storeId_levelId_itemId: \{ storeId, levelId: level\.id, itemId: item\.id \} \},/.test(setP) && /create: \{ storeId, levelId: level\.id, itemId: item\.id, price: toDollars\(cents\)/.test(setP), true);
+  eq("a level's list is bounded", /if \(count >= MAX_LEVEL_ITEMS\) return bad\(/.test(setP), true);
+  /* PriceChange is the SHELF price's history, and an invoice's cost change waits for as long as it is the item's newest row there. */
+  eq("a level price writes nothing into the shelf price's history", /priceChange/.test(admin.replace(/\/\*[\s\S]*?\*\//g, "")), false);
+  eq("taking a price off touches this store's row for that level and item only", /prisma\.itemLevelPrice\.deleteMany\(\{ where: \{ storeId, levelId, itemId \} \}\)/.test(fn(admin, "removeLevelPrice")), true);
+  const saveL = fn(admin, "saveLevel");
+  eq("a level that is changed has to be this store's", /prisma\.priceLevel\.updateMany\(\{ where: \{ id, storeId \}, data: \{ name,/.test(saveL) && /if \(done\.count === 0\) return bad\("[^"]+", 404\);/.test(saveL), true);
+  eq("a store makes so many levels and no more", /const have = await prisma\.priceLevel\.count\(\{ where: \{ storeId \} \}\);\s*if \(have >= MAX_LEVELS\) return bad\(/.test(saveL), true);
+  /* The safe side is the default: nobody ticked a box to make a price list a manager's. */
+  eq("a new level takes a manager unless the owner says otherwise", /data: \{ storeId, name, clerkOk: body\?\.clerkOk === true \}/.test(saveL), true);
+  eq("two levels in one store do not share a name", /prisma\.priceLevel\.findFirst\(\{ where: \{ storeId, name: \{ equals: name, mode: "insensitive" \}/.test(saveL), true);
+  eq("switching one off or on touches this store's level only", /prisma\.priceLevel\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setLevelActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setLevelActive")), true);
+  const asks = [...admin.matchAll(/prisma\.(item|priceLevel|itemLevelPrice)\.(findFirst|findMany|updateMany|deleteMany|count|groupBy|create|upsert)\(\{(?=([^\n]{0,140}\n?[^\n]{0,90}))/g)].map((m) => m[0] + m[3]);
+  eq("every question the price levels ask names the store", [asks.length >= 13, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|levelAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|levelAdmin|lib\/auth|node:/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("the till prices the sale on its level the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\(atLevel\(rung, level\), tagLinks\), deals \?\? \[\], date\), \[rung, level, tagLinks, deals, date\]\);/.test(reg), true);
+  /* Looked up every time, so one the owner switched off is simply gone. */
+  eq("the level is looked up in the store's list, never kept as a copy", /const level = useMemo\(\(\) => boot\?\.levels\?\.find\(\(l\) => l\.id === levelId\) \?\? null, \[boot\?\.levels, levelId\]\);/.test(reg), true);
+  eq("the till sends which level and the price that was rung, not what the level costs", /priceLevelId: level && onLevel\(lines\) \? level\.id : undefined,/.test(reg) && /unitCents: l\.shelfCents \?\? l\.unitCents,/.test(reg), true);
+  /* Left on, the next customer gets the last one's prices. */
+  eq("a level is for one sale: it is cleared wherever the sale is", (reg.match(/setNoTaxAll\(false\);\n\s*setLevelId\(null\);/g) ?? []).length, 2);
+  eq("the till says a level takes a manager before the server has to", /const gate = needsManager\(lines, boot\.rates\) \?\? \(levelTakesManager\(level, lines\) \? "level" : null\);/.test(reg), true);
+  eq("a sale resumed from hold goes back on its level by name", /const heldOn = r\.body\.lines\.find\(\(l\) => l\.levelName\)\?\.levelName;\s*const back = heldOn \? boot\?\.levels\?\.find\(\(l\) => l\.name === heldOn\) : undefined;\s*if \(back\) setLevelId\(back\.id\);/.test(reg), true);
+  eq("the button is offered only in a store that has a level", /\{\(boot\.levels\?\.length \?\? 0\) > 0 && \(\s*<button className=\{`reg-fn/.test(reg), true);
+  eq("the price levels screen is the owner's, and the till fetches its levels again after a change", /if \(office === "levels" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg.slice(reg.indexOf("<PriceLevels"), reg.indexOf("/>", reg.indexOf("<PriceLevels")))), true);
+  eq("the receipt says which prices it was rung at", /\{r\.level && \(/.test(reg) && /\{r\.level\} prices/.test(reg) && /level: r\.priceLevel \|\| undefined,/.test(reg), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the price level migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 2 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 4, true);
+  eq("what it adds to the sale tables is empty or a constant, so nothing on file changes", /"priceLevel" TEXT NOT NULL DEFAULT '';/.test(sql) && /"shelfPrice" DOUBLE PRECISION;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), true);
+  eq("a level's name and an item's price on a level are each the store's own", /UNIQUE INDEX IF NOT EXISTS "PriceLevel_storeId_name_key" ON "PriceLevel"\("storeId", "name"\)/.test(sql) && /UNIQUE INDEX IF NOT EXISTS "ItemLevelPrice_storeId_levelId_itemId_key" ON "ItemLevelPrice"\("storeId", "levelId", "itemId"\)/.test(sql), true);
+  eq("removing an item or a level takes its prices with it", (sql.match(/REFERENCES "(Item|PriceLevel)"\("id"\) ON DELETE CASCADE/g) ?? []).length, 2);
 }

@@ -41,4 +41,5 @@ export const EXPECTED_MIGRATIONS: readonly string[] = [
   "20261227150000_register_accounts",
   "20261228090000_register_giftcards",
   "20261228150000_register_tagalongs",
+  "20261229090000_register_pricelevels",
 ];

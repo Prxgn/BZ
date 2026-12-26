@@ -4659,6 +4659,14 @@ select.reg-text{appearance:auto;}
 .reg-line.reg-tagline{cursor:default;padding-top:4px;padding-bottom:9px;font-size:14px;color:var(--r-mute);border-top:0;margin-top:-1px;background:none;}
 .reg-line.reg-tagline .reg-qty{color:var(--r-mute);font-weight:400;}
 .reg-totags{margin:0 0 12px 8px;}
+/* Price levels. */
+.reg-tag.reg-level{background:rgba(226,179,60,.16);color:var(--r-gold,#e2b33c);border-color:rgba(226,179,60,.4);}
+.reg-onlevel span:first-child{color:var(--r-gold,#e2b33c);}
+.reg-acctpay label.reg-levelwho{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14.5px;color:var(--r-ink);}
+.reg-levelwho input{width:22px;height:22px;flex:none;}
+.reg-levelset{margin-top:12px;padding:14px;border:1px solid var(--r-line);border-radius:12px;display:grid;gap:10px;max-width:520px;}
+.reg-levelset p{margin:0;}
+.reg-dealfind.reg-levelon li{grid-template-columns:minmax(0,1fr) auto auto;gap:8px;}
 .reg-tags .reg-acctpay{grid-template-columns:minmax(0,1fr);}
 .reg-tagdept{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;max-width:640px;}
 .reg-tagon{max-height:none;}

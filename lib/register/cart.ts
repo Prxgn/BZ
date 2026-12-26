@@ -51,6 +51,11 @@ export interface CartLine {
       the line it belongs to. Built by withTagAlongs (lib/register/tagalong)
       from the store's links, never rung and never sent. */
   tagOf?: string;
+  /** Rung on a price level ("Wholesale"): the level's name, and what the
+      line would have cost at the shelf price. Set by atLevel
+      (lib/register/levels) from the store's own list, never by a till. */
+  levelName?: string;
+  shelfCents?: number;
 }
 
 /** The fields the money on a line is worked from. The optional ones read

@@ -230,6 +230,25 @@ a return knows not to bring the deposit back twice. No chains: a charge
 carries no charge. `/api/register/tagalongs` asks for the owner on every
 verb.
 
+**Price levels** (under `Deals`, owner only) are a second price list —
+"Wholesale", "Staff". A `PriceLevel` has an `ItemLevelPrice` per item it
+covers; a sale put on a level rings those items at that price and
+everything else at the shelf price. The till sends *which* level
+(`priceLevelId`) and never what it costs: `atLevel`
+(`lib/register/levels.ts`, pure) prices the lines, on the till from the
+levels in `boot` and again in `saveSale` from the server's own
+(`levelsFor` — one function for both). It runs first, before tag-alongs
+and deals; a line a level priced takes no deal on top, and a return is
+never re-priced. A level takes an owner's login or the manager PIN
+unless the owner ticked `clerkOk` — the fourth thing that does, decided
+in `saveSale`. A level that is gone refuses the sale (`repriced`) rather
+than ringing it at some other price. A held line is parked at its
+**shelf** price with the level's name: kept at the level's price it
+would come back cheap and be rung with no manager asked. A level price
+writes **nothing** to `PriceChange` — that is the shelf price's history,
+and an invoice's cost change waits on being its item's newest row there.
+`/api/register/levels` asks for the owner on every verb.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

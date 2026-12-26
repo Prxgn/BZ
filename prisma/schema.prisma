@@ -189,6 +189,8 @@ model Store {
   houseAccounts HouseAccount[]
   accountEntries AccountEntry[]
   giftCards GiftCard[]
+  priceLevels PriceLevel[]
+  levelPrices ItemLevelPrice[]
   giftCardEntries GiftCardEntry[]
 }
 
@@ -1093,6 +1095,8 @@ model Item {
   tagAlongId String?
   tagAlong   Item?   @relation("TagAlong", fields: [tagAlongId], references: [id], onDelete: SetNull)
   carriedBy  Item[]  @relation("TagAlong")
+  /// What it costs on the store's other price lists, if anything.
+  levelPrices ItemLevelPrice[]
 
   @@unique([storeId, upc])
   @@index([storeId, departmentId])
@@ -1647,6 +1651,45 @@ model DaySheet {
  * than typed, which is the point of having both in one app.
  * ---------------------------------------------------------
  */
+/// A second price list — "Wholesale", "Staff". The owner names it and
+/// says what each item costs on it; a sale put on it rings those items
+/// at that price and everything else at the shelf price.
+model PriceLevel {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name    String
+  /// A cashier may put a sale on it alone. Otherwise it takes an owner's
+  /// login or the manager PIN, like a discount.
+  clerkOk Boolean @default(false)
+  /// Switched off, never deleted: its prices are remembered.
+  active  Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  prices ItemLevelPrice[]
+
+  @@unique([storeId, name])
+}
+
+/// What one item costs on one level.
+model ItemLevelPrice {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  levelId String
+  level   PriceLevel @relation(fields: [levelId], references: [id], onDelete: Cascade)
+  itemId  String
+  item    Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  price     Float    @default(0)
+  updatedBy String   @default("")
+  updatedAt DateTime @default(now())
+
+  @@unique([storeId, levelId, itemId])
+  @@index([storeId, itemId])
+}
+
 model RegisterSale {
   id      String @id
   storeId String
@@ -1683,6 +1726,9 @@ model RegisterSale {
   approvedBy String  @default("")
   /// Everything deals took off this sale. Not part of `discount`.
   dealDiscount Float @default(0)
+  /// The price level the sale was rung on, by the name it had then.
+  /// Blank on an ordinary sale, and on one a level priced nothing of.
+  priceLevel   String @default("")
 
   lines   RegisterSaleLine[]
   tenders RegisterTender[]
@@ -1723,6 +1769,9 @@ model RegisterSaleLine {
   dealName     String @default("")
   /// Put on the sale by the item above it (a deposit, a fee), not rung.
   tagAlong     Boolean @default(false)
+  /// Rung on a price level: what it would have cost at the shelf price.
+  /// Null on every line a level did not price.
+  shelfPrice   Float?
 
   @@index([saleId])
   @@index([storeId, departmentId])

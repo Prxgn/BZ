@@ -30,6 +30,7 @@ import {
 } from "./cart";
 import { applyDeals } from "./deals";
 import { NO_TAGS, withTagAlongs, type TagLinks } from "./tagalong";
+import { atLevel, levelTakesManager, onLevel, type PriceLevel } from "./levels";
 import { chargeProblem, type PayKind } from "./accounts";
 import { owedCentsOf, paymentsTaken } from "./accountBooks";
 import { cardCode, cardTail, redeemProblem, type LoadKind } from "./giftcards";
@@ -144,6 +145,34 @@ export async function tagLinksFor(storeId: string, itemIds?: string[]): Promise<
   return links;
 }
 
+/**
+ * The store's price levels that are in use, each with what its items
+ * cost. For the whole store (the till's copy) or for the items on one
+ * sale (saveSale's) — one function, so the two cannot disagree about
+ * what "Wholesale" is.
+ *
+ * Both questions name the store. A price row is tied to its level and to
+ * its item by plain foreign keys, so it is asked for by store as well:
+ * another store's price for the same item id cannot be read here.
+ */
+export async function levelsFor(storeId: string, itemIds?: string[]): Promise<PriceLevel[]> {
+  const levels = await prisma.priceLevel.findMany({ where: { storeId, active: true }, orderBy: { createdAt: "asc" } });
+  if (levels.length === 0) return [];
+  const rows =
+    itemIds && itemIds.length === 0
+      ? []
+      : await prisma.itemLevelPrice.findMany({
+          where: { storeId, levelId: { in: levels.map((l) => l.id) }, ...(itemIds ? { itemId: { in: itemIds } } : {}) },
+          select: { levelId: true, itemId: true, price: true },
+        });
+  const byLevel = new Map<string, Record<string, number>>(levels.map((l) => [l.id, {}]));
+  for (const r of rows) {
+    const prices = byLevel.get(r.levelId);
+    if (prices) prices[r.itemId] = toCents(r.price);
+  }
+  return levels.map((l) => ({ id: l.id, name: l.name, clerkOk: l.clerkOk, prices: byLevel.get(l.id) ?? {} }));
+}
+
 /** The shift this person has open on this store's till, if any. */
 export async function currentShift(storeId: string, userId: string) {
   return prisma.registerShift.findFirst({ where: { storeId, userId, closedAt: null }, orderBy: { openedAt: "desc" } });
@@ -151,7 +180,7 @@ export async function currentShift(storeId: string, userId: string) {
 
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs] = await Promise.all([
+  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs, levels] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
@@ -160,6 +189,7 @@ export async function bootFor(storeId: string, userId: string) {
     prisma.houseAccount.count({ where: { storeId, active: true } }),
     prisma.giftCard.count({ where: { storeId } }),
     tagLinksFor(storeId),
+    levelsFor(storeId),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -190,6 +220,10 @@ export async function bootFor(storeId: string, userId: string) {
        total is right as things are rung. Like the deals: the till's copy,
        and the server builds the sale again from its own. */
     tagAlongs,
+    /* The store's other price lists, with what each item costs on them.
+       The till's copy, again: the server prices a sale on a level from
+       its own. A store with none never sees the button. */
+    levels,
   };
 }
 
@@ -355,7 +389,7 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 
 export type SaleResult =
   | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax"; repriced?: true; accountRefused?: true; giftRefused?: true };
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true };
 
 /** A charge the account would not take, thrown out of the sale's transaction so nothing of the sale is kept. */
 class AccountRefusal extends Error {}
@@ -369,6 +403,7 @@ const MANAGER_WHY = {
   return: "A return takes a manager.",
   discount: "That much off takes a manager.",
   notax: "Taking the tax off takes a manager.",
+  level: "That price level takes a manager.",
 } as const;
 
 /**
@@ -425,6 +460,17 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   /* The charges that ride on those items, from the store's own links.
      Asked for after the items are known to be this store's. */
   const tagLinks = await tagLinksFor(storeId, itemIds);
+
+  /* The price level the sale is on, if it is on one: looked up among
+     this store's own, in use, with its prices for these items. The till
+     sends which level and nothing about what it costs. One that is not
+     there any more — switched off while the sale was on the screen — is
+     not quietly rung at shelf prices: the customer was told a total. */
+  const levelId = typeof body?.priceLevelId === "string" ? body.priceLevelId : "";
+  const level = levelId ? (await levelsFor(storeId, itemIds)).find((l) => l.id === levelId) ?? null : null;
+  if (levelId && !level) {
+    return { ok: false, status: 409, error: "That price level isn't in use any more. Check the new total and take payment again.", repriced: true };
+  }
 
   const rung: (CartLine & { minAge: number })[] = [];
   for (const [i, l] of rawLines.entries()) {
@@ -487,7 +533,9 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   /* And the tag-alongs first, the same way: every line that carries a
      charge gets it, at its own quantity, whatever the till sent. Leaving
      the deposit off is not something a request can do. */
-  const lines = applyDeals(withTagAlongs(rung, tagLinks), deals, date);
+  /* And before either, the price level: every line the level prices is
+     set to the store's own price for it, whatever price the till sent. */
+  const lines = applyDeals(withTagAlongs(atLevel(rung, level), tagLinks), deals, date);
 
   /* Where the shelf price already has the tax in it, taking the tax off
      would mean working a different price for one customer, and the line
@@ -505,7 +553,10 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
      Decided here from the lines as the server built them — the screen
      asking for a PIN is a courtesy; this is the lock. An owner's own login
      is a manager; anybody else brings the PIN. */
-  const gate = needsManager(lines, store.rates);
+  /* A sale on a price level is the fourth, unless the owner has said
+     cashiers may use that list alone: a second price is money off for
+     whoever the cashier says is entitled to it. */
+  const gate = needsManager(lines, store.rates) ?? (levelTakesManager(level, lines) ? ("level" as const) : null);
   let approvedBy = "";
   if (gate) {
     if (who.role === "OWNER") approvedBy = who.cashier;
@@ -607,6 +658,8 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           total: toDollars(totals.totalCents),
           discount: toDollars(totals.discountCents),
           dealDiscount: toDollars(totals.dealCents),
+          // Named as it was called today; only when it priced something.
+          priceLevel: level && onLevel(lines) ? level.name : "",
           shiftId: shift?.id ?? null,
           approvedBy,
           ageChecked: body?.ageChecked === true,
@@ -628,6 +681,10 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
               dealName: lineDealCents(l) > 0 ? (l.dealName ?? "").slice(0, 60) : "",
               refund: Boolean(l.refund),
               tagAlong: Boolean(l.tagOf),
+              /* What the level saved is measured against the price book's
+                 own shelf price where it has one, not against whatever
+                 price the till happened to send for the line. */
+              shelfPrice: l.levelName ? toDollars(toCents(itemById.get(l.itemId ?? "")?.retailPrice ?? 0) || (l.shelfCents ?? l.unitCents)) : null,
             })),
           },
           tenders: {
@@ -736,7 +793,14 @@ export async function saveHold(storeId: string, who: Who, body: Record<string, u
       itemId: typeof l.itemId === "string" ? l.itemId : null,
       upc: String(l.upc ?? "").slice(0, 32),
       qty: Number(l.qty) || 1,
-      unitCents: Math.round(Number(l.unitCents)) || 0,
+      /* A line that was on a price level is parked at its SHELF price,
+         with the level's name beside it. Kept at the level's price, it
+         would come back cheap with nothing to say why — and be rung that
+         way by whoever resumed it, with no manager asked. Resumed, the
+         till puts the sale back on the level by name and prices it
+         afresh, and saveSale asks for the manager as it would have. */
+      unitCents: Math.round(Number(typeof l.levelName === "string" && l.levelName && Number.isFinite(Number(l.shelfCents)) ? l.shelfCents : l.unitCents)) || 0,
+      ...(typeof l.levelName === "string" && l.levelName ? { levelName: l.levelName.slice(0, 24) } : {}),
       taxClass: asTaxClass(l.taxClass) ?? "STANDARD",
       negative: l.negative === true,
       restricted: l.restricted === true,

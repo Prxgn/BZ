@@ -135,6 +135,10 @@ export function applyDeals<T extends CartLine>(lines: readonly T[], deals: reado
     lines.forEach((l, i) => {
       if (taken[i] || !l.itemId || !on.has(l.itemId)) return;
       if (l.negative || l.refund || !Number.isInteger(l.qty) || l.qty <= 0 || l.unitCents <= 0) return;
+      // Already at a special price: a level's price is the whole of what
+      // that customer was promised, and a deal stacked on top of it is a
+      // price nobody set.
+      if (l.levelName) return;
       for (let n = 0; n < l.qty; n++) units.push([i, l.unitCents]);
     });
     units.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
