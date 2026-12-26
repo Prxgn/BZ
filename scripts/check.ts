@@ -23,6 +23,11 @@ import { couldBeScan } from "../components/lottery/useScannerCapture";
 import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
 import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
+import { departmentFor } from "../lib/invoices/scan/departments";
+import { invoiceScanningOn } from "../lib/invoices/pilot";
+import { assemble, buildResult, pictureKind, type ReadLine, type ScannedItem, type ScannedPage } from "../lib/invoices/scan/reader";
+import { costEach, costMove, departmentCosts, learnedCase, openPriceUpdates, type ChangeRow, type KnownItem } from "../lib/invoices/receiving";
+import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, type Draft } from "../lib/invoices/draft";
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
@@ -9331,6 +9336,274 @@ section("Paste a list");
      /Add \$\{plan\.ready\.length\}[\s\S]{0,80}to the Safe — \$\{lottoMoney\(plan\.total\)\}/.test(screen), true);
   eq("a changed list has to be checked again",
      /setText\(e\.target\.value\);\s*setPlan\(null\);/.test(screen) && /setDate\(e\.target\.value\);\s*setPlan\(null\);/.test(screen), true);
+}
+
+/* ---------------------------------------------------------
+   Scanning invoices.
+
+   A photograph becomes a purchase, stock and a cost, with nobody typing
+   the figures. So the checks are about the ways that goes wrong quietly:
+   a line skipped, a case taken for a can, an old invoice moving today's
+   cost, and the same paper paid for twice.
+--------------------------------------------------------- */
+section("Scanning invoices");
+
+{
+  const ourDepartments = ["Taxable Sales", "Non-Tax Sales", "Fountain/Coffee", "Tobacco", "Beer", "Deli", "Soda", "Sandwich", "Vape", "Incense", "Store Supply"]
+    .map((name) => ({ id: name, name }));
+  const goesTo = (name: string, over: { section?: string; pack?: string } = {}, vendor = "") => departmentFor({ name, ...over }, vendor, ourDepartments);
+  eq("each thing goes to its own department",
+     [goesTo("COCA COLA 12OZ"), goesTo("BUD LIGHT 18/12 CAN"), goesTo("MARLBORO GOLD KING", { pack: "CTN" }), goesTo("DORITOS NACHO"), goesTo("SNICKERS KING"), goesTo("MONSTER ENERGY 16OZ")],
+     ["Soda", "Beer", "Tobacco", "Non-Tax Sales", "Taxable Sales", "Soda"]);
+  eq("root beer is a soda", goesTo("A&W ROOT BEER 20OZ"), "Soda");
+  eq("candy goes to Candy in a store that has one", departmentFor({ name: "SNICKERS KING" }, "", [...ourDepartments, { id: "Candy", name: "Candy" }]), "Candy");
+  eq("and something unknown is left for a person, not guessed", goesTo("ZXQV 44"), null);
+
+  const coke = "049000028904";
+  const item = (over: Partial<KnownItem> = {}): KnownItem => ({
+    itemId: "i", description: "Coca Cola 12oz", departmentId: "Soda", unitsPerCase: 12, unitCost: 0.5, retailPrice: 1,
+    deliveries: [{ date: "2026-11-01", vendor: "Bottler", unitCost: 0.5 }], ...over,
+  });
+  const cased = (caseCost: number) => ({ caseCost, unitsPerCase: 12 });
+  const rise = costMove(cased(8), item(), "2026-12-01");
+  eq("a case that went from $6 to $8 is noticed", [rise?.oldCase, rise?.newCase, rise?.percent], [6, 8, 33.3]);
+  eq("and one that did not move is not", costMove(cased(6), item(), "2026-12-01"), null);
+  /* 24 at $21.50 is $0.895833 each. Typed into the price book as $0.90 it
+     is ten cents a case away from itself, which would read as a price cut. */
+  eq("a cost typed to the cent is not a price change",
+     costMove({ caseCost: 21.5, unitsPerCase: 24 }, item({ unitCost: 0.9, deliveries: [] }), "2026-12-01"), null);
+  eq("an invoice found late is not today's price", costMove(cased(4), item({ deliveries: [{ date: "2026-12-05", vendor: "", unitCost: 0.5 }] }), "2026-11-01"), null);
+  eq("a cost is kept finer than a cent", costEach({ caseCost: 21.5, unitsPerCase: 24 }), 0.8958);
+
+  eq("a file that counts in singles does not forget the case size",
+     [learnedCase(12, 1), learnedCase(12, 24), learnedCase(null, 12), learnedCase(12, 12)], [null, 24, 12, null]);
+  eq("and recording an invoice goes by that", /const size = learnedCase\(/.test(readFileSync(join(findRoot(), "lib/invoices/server.ts"), "utf8")), true);
+
+  const spent = departmentCosts(
+    [{ departmentId: "Soda", cases: 2, caseCost: 6 }, { departmentId: "Soda", cases: 1, caseCost: 3 }, { departmentId: null, cases: 1, caseCost: 5 }],
+    (id) => (id === "Soda" ? 0.25 : 0));
+  eq("cost by department, and what it sells for", spent, [{ departmentId: "Soda", cost: 15, retail: 20 }, { departmentId: null, cost: 5, retail: 0 }]);
+
+  /* The list of price updates. */
+  const row = (over: Partial<ChangeRow>): ChangeRow => ({
+    itemId: "i", oldCost: 0.5, newCost: 0.75, newPrice: 1, reason: "vendor_invoice:b", effectiveOn: "2026-12-01",
+    item: { upc: coke, description: "Coca Cola 12oz", unitCost: 0.75, retailPrice: 1, packSize: 12, department: { name: "Soda", margin: 0.25 } }, ...over,
+  });
+  eq("a cost that moved waits for an answer", openPriceUpdates([row({})]).map((u) => [u.oldCost, u.newCost, u.percent]), [[0.5, 0.75, 50]]);
+  eq("two rises are one, from the price last agreed",
+     openPriceUpdates([row({ oldCost: 0.6 }), row({ newCost: 0.6, reason: "vendor_invoice:a" }), row({ reason: "price_kept", oldCost: 0.4, newCost: 0.5 })]).map((u) => u.oldCost), [0.5]);
+  eq("keeping the price is an answer", openPriceUpdates([row({ reason: "price_kept", oldCost: 0.75 }), row({})]), []);
+  eq("and so is changing it in the items list", openPriceUpdates([row({ item: { ...row({}).item, retailPrice: 1.25 } })]), []);
+
+  /* What stands between a reading and the books. */
+  const scanned = (upc: string, over: Partial<ScannedItem> = {}): ScannedItem => ({
+    upc, itemNumber: "", name: `Item ${upc}`, section: "", pack: "", unitsPerCase: 12, qty: 1, unitCost: 10, lineTotal: 10, status: "ok", issues: [], unread: false, ...over,
+  });
+  const page = (over: Partial<ScannedPage> = {}): ScannedPage => ({
+    vendor: "Bottler", invoiceNumber: "7", invoiceDate: "2026-12-01", dueDate: "", pageNumber: null, printedTotal: 30, printedCases: null, hardToRead: false,
+    items: [scanned("1"), scanned("2"), scanned("3")], notDelivered: [], rawText: "", photos: [], ...over,
+  });
+  const about: DraftContext = { known: {}, vendors: [], departments: ourDepartments, today: "2026-12-25" };
+  const read = (...pages: ScannedPage[]) => pages.reduce<Draft[]>((d, p) => addPage(d, p, "photo.jpg", about), []);
+  const [whole] = read(page());
+  eq("an invoice that adds up can be recorded", [blocker(whole), doubts(whole), proof(whole) !== null], [null, [], true]);
+  const [short] = read(page({ printedTotal: 40 }));
+  eq("a printed total the lines do not reach stops it", [doubts(short).length, blocker(short) !== null, proof(short)], [1, true, null]);
+  eq("until somebody has compared it with the paper", blocker({ ...short, accepted: doubts(short).join() }), null);
+  eq("and agreeing once does not cover what changes after", blocker({ ...short, accepted: doubts(short).join(), lines: short.lines.slice(1) }) !== null, true);
+  eq("a line the reader was unsure of stops it", blocker(read(page({ items: [scanned("1", { status: "check", issues: ["?"] }), scanned("2"), scanned("3")] }))[0]) !== null, true);
+  eq("a case with no size stops it, or a case is stocked as a can", blocker(read(page({ items: [scanned("1", { unitsPerCase: null }), scanned("2"), scanned("3")] }))[0]) !== null, true);
+  eq("a page that was never photographed is named", doubts(read(page({ pageNumber: 1 }), page({ pageNumber: 3, items: [scanned("8"), scanned("9"), scanned("7")], printedTotal: null }))[0]).some((w) => /Page 2/.test(w)), true);
+  const twice = read(page(), page());
+  eq("the same page twice is held back, not added up twice", [twice.length, twice[0].lines.length, twice[0].repeats.length], [1, 3, 1]);
+  const joined = read(page({ pageNumber: 1, printedTotal: null }), page({ pageNumber: 2, printedTotal: 60, items: [scanned("4"), scanned("5"), scanned("6")] }));
+  eq("two pages of one invoice are one invoice", [joined.length, joined[0].lines.length, blocker(joined[0])], [1, 6, null]);
+  const doubtful = { ...whole.lines[0], upc: coke, status: "check" as const, caseCost: 8, unitsPerCase: 12 };
+  eq("a line in doubt raises no price alarm", [moveOn(doubtful, { [coke]: item() }, "2026-12-01"), moveOn({ ...doubtful, status: "ok" }, { [coke]: item() }, "2026-12-01")?.newCase], [null, 8]);
+
+  const [bare] = read(page({ printedTotal: null }));
+  eq("with nothing printed to add up to, somebody has to count the lines", [doubts(bare).length, blocker(bare) !== null, blocker({ ...bare, accepted: doubts(bare).join() })], [1, true, null]);
+  eq("a page the paper says exists is asked for", doubts(read(page({ pageNumber: 1, pageOf: 3 }))[0]).some((w) => /Page 2, 3/.test(w)), true);
+  const plain = (...names: string[]) => names.map((name) => scanned("", { name }));
+  eq("things with no barcode at one price are not the same thing", read(page({ items: plain("Tape", "Bags", "Cups") }), page({ items: plain("Lids", "Forks", "Soap"), printedTotal: 60 }))[0].repeats.length, 0);
+
+  /* Reading a page. Each of these went wrong on a real invoice. A line is
+     its words, each with where it ends across the page. */
+  const print = (y: number, text: string): ReadLine => ({
+    y, h: 30, words: text.split(" ").map((w) => { const [t, x] = w.split("@"); return { text: t, conf: 90, x0: Number(x) - t.length * 16, x1: Number(x), y0: y - 15, y1: y + 15 }; }),
+  });
+  type Paper = [number, string][];
+  const seen = (...readings: Paper[]) => buildResult(assemble(readings.map((r) => r.map(([y, t]) => print(y, t))), 30), [""]);
+  const brief = (items: ScannedItem[]) => items.map((i) => [i.upc, i.qty, i.unitCost, i.status]);
+  const swap = (rows: Paper, y: number, from: string, to: string): Paper => rows.map(([at, t]) => [at, at === y ? t.replace(from, to) : t]);
+
+  /* A supplier nobody has seen: case size, code, retail and margin all look
+     like quantities and prices. Only the arithmetic says which is which. */
+  const psm: Paper = [
+    [100, "1@100 Case@250 12@350 Ghost@500 Raspberry@700 810169603314@1200 2.99@1350 30.35@1500 23.00@1650 23.00@1850"],
+    [150, "2@100 Case@250 24@350 Monster@500 Java@700 070847831068@1200 2.99@1350 6.62@1500 32.99@1650 65.98@1850"],
+    [200, "4@100 Piece@250 4@350 Body@500 Spray@700 719410744120@1200 6.99@1350 49.93@1500 3.50@1650 14.00@1850"],
+    [250, "1@100 Box@250 12@350 Hour@500 Licorice@700 719410737122@1200 29.99@1350 93.47@1500 22.50@1650 22.50@1850"],
+  ];
+  eq("a supplier's columns are found by what multiplies out", brief(seen(psm, psm).items),
+     [["810169603314", 1, 23, "ok"], ["070847831068", 2, 32.99, "ok"], ["719410744120", 4, 3.5, "ok"], ["719410737122", 1, 22.5, "ok"]]);
+
+  /* Red Bull prints the code under the item, beside its bars. It was paired
+     with the item after, and items went missing. */
+  const bull: Paper = [
+    [100, "RB1718@200 2@300 48@400 RED@500 BULL@600 42.00@900 0.00@1000 5.75@1100 0.00@1200 72.50@1400"], [145, "611269991000@800 30.00@1300"],
+    [200, "RB36463@200 1@300 12@400 RED@500 LARGE@620 43.23@900 0.00@1000 1.00@1100 0.00@1200 42.23@1400"], [245, "611269133448@800"],
+    [300, "RB203753@200 1@300 24@400 YELLOW@560 54.70@900 0.00@1000 5.75@1100 0.00@1200 48.95@1400"], [345, "611269113570@800 0.00@1300"],
+    [400, "RB242816@200 2@300 48@400 WINTER@560 54.70@900 0.00@1000 5.75@1100 0.00@1200 97.90@1400"], [445, "611269001846@800"],
+  ];
+  eq("a code under its item belongs to that item, and a discount comes off", brief(seen(bull, bull).items),
+     [["611269991000", 2, 36.25, "ok"], ["611269133448", 1, 42.23, "ok"], ["611269113570", 1, 48.95, "ok"], ["611269001846", 2, 48.95, "ok"]]);
+
+  const long = swap(psm, 100, "810169603314", "10853195000464");
+  eq("a fourteen digit code is not cut to twelve that happen to pass", seen(long, long).items[0].upc, "10853195000464");
+  const stuck = swap(psm, 150, "2@100 Case@250 24@350 Monster@500 Java@700 070847831068@1200", "Monster@500 Java@700 2070847831068@1200");
+  eq("a quantity printed against the code is not one of its digits", seen(stuck, stuck).items[1].upc, "070847831068");
+  eq("figures read in different tries still prove a line", brief(seen(swap(psm, 150, "65.98", "~~"), swap(psm, 150, "32.99", "~~")).items)[1], ["070847831068", 2, 32.99, "ok"]);
+  const lost = swap(swap(psm, 150, "2@100", "~@100"), 150, "65.98", "~~");
+  eq("a quantity nobody could read is not taken for one", seen(lost, lost).items[1].status, "check");
+  const smudge = swap(psm, 200, psm[2][1], "#@100 6.99@1300 49.93@1450");
+  eq("a line that would not read is owned up to", [seen(smudge, smudge).items.length, seen(smudge, smudge).items[2].status], [4, "check"]);
+  const nil = swap(swap(psm, 200, "4@100", "0@100"), 200, "14.00", "0.00");
+  eq("a delivery one reading saw is not filed as nothing", [seen(nil, nil, nil, psm).notDelivered.length, seen(nil, nil).notDelivered.length], [0, 1]);
+
+  /* A soda receipt prints the code over the figures. Short names ("RC") made
+     each code look like the last line of the item above. */
+  const soda: Paper = [
+    [100, "20z24@100 RC@250 078000041408/10001111@900"], [130, "54.00@120 1@400 24@550 21.50@750 0.00@950 21.50@1300"],
+    [160, "20z24@100 SK@250 078000113402/10001130@900"], [190, "54.00@120 2@400 48@550 21.50@750 0.00@950 43.00@1300"],
+    [220, "20z24@100 AW@250 078000054408/10001109@900"], [250, "54.00@120 1@400 24@550 21.50@750 0.00@950 21.50@1300"],
+    [280, "16z24@100 VN@250 078000023749/10146508@900"], [310, "36.00@120 6@400 144@550 14.50@750 0.00@950 87.00@1300"],
+  ];
+  eq("a code over its item belongs to that item, name and all", [brief(seen(soda, soda).items), seen(soda, soda).items.every((i) => i.name)],
+    [[["078000041408", 1, 21.5, "ok"], ["078000113402", 2, 21.5, "ok"], ["078000054408", 1, 21.5, "ok"], ["078000023749", 6, 14.5, "ok"]], true]);
+
+  /* A photo that lost its last column shows the cost twice, and "1 x 2.68 =
+     2.68" is true of every row of it. Three had come. The page's own total
+     is what can prove the ones. */
+  const ones: Paper = psm.map(([y, l]) => [y, l.replace(/^\d+@100/, "1@100").replace(/([\d.]+)@1650 [\d.]+@1850$/, "$1@1650 $1@1850")]);
+  const allOnes = (heading: string) => buildResult(assemble([ones, ones].map((r) => r.map(([y, l]) => print(y, l))), 30), [heading]).items.filter((i) => i.status === "ok").length;
+  eq("a cost printed twice does not prove that one came, a total does", [allOnes(""), allOnes("INVOICE TOTAL 81.99")], [0, 4]);
+
+  /* 312546627529 was read twice with a digit too many, which happens to pass
+     its check digit. */
+  const long13 = swap(psm, 150, "070847831068", "3125846627529"), short12 = swap(psm, 150, "070847831068", "312586627529");
+  eq("a digit too many is not agreed with by a code without it", seen(long13, long13, short12).items[1].status, "check");
+  /* "Beverages 8" under eight cases is their subtotal and not another item. */
+  const group: Paper = [...psm, [300, "Cat0019@300 Beverages@500 8@600 125.48@1850"]];
+  eq("a group's subtotal is not an item", seen(group, group).items.length, 4);
+  /* "PKG 5 60 110.00", its label misread, on a receipt whose earlier
+     subtotals were known for what they were. */
+  const pkg: Paper = [...soda, [340, "YRG@200 7@400 168@550 108.50@1300"]], tail: Paper = [...soda, [340, "YRG@200 7@400 168@550 109.50@1300"]];
+  eq("a subtotal is known by its sum, and a line that is not one is kept", [pkg, tail].map((p) => seen(p, p).items.filter((i) => !i.upc).length), [0, 1]);
+
+  /* $2,592.86 was on all four readings of a heading, each beside a different
+     misreading, and $2.92 was taken. The number was read once, wrongly. */
+  const headed = (...h: string[]) => { const r = buildResult(assemble([psm, psm].map((p) => p.map(([y, l]) => print(y, l))), 30), h); return [r.printedTotal, r.invoiceNumber, r.numberUnsure]; };
+  eq("the heading is what most readings of it say, and is doubted when they do not agree", [
+    headed("INVOICE NO: 806964\nTOTAL DUE 82.86\nTOTAL DUE 2592.86", "TOTAL DUE 2582.86\nTOTAL DUE 2592.86", "TOTAL DUE 2.92\nTOTAL DUE 2592.86"),
+    headed("INVOICE NO: 806966\nTOTAL DUE 125.48", "INVOICE NO: 806966\nTOTAL DUE 125.48", "TOTAL DUE 125.48"),
+  ], [[2592.86, "806964", true], [125.48, "806966", false]]);
+  const [vague] = read(page({ invoiceNumber: "806964", numberUnsure: true }));
+  eq("a number read two ways is asked about, until it is changed", [vague, { ...vague, number: "806966" }].map((d) => doubts(d).some((w) => /invoice number/.test(w))), [true, false]);
+
+  /* iPhone photos were refused by every browser but Safari, and a HEIC sent as
+     "photo.jpeg" was too, wherever it was opened. */
+  const starts = (hex: string, text = "") => pictureKind(new Uint8Array([...(hex.match(/../g) ?? []).map((h) => parseInt(h, 16)), ...[...text].map((c) => c.charCodeAt(0))]));
+  eq("a picture is known by what is in it", [
+    starts("ffd8ffe1"), starts("89504e470d0a1a0a"), starts("00000024", "ftypheic\0\0\0\0mif1heic"), starts("00000018", "ftypmif1\0\0\0\0mif1heic"), starts("0000001c", "ftypavif\0\0\0\0mif1avif"),
+    starts("49492a0008000000"), starts("4d4d002a00000008"), starts("", "RIFF\0\0\0\0WEBP"), starts("", "GIF89a"), starts("424d8a7bf9010000000036"), starts("", "%PDF-1.7"),
+  ], ["jpeg", "png", "heif", "heif", "avif", "tiff", "tiff", "webp", "gif", "bmp", "pdf"]);
+  eq("and a file of text, or a video, is not one", [starts("", "upc,description,qty"), starts("", "BM Wholesale,Invoice 12"), starts("", "{\"lines\":[]}"), starts("00000018", "ftypmp42\0\0\0\0isommp42"), starts("")], [null, null, null, null, null]);
+
+  /* The reader stands alone: no service to be switched on, billed or down. */
+  const reader = readFileSync(join(findRoot(), "lib/invoices/scan/reader.js"), "utf8");
+  eq("the reader calls nobody", /https?:\/\/|\/api\//.test(reader), false);
+  const engine = ["tesseract.min.js", "worker.min.js", "tesseract-core-lstm.js", "tesseract-core-lstm.wasm", "tesseract-core-simd-lstm.js", "tesseract-core-simd-lstm.wasm", "eng.traineddata.gz", "pdf.min.js", "pdf.worker.min.js", "picture-worker.js", "libheif.js", "libheif.wasm", "UTIF.js", "pako_inflate.min.js"];
+  eq("and everything it loads ships with the app", engine.filter((f) => !existsSync(join(findRoot(), "public/invoice-reader", f))), []);
+  /* While one store tries this screen, the others keep the old one, and the
+     old one still has its model reader and the package it needs. So for now
+     the promise is kept where it can be: nothing the scanning screen is
+     built from may reach that reader or any such package. When the trial
+     ends and the old screen goes, this becomes "no such package at all". */
+  const scanningFiles = [
+    "components/modules/invoices/InvoiceModule.tsx", "components/modules/invoices/ScanInvoices.tsx", "components/modules/invoices/DraftInvoice.tsx",
+    "components/modules/invoices/PriceUpdates.tsx", "lib/invoices/draft.ts", "lib/invoices/receiving.ts", "lib/invoices/server.ts",
+    "lib/invoices/scan/departments.ts", "lib/invoices/scan/reader.js", "app/api/invoices/route.ts", "app/api/invoices/match/route.ts",
+    "app/api/invoices/prices/route.ts", "app/api/invoices/received/route.ts",
+  ];
+  eq("nothing the scanning screen is built from reaches an AI service",
+     scanningFiles.filter((f) => /anthropic|openai|generative-ai|insights\/read/.test(readFileSync(join(findRoot(), f), "utf8"))), []);
+
+  /* The trial. One deployment serves every store, so which store sees the
+     new screen is asked on the screen, by name. */
+  eq("the store trying it is found however its name is typed",
+     ["Star Food Mart", "Starfoodmart", "STAR FOOD MART #2", " star-food mart "].map(invoiceScanningOn), [true, true, true, true]);
+  eq("and no other store is, nor one with no name",
+     ["Punxstore", "One Stop", "Altoona 7th Street", "Sandbox", "Food Mart", "North Star Food Mart", "", null, undefined].map(invoiceScanningOn),
+     [false, false, false, false, false, false, false, false, false]);
+  const shell = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
+  const picked = shell.slice(shell.indexOf('case "invoices":'), shell.indexOf('case "bank":'));
+  eq("every other store is given the Invoices screen it already had",
+     [/const scanning = invoiceScanningOn\(initialData\.storeName\);/.test(shell),
+      /return scanning\s*\? <ScanningInvoices [^>]*\/>\s*: <InvoiceModule onToast=\{showToast\} \/>;/.test(picked),
+      /import \{ JobberModule, InvoiceModule \} from "\.\.\/modules\/JobberModule";/.test(shell),
+      /import \{ InvoiceModule as ScanningInvoices \} from "\.\.\/modules\/invoices\/InvoiceModule";/.test(shell)],
+     [true, true, true, true]);
+  const asked = shell.slice(shell.indexOf("const refreshInbox"), shell.indexOf("useEffect(", shell.indexOf("const refreshInbox")));
+  eq("and is not asked about price updates it has no screen for",
+     [asked.indexOf("if (!scanning ||") > 0 && asked.indexOf("if (!scanning ||") < asked.indexOf('fetch("/api/invoices/prices")'), (shell.match(/\/api\/invoices\/prices/g) ?? []).length],
+     [true, 1]);
+  /* The old screen is kept by not touching it. If these go, a store that is
+     not in the trial opens Invoices and finds half of it missing. */
+  eq("the old screen and what it reads with are still there",
+     ["lib/insights/read.ts", "app/api/invoices/ingest/route.ts"].filter((f) => !existsSync(join(findRoot(), f)))
+       .concat(/export function InvoiceModule\(/.test(readFileSync(join(findRoot(), "components/modules/JobberModule.tsx"), "utf8")) ? [] : ["InvoiceModule"]),
+     []);
+  const guard = readFileSync(join(findRoot(), "proxy.ts"), "utf8");
+  eq("only the reader's own files may start compiled code",
+     [/\$\{isReader \? " 'wasm-unsafe-eval'" : ""\}/.test(guard), (guard.match(/'wasm-unsafe-eval'/g) ?? []).length, /isReader = request\.nextUrl\.pathname\.startsWith\("\/invoice-reader\/"\)/.test(guard)],
+     [true, 1, true]);
+
+  /* A PDF comes from outside the store. This version of the PDF engine can
+     be made to run code a file carries unless it is told not to build any. */
+  eq("a PDF is opened without letting it run anything of its own",
+     [(reader.match(/getDocument\(/g) ?? []).length, /getDocument\(\{[^}]*isEvalSupported: false/.test(reader), /isEvalSupported: true/.test(reader)],
+     [1, true, false]);
+
+  /* Ids that arrive in a request. Each of these was found by taking the
+     store out of the lookup and seeing that nothing failed: a price set on
+     another store's item left a row in this store pointing at it, and an
+     invoice id that another store holds answered with that store's total. */
+  const pricing = readFileSync(join(findRoot(), "app/api/invoices/prices/route.ts"), "utf8");
+  const priced = pricing.slice(pricing.indexOf("export async function POST"));
+  eq("a price is only ever set on an item of the signed-in store",
+     [/prisma\.item\.findFirst\(\{ where: \{ id: itemId, storeId: session\.storeId \}/.test(priced),
+      (priced.match(/prisma\.item\.find/g) ?? []).length,
+      priced.indexOf("prisma.item.findFirst") < priced.indexOf("prisma.$transaction"),
+      /prisma\.item\.updateMany\(\{ where: \{ id: item\.id, storeId: session\.storeId \}/.test(priced)],
+     [true, 1, true, true]);
+  const taking = readFileSync(join(findRoot(), "app/api/invoices/route.ts"), "utf8");
+  const held = taking.slice(taking.indexOf("const held ="), taking.indexOf("await recordInvoice("));
+  eq("an invoice id another store holds is not found, and says nothing about theirs",
+     [/if \(held\.storeId !== session\.storeId\) return NextResponse\.json\(\{ error: "Not found" \}, \{ status: 404 \}\);/.test(held),
+      held.indexOf("held.storeId !== session.storeId") > 0 && held.indexOf("held.storeId !== session.storeId") < held.indexOf("held.total"),
+      (held.match(/held\.total/g) ?? []).length],
+     [true, true, 1]);
+
+  /* Recording. */
+  const recording = readFileSync(join(findRoot(), "lib/invoices/server.ts"), "utf8");
+  const write = recording.slice(recording.indexOf("prisma.$transaction([", recording.indexOf("export async function recordInvoice")));
+  eq("the invoice, its purchase and its costs are written together or not at all",
+     ["vendorInvoice.create", "purchase.create", "purchaseLine.createMany", "priceChange.createMany"].filter((w) => !write.slice(0, write.indexOf("]);")).includes(w)), []);
+  eq("a purchase carries its invoice's id, so deleting one takes the other",
+     /prisma\.purchase\.create\(\{\s*data: \{ id: inv\.id/.test(recording) && /prisma\.purchase\.deleteMany\(\{ where: \{ id, storeId \} \}\)/.test(recording), true);
+  eq("an invoice already keyed by hand under Daily is not paid for twice", /prisma\.purchase\.findFirst\(\{ where: same/.test(recording), true);
+  eq("a department from another store is refused", /l\.departmentId && !deptById\.has\(l\.departmentId\)/.test(recording), true);
 }
 
 function finish() {

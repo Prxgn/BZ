@@ -23,6 +23,8 @@ import { MonthlyModule } from "../modules/monthly/MonthlyModule";
 import { BankModule, DocumentsModule, ScanDataModule, MultiStoreModule, AccountModule } from "../modules/MiscModules";
 import { ShiftModule, FuelModule, PriceBookModule } from "../modules/ShiftModule";
 import { JobberModule, InvoiceModule } from "../modules/JobberModule";
+import { InvoiceModule as ScanningInvoices } from "../modules/invoices/InvoiceModule";
+import { invoiceScanningOn } from "@/lib/invoices/pilot";
 import { TaxModule } from "../modules/TaxModule";
 
 type LayoutMode = "sidebar" | "dashboard";
@@ -166,6 +168,13 @@ export function AppShell({
   const current = MODULES.find((m) => m.id === selected) ?? MODULES[0];
 
   const [inboxCount, setInboxCount] = useState(0);
+  /* Costs a supplier has moved and nobody has answered. On the menu, because
+     the invoice is recorded by whoever took the delivery and the price is
+     set by whoever looks at the app next. */
+  const [priceCount, setPriceCount] = useState(0);
+  /* One store is trying the scanning screen; the rest keep the one they
+     had, and are not asked a question about prices they cannot answer. */
+  const scanning = invoiceScanningOn(initialData.storeName);
   const refreshInbox = useCallback(async () => {
     try {
       const res = await fetch("/api/inbox");
@@ -175,7 +184,14 @@ export function AppShell({
     } catch {
       // A failed poll is not worth a toast: the badge just stays as it was.
     }
-  }, []);
+    if (!scanning || !canSeeModule(role, "invoices")) return;
+    try {
+      const res = await fetch("/api/invoices/prices");
+      if (res.ok) setPriceCount(((await res.json()).rows ?? []).length);
+    } catch {
+      // As above.
+    }
+  }, [role, scanning]);
 
   useEffect(() => {
     void refreshInbox();
@@ -281,7 +297,9 @@ export function AppShell({
       case "jobber":
         return <JobberModule onToast={showToast} />;
       case "invoices":
-        return <InvoiceModule onToast={showToast} />;
+        return scanning
+          ? <ScanningInvoices onToast={showToast} onCountsChanged={refreshInbox} />
+          : <InvoiceModule onToast={showToast} />;
       case "bank":
         return <BankModule onToast={showToast} />;
       case "documents":
@@ -376,7 +394,7 @@ export function AppShell({
               out; this is the part that stays on screen while it scrolls. */}
           <div className="side-nav-inner">
             <div className="side-nav-title">Modules</div>
-            <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount }} grouped />
+            <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount, invoices: priceCount }} grouped />
             <div className="side-nav-footer">
               {layoutToggle}
               {panelToggle}
@@ -390,7 +408,7 @@ export function AppShell({
           <div className="top-nav-in">
             <span className="top-brand">{initialData.storeName || "Your Store"}</span>
             <div className="top-tabs">
-              <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount }} />
+              <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount, invoices: priceCount }} />
             </div>
             <div className="top-nav-right">
               {layoutToggle}
@@ -453,7 +471,7 @@ export function AppShell({
           <NavButtons
             grouped
             role={role}
-            badges={{ inbox: inboxCount }}
+            badges={{ inbox: inboxCount, invoices: priceCount }}
             selected={selected}
             onSelect={(id) => {
               pick(id);

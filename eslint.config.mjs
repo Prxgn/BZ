@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Other people's built files, served as they came.
+    "public/invoice-reader/**",
   ]),
 ]);
 

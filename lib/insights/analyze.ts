@@ -54,7 +54,7 @@ function marginPct(cost: number, retail: number): number {
 
 // Retail price that restores a target margin at the new cost, rounded to a
 // price a store would actually put on a shelf.
-function priceForMargin(cost: number, targetMarginPct: number): number {
+export function priceForMargin(cost: number, targetMarginPct: number): number {
   if (targetMarginPct >= 100) return cost;
   const raw = cost / (1 - targetMarginPct / 100);
   // Round up to the next 9-cent ending — the convention almost every
