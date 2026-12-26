@@ -29,6 +29,12 @@ import {
   type TenderKind,
 } from "./cart";
 import { applyDeals } from "./deals";
+import { NO_TAGS, withTagAlongs, type TagLinks } from "./tagalong";
+import { atLevel, levelTakesManager, onLevel, type PriceLevel } from "./levels";
+import { chargeProblem, type PayKind } from "./accounts";
+import { owedCentsOf, paymentsTaken } from "./accountBooks";
+import { cardCode, cardTail, redeemProblem, type LoadKind } from "./giftcards";
+import { giftBalanceOf, giftLoadsTaken } from "./giftBooks";
 import { dealsFor } from "./dealAdmin";
 
 /**
@@ -52,7 +58,7 @@ const MAX_UNIT_CENTS = 10_000_00; // $10,000 on one line is a typo or a scanner 
 const MAX_QTY = 999;
 const MAX_LINES = 200;
 const MAX_MOVE_CENTS = 100_000_00;
-const KINDS: TenderKind[] = ["cash", "card", "ebt", "check"];
+const KINDS: TenderKind[] = ["cash", "card", "ebt", "check", "account", "gift"];
 export const EVENT_KINDS = ["NO_SALE", "DROP", "PAY_OUT", "PAY_IN"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -106,6 +112,67 @@ function shapeItem(item: ItemRow, dept: DeptRow | null) {
   };
 }
 
+/**
+ * The store's tag-alongs: which items carry a charge, and what each
+ * charge rings as. For the whole store (the till's copy) or for the
+ * items on one sale (saveSale's) — one function, so the two cannot
+ * disagree about what a deposit is.
+ *
+ * The charge is asked for by store as well as by id: `tagAlongId` is a
+ * plain foreign key, and a row pointing at another store's item must
+ * ring nothing rather than that store's price. A charge that has been
+ * switched off rings nothing either.
+ */
+export async function tagLinksFor(storeId: string, itemIds?: string[]): Promise<TagLinks> {
+  if (itemIds && itemIds.length === 0) return NO_TAGS;
+  const carriers = await prisma.item.findMany({
+    where: { storeId, tagAlongId: { not: null }, ...(itemIds ? { id: { in: itemIds } } : {}) },
+    select: { id: true, tagAlongId: true },
+  });
+  if (carriers.length === 0) return NO_TAGS;
+  const tagIds = [...new Set(carriers.flatMap((c) => (c.tagAlongId ? [c.tagAlongId] : [])))];
+  const charges = await prisma.item.findMany({ where: { storeId, id: { in: tagIds }, active: true }, select: ITEM });
+  const deptIds = [...new Set(charges.flatMap((c) => (c.departmentId ? [c.departmentId] : [])))];
+  // Every department, in use or not: a sale prices with the same.
+  const depts = deptIds.length ? await prisma.department.findMany({ where: { storeId, id: { in: deptIds } } }) : [];
+  const deptById = new Map(depts.map((d) => [d.id, d]));
+  const links: TagLinks = { of: {}, items: {} };
+  for (const c of charges) {
+    const shaped = shapeItem(c, c.departmentId ? deptById.get(c.departmentId) ?? null : null);
+    links.items[c.id] = { id: shaped.id, upc: shaped.upc, description: shaped.description || "Charge", unitCents: shaped.unitCents, departmentId: shaped.departmentId, taxClass: shaped.taxClass, negative: shaped.negative };
+  }
+  for (const c of carriers) if (c.tagAlongId && links.items[c.tagAlongId]) links.of[c.id] = c.tagAlongId;
+  return links;
+}
+
+/**
+ * The store's price levels that are in use, each with what its items
+ * cost. For the whole store (the till's copy) or for the items on one
+ * sale (saveSale's) — one function, so the two cannot disagree about
+ * what "Wholesale" is.
+ *
+ * Both questions name the store. A price row is tied to its level and to
+ * its item by plain foreign keys, so it is asked for by store as well:
+ * another store's price for the same item id cannot be read here.
+ */
+export async function levelsFor(storeId: string, itemIds?: string[]): Promise<PriceLevel[]> {
+  const levels = await prisma.priceLevel.findMany({ where: { storeId, active: true }, orderBy: { createdAt: "asc" } });
+  if (levels.length === 0) return [];
+  const rows =
+    itemIds && itemIds.length === 0
+      ? []
+      : await prisma.itemLevelPrice.findMany({
+          where: { storeId, levelId: { in: levels.map((l) => l.id) }, ...(itemIds ? { itemId: { in: itemIds } } : {}) },
+          select: { levelId: true, itemId: true, price: true },
+        });
+  const byLevel = new Map<string, Record<string, number>>(levels.map((l) => [l.id, {}]));
+  for (const r of rows) {
+    const prices = byLevel.get(r.levelId);
+    if (prices) prices[r.itemId] = toCents(r.price);
+  }
+  return levels.map((l) => ({ id: l.id, name: l.name, clerkOk: l.clerkOk, prices: byLevel.get(l.id) ?? {} }));
+}
+
 /** The shift this person has open on this store's till, if any. */
 export async function currentShift(storeId: string, userId: string) {
   return prisma.registerShift.findFirst({ where: { storeId, userId, closedAt: null }, orderBy: { openedAt: "desc" } });
@@ -113,12 +180,16 @@ export async function currentShift(storeId: string, userId: string) {
 
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift, deals] = await Promise.all([
+  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs, levels] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
     currentShift(storeId, userId),
     dealsFor(storeId),
+    prisma.houseAccount.count({ where: { storeId, active: true } }),
+    prisma.giftCard.count({ where: { storeId } }),
+    tagLinksFor(storeId),
+    levelsFor(storeId),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -139,6 +210,20 @@ export async function bootFor(storeId: string, userId: string) {
        and the server prices again with its own (saveSale); a till holding
        stale ones is told so, not believed. */
     deals,
+    /* How many customers have an open account. A store with none never
+       sees "On account" among the ways to pay. */
+    houseAccounts,
+    /* How many gift cards the store has sold. A store that has sold none
+       never sees "Gift card" among the ways to pay. */
+    giftCards,
+    /* Which items carry a charge of their own (a bottle deposit), so the
+       total is right as things are rung. Like the deals: the till's copy,
+       and the server builds the sale again from its own. */
+    tagAlongs,
+    /* The store's other price lists, with what each item costs on them.
+       The till's copy, again: the server prices a sale on a level from
+       its own. A store with none never sees the button. */
+    levels,
   };
 }
 
@@ -303,8 +388,13 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 }
 
 export type SaleResult =
-  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax"; repriced?: true };
+  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } }; repeat: boolean }
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true };
+
+/** A charge the account would not take, thrown out of the sale's transaction so nothing of the sale is kept. */
+class AccountRefusal extends Error {}
+/** The same for a gift card that does not hold what the till took from it. */
+class GiftRefusal extends Error {}
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
 
@@ -313,6 +403,7 @@ const MANAGER_WHY = {
   return: "A return takes a manager.",
   discount: "That much off takes a manager.",
   notax: "Taking the tax off takes a manager.",
+  level: "That price level takes a manager.",
 } as const;
 
 /**
@@ -366,8 +457,26 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   const itemById = new Map(items.map((i) => [i.id, i]));
   if (items.length !== itemIds.length) return refuse("Something on that sale isn't in this store's price book.", 404);
 
+  /* The charges that ride on those items, from the store's own links.
+     Asked for after the items are known to be this store's. */
+  const tagLinks = await tagLinksFor(storeId, itemIds);
+
+  /* The price level the sale is on, if it is on one: looked up among
+     this store's own, in use, with its prices for these items. The till
+     sends which level and nothing about what it costs. One that is not
+     there any more — switched off while the sale was on the screen — is
+     not quietly rung at shelf prices: the customer was told a total. */
+  const levelId = typeof body?.priceLevelId === "string" ? body.priceLevelId : "";
+  const level = levelId ? (await levelsFor(storeId, itemIds)).find((l) => l.id === levelId) ?? null : null;
+  if (levelId && !level) {
+    return { ok: false, status: 409, error: "That price level isn't in use any more. Check the new total and take payment again.", repriced: true };
+  }
+
   const rung: (CartLine & { minAge: number })[] = [];
   for (const [i, l] of rawLines.entries()) {
+    // A tag line is never read: it is built below, from the links. One
+    // that was sent would otherwise be charged a second time.
+    if (l.tagOf) continue;
     const item = typeof l.itemId === "string" ? itemById.get(l.itemId) ?? null : null;
     const departmentId = typeof l.departmentId === "string" && l.departmentId ? l.departmentId : item?.departmentId ?? null;
     const dept = departmentId ? deptById.get(departmentId) ?? null : null;
@@ -413,12 +522,20 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     });
   }
 
+  // Nothing but tag lines was sent: there is no sale under them.
+  if (rung.length === 0) return refuse("Nothing has been rung.");
+
   /* Deals, from the store's own list and the sale's own day. Whatever
      the browser said a deal took off is not read at all — applyDeals
      writes the figure on every line afresh — so a deal can be neither
      invented nor enlarged from the till. Done before the manager lock,
      because what a clerk may give is a share of the price after it. */
-  const lines = applyDeals(rung, deals, date);
+  /* And the tag-alongs first, the same way: every line that carries a
+     charge gets it, at its own quantity, whatever the till sent. Leaving
+     the deposit off is not something a request can do. */
+  /* And before either, the price level: every line the level prices is
+     set to the store's own price for it, whatever price the till sent. */
+  const lines = applyDeals(withTagAlongs(atLevel(rung, level), tagLinks), deals, date);
 
   /* Where the shelf price already has the tax in it, taking the tax off
      would mean working a different price for one customer, and the line
@@ -436,7 +553,10 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
      Decided here from the lines as the server built them — the screen
      asking for a PIN is a courtesy; this is the lock. An owner's own login
      is a manager; anybody else brings the PIN. */
-  const gate = needsManager(lines, store.rates);
+  /* A sale on a price level is the fourth, unless the owner has said
+     cashiers may use that list alone: a second price is money off for
+     whoever the cashier says is entitled to it. */
+  const gate = needsManager(lines, store.rates) ?? (levelTakesManager(level, lines) ? ("level" as const) : null);
   let approvedBy = "";
   if (gate) {
     if (who.role === "OWNER") approvedBy = who.cashier;
@@ -475,6 +595,34 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     settled = [{ kind: "cash", amountCents: totals.totalCents, tenderedCents: totals.totalCents }];
   }
 
+  /* Part of this sale is going on a customer's account. The till says
+     whose; that it is this store's is proved here, and whether it is open
+     and has the room is decided inside the transaction below, behind the
+     store's lock — two tills charging one account at once would otherwise
+     each be told there was room. */
+  const onAccountCents = settled.filter((t) => t.kind === "account").reduce((s, t) => s + t.amountCents, 0);
+  let account: { id: string; name: string; active: boolean; limit: number } | null = null;
+  if (onAccountCents > 0) {
+    const accountId = typeof body?.accountId === "string" ? body.accountId : "";
+    account = accountId ? await prisma.houseAccount.findFirst({ where: { id: accountId, storeId }, select: { id: true, name: true, active: true, limit: true } }) : null;
+    if (!account) return { ok: false, status: 400, error: "Pick whose account this goes on.", accountRefused: true };
+  }
+  let owedAfter = 0;
+
+  /* Part of this sale is being paid with a gift card. The till says which
+     card, by the number on it; that it is this store's is proved here, and
+     whether it holds enough is decided inside the transaction below,
+     behind the store's lock — two tills spending one card at once would
+     otherwise each be told the money was there. */
+  const giftCents = settled.filter((t) => t.kind === "gift").reduce((s, t) => s + t.amountCents, 0);
+  let gift: { id: string; code: string; active: boolean } | null = null;
+  if (giftCents > 0) {
+    const code = cardCode(body?.giftCode);
+    gift = code ? await prisma.giftCard.findUnique({ where: { storeId_code: { storeId, code } }, select: { id: true, code: true, active: true } }) : null;
+    if (!gift) return { ok: false, status: 400, error: "Scan the gift card again: that number isn't one of this store's.", giftRefused: true };
+  }
+  let giftLeft = 0;
+
   // The shift is whichever one this cashier has open — looked up, never
   // taken from the browser, so a sale cannot be filed against somebody
   // else's drawer.
@@ -485,7 +633,19 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
       // One receipt number at a time per store.
       await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`;
       const last = await tx.registerSale.aggregate({ where: { storeId, date }, _max: { number: true } });
-      return tx.registerSale.create({
+      if (account) {
+        const owed = await owedCentsOf(tx, storeId, account.id);
+        const why = chargeProblem({ name: account.name, active: account.active, limitCents: toCents(account.limit), owedCents: owed }, onAccountCents);
+        if (why) throw new AccountRefusal(why);
+        owedAfter = owed + onAccountCents;
+      }
+      if (gift) {
+        const held = await giftBalanceOf(tx, storeId, gift.id);
+        const why = redeemProblem({ active: gift.active, balanceCents: held }, giftCents);
+        if (why) throw new GiftRefusal(why);
+        giftLeft = held - giftCents;
+      }
+      const made = await tx.registerSale.create({
         data: {
           id,
           storeId,
@@ -498,6 +658,8 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           total: toDollars(totals.totalCents),
           discount: toDollars(totals.discountCents),
           dealDiscount: toDollars(totals.dealCents),
+          // Named as it was called today; only when it priced something.
+          priceLevel: level && onLevel(lines) ? level.name : "",
           shiftId: shift?.id ?? null,
           approvedBy,
           ageChecked: body?.ageChecked === true,
@@ -518,6 +680,11 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
               dealDiscount: toDollars(lineDealCents(l)),
               dealName: lineDealCents(l) > 0 ? (l.dealName ?? "").slice(0, 60) : "",
               refund: Boolean(l.refund),
+              tagAlong: Boolean(l.tagOf),
+              /* What the level saved is measured against the price book's
+                 own shelf price where it has one, not against whatever
+                 price the till happened to send for the line. */
+              shelfPrice: l.levelName ? toDollars(toCents(itemById.get(l.itemId ?? "")?.retailPrice ?? 0) || (l.shelfCents ?? l.unitCents)) : null,
             })),
           },
           tenders: {
@@ -525,13 +692,42 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           },
         },
       });
+      // What they now owe is written with the sale or not at all: a sale
+      // on file that nobody owes for is the store giving the goods away.
+      if (account) {
+        await tx.accountEntry.create({
+          data: { storeId, accountId: account.id, date, kind: "CHARGE", amount: toDollars(onAccountCents), saleId: id, userId: who.userId, cashier: who.cashier, shiftId: shift?.id ?? null },
+        });
+      }
+      // What came off the card is written with the sale or not at all: a
+      // sale on file that no card paid for is the goods given away.
+      if (gift) {
+        await tx.giftCardEntry.create({
+          data: { storeId, cardId: gift.id, date, kind: "REDEEM", amount: toDollars(giftCents), saleId: id, userId: who.userId, cashier: who.cashier, shiftId: shift?.id ?? null },
+        });
+      }
+      return made;
     });
     return {
       ok: true,
       repeat: false,
-      sale: { id, number: sale.number, date, subtotalCents: totals.subtotalCents, taxCents: totals.taxCents, totalCents: totals.totalCents, discountCents: totals.discountCents, dealCents: totals.dealCents, changeCents: change },
+      sale: {
+        id,
+        number: sale.number,
+        date,
+        subtotalCents: totals.subtotalCents,
+        taxCents: totals.taxCents,
+        totalCents: totals.totalCents,
+        discountCents: totals.discountCents,
+        dealCents: totals.dealCents,
+        changeCents: change,
+        ...(account ? { account: { name: account.name, chargedCents: onAccountCents, owedCents: owedAfter } } : {}),
+        ...(gift ? { gift: { tail: cardTail(gift.code), usedCents: giftCents, leftCents: giftLeft } } : {}),
+      },
     };
   } catch (e) {
+    if (e instanceof AccountRefusal) return { ok: false, status: 409, error: e.message, accountRefused: true };
+    if (e instanceof GiftRefusal) return { ok: false, status: 409, error: e.message, giftRefused: true };
     // The same id arriving twice at the same instant: the second insert
     // loses the race on the primary key. It is the same sale.
     const again = await prisma.registerSale.findUnique({ where: { id } });
@@ -597,7 +793,14 @@ export async function saveHold(storeId: string, who: Who, body: Record<string, u
       itemId: typeof l.itemId === "string" ? l.itemId : null,
       upc: String(l.upc ?? "").slice(0, 32),
       qty: Number(l.qty) || 1,
-      unitCents: Math.round(Number(l.unitCents)) || 0,
+      /* A line that was on a price level is parked at its SHELF price,
+         with the level's name beside it. Kept at the level's price, it
+         would come back cheap with nothing to say why — and be rung that
+         way by whoever resumed it, with no manager asked. Resumed, the
+         till puts the sale back on the level by name and prices it
+         afresh, and saveSale asks for the manager as it would have. */
+      unitCents: Math.round(Number(typeof l.levelName === "string" && l.levelName && Number.isFinite(Number(l.shelfCents)) ? l.shelfCents : l.unitCents)) || 0,
+      ...(typeof l.levelName === "string" && l.levelName ? { levelName: l.levelName.slice(0, 24) } : {}),
       taxClass: asTaxClass(l.taxClass) ?? "STANDARD",
       negative: l.negative === true,
       restricted: l.restricted === true,
@@ -650,6 +853,12 @@ export interface Summary {
   payInCents: number;
   departments: { departmentId: string | null; name: string; code: string; cents: number }[];
   tenders: Record<TenderKind, number>;
+  /** Payments customers made on their accounts, by how they paid. Not
+      sales — the sale was counted the day it was charged. */
+  onAccount: Record<PayKind, number>;
+  /** Money put on gift cards, by how it was paid. Not sales either — the
+      sale is counted the day the card is spent. */
+  giftLoads: Record<LoadKind, number>;
   moves: { kind: string; cents: number; note: string; cashier: string; at: string }[];
 }
 export type DaySummary = Summary & { date: string };
@@ -661,11 +870,11 @@ type DeptNamed = { id: string; name: string; code: string; sortOrder: number; ta
 /** The figures a register's own report prints. Voids are counted and kept
     out of every money figure. Used for a day and for a shift alike, so the
     two cannot add the same sales up differently. */
-function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[]): Summary {
+function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[], onAccount: Record<PayKind, number>, giftLoads: Record<LoadKind, number>): Summary {
   const done = sales.filter((s) => s.status === "DONE");
   const voided = sales.filter((s) => s.status !== "DONE");
   const byDept = new Map<string, number>();
-  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0 };
+  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0 };
   const named = new Map(departments.map((d) => [d.id, d]));
   let refunds = 0;
   let refundCents = 0;
@@ -719,6 +928,8 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
       }))
     ).map(({ departmentId, name, code, cents }) => ({ departmentId, name, code, cents })),
     tenders,
+    onAccount,
+    giftLoads,
     moves: events
       .filter((e) => e.kind !== "NO_SALE")
       .map((e) => ({ kind: e.kind, cents: toCents(e.amount), note: e.note, cashier: e.cashier, at: e.createdAt.toISOString() })),
@@ -727,30 +938,39 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
 
 /** The day so far, the way a register's own report reads. */
 export async function daySummary(storeId: string, date: string): Promise<DaySummary> {
-  const [sales, events, departments] = await Promise.all([
+  const [sales, events, departments, onAccount, giftLoads] = await Promise.all([
     prisma.registerSale.findMany({ where: { storeId, date }, include: { lines: true, tenders: true } }),
     prisma.registerEvent.findMany({ where: { storeId, date } }),
     prisma.department.findMany({ where: { storeId } }),
+    paymentsTaken(storeId, { date }),
+    giftLoadsTaken(storeId, { date }),
   ]);
-  return { date, ...summarize(sales, events, departments) };
+  return { date, ...summarize(sales, events, departments, onAccount, giftLoads) };
 }
 
 /** One shift: its sales, its drawer moves, and what the drawer should hold. */
 export async function shiftReport(storeId: string, userId: string) {
   const shift = await currentShift(storeId, userId);
   if (!shift) return null;
-  const [sales, events, departments] = await Promise.all([
+  const [sales, events, departments, onAccount, giftLoads] = await Promise.all([
     prisma.registerSale.findMany({ where: { storeId, shiftId: shift.id }, include: { lines: true, tenders: true } }),
     prisma.registerEvent.findMany({ where: { storeId, shiftId: shift.id } }),
     prisma.department.findMany({ where: { storeId } }),
+    paymentsTaken(storeId, { shiftId: shift.id }),
+    giftLoadsTaken(storeId, { shiftId: shift.id }),
   ]);
-  const s = summarize(sales, events, departments);
+  const s = summarize(sales, events, departments, onAccount, giftLoads);
   const expectedCents = expectedDrawerCents({
     openingCents: toCents(shift.openingCash),
     cashSalesCents: s.tenders.cash,
     payInCents: s.payInCents,
     payOutCents: s.payOutCents,
     dropCents: s.dropCents,
+    // Cash paid on an account went into this drawer. Left out, an honest
+    // drawer counts over by exactly what the customer paid.
+    onAccountCashCents: s.onAccount.cash,
+    // The same for cash that bought a gift card.
+    giftCashCents: s.giftLoads.cash,
   });
   return { shift: { id: shift.id, date: shift.date, cashier: shift.cashier, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() }, ...s, expectedCents };
 }
@@ -871,12 +1091,24 @@ export async function applyToCloseOut(storeId: string, date: string) {
     [day.tenders.card, /credit|card/i, /ebt|gift/i, "Credit Cards"],
     [day.tenders.ebt, /ebt|food stamp/i, undefined, "EBT"],
     [day.tenders.check, /\bchecks?\b/i, undefined, "Check"],
+    // Sold, and not paid for yet: it belongs with how the day was paid,
+    // or the sheet reads short by every sale that went on a tab.
+    [day.tenders.account, /house|on account|receivable|\btabs?\b/i, undefined, "House accounts"],
+    // Paid for on the day the card was sold, and spent today.
+    [day.tenders.gift, /gift/i, undefined, "Gift cards"],
   ] as const) {
     if (cents === 0) continue;
     const line = moneyLine("MONEY_IN", re, not);
     if (line) await set(line.id, line.name, cents);
     else skipped.push(label);
   }
+  /* Money that came in for sales rung on another day. The sheet has no
+     line that means that, and putting it on Cash would make today look
+     like it sold more than it did — so it is said, not written. */
+  if (day.onAccount.cash + day.onAccount.card + day.onAccount.check > 0) skipped.push("Payments on account");
+  // The same for money put on gift cards: it is owed to whoever holds
+  // the card until it is spent, and is not today's sales.
+  if (day.giftLoads.cash + day.giftLoads.card + day.giftLoads.check > 0) skipped.push("Gift cards sold");
   if (day.payOutCents > 0) {
     const line = moneyLine("PAYOUT", /expense/i) ?? moneyLine("PAYOUT", /pay ?out|paid/i);
     if (line) await set(line.id, line.name, day.payOutCents);

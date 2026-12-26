@@ -185,6 +185,13 @@ model Store {
   registerHolds  RegisterHold[]
   registerShifts RegisterShift[]
   deals          Deal[]
+  timeEntries TimeEntry[]
+  houseAccounts HouseAccount[]
+  accountEntries AccountEntry[]
+  giftCards GiftCard[]
+  priceLevels PriceLevel[]
+  levelPrices ItemLevelPrice[]
+  giftCardEntries GiftCardEntry[]
 }
 
 model User {
@@ -838,9 +845,147 @@ model Cashier {
   active     Boolean  @default(true)
   createdAt  DateTime @default(now())
 
-  shifts Shift[]
+  /// The register's time clock. A PIN of the employee's own, hashed; wrong
+  /// tries are counted here, not in memory, so they survive a new process.
+  pinHash        String?
+  pinFails       Int       @default(0)
+  pinLockedUntil DateTime?
+
+  shifts      Shift[]
+  timeEntries TimeEntry[]
 
   @@index([storeId])
+}
+
+/// A customer the store lets buy now and pay later.
+model HouseAccount {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name   String
+  phone  String  @default("")
+  /// The most they may owe, in dollars. 0 is no limit.
+  limit  Float   @default(0)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  entries AccountEntry[]
+
+  @@unique([storeId, name])
+}
+
+/// What was put on an account (CHARGE, from a sale) and what was paid
+/// off it (PAYMENT). Never deleted: one taken back is stamped voided.
+model AccountEntry {
+  id        String       @id @default(cuid())
+  storeId   String
+  store     Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  accountId String
+  account   HouseAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  date   String
+  kind   String
+  amount Float   @default(0)
+  saleId String?
+  /// How a PAYMENT was made: cash, card or check.
+  tender String  @default("")
+
+  userId  String?
+  cashier String  @default("")
+  shiftId String?
+  note    String  @default("")
+
+  voidedAt  DateTime?
+  voidedBy  String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, saleId])
+  @@index([storeId, accountId, createdAt])
+  @@index([storeId, date])
+  @@index([storeId, shiftId])
+}
+
+/// A gift card: money a customer has paid the store and not spent yet.
+/// What it holds is never stored — it is the sum of its entries.
+model GiftCard {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  /// The number on the card: capitals and digits, no spaces.
+  code   String
+  /// Off is a lost or stolen card: nothing more goes on or comes off.
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  entries GiftCardEntry[]
+
+  @@unique([storeId, code])
+}
+
+/// LOAD puts money on a card; REDEEM is a sale paid with it. Never
+/// deleted: one taken back is stamped voided and stays.
+model GiftCardEntry {
+  id      String   @id @default(cuid())
+  storeId String
+  store   Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cardId  String
+  card    GiftCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  date   String
+  kind   String
+  amount Float   @default(0)
+  saleId String?
+  /// How a LOAD was paid for: cash, card or check.
+  tender String  @default("")
+
+  userId  String?
+  cashier String  @default("")
+  shiftId String?
+
+  voidedAt  DateTime?
+  voidedBy  String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, saleId])
+  @@index([storeId, cardId, createdAt])
+  @@index([storeId, date])
+  @@index([storeId, shiftId])
+}
+
+/// One stretch of work: clocked in, clocked out, breaks between.
+///
+/// Times are the server's, never the browser's. `date` is the day the
+/// employee clocked in on, as the till saw it, and is what a timesheet is
+/// read by. An entry nobody clocked out of is not left open for ever and
+/// is not guessed at: it is marked `missed`, counts no hours, and waits
+/// for the owner to say when the shift really ended.
+///
+/// One open entry per person is kept by a partial unique index
+/// (storeId, cashierId WHERE clockOut IS NULL AND NOT missed) that lives in
+/// the migration — the schema language cannot say it.
+model TimeEntry {
+  id        String  @id @default(cuid())
+  storeId   String
+  store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cashierId String
+  cashier   Cashier @relation(fields: [cashierId], references: [id], onDelete: Cascade)
+
+  date     String
+  clockIn  DateTime
+  clockOut DateTime?
+  missed   Boolean   @default(false)
+  /// [{ start, end }] in ISO time; `end` null while the break is running.
+  breaks   Json      @default("[]")
+
+  /// Set when an owner wrote or changed this by hand, and why.
+  note      String   @default("")
+  editedBy  String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([storeId, date])
+  @@index([storeId, cashierId, clockIn])
 }
 
 model Shift {
@@ -943,8 +1088,19 @@ model Item {
   dealItems    DealItem[]
   invoiceLines VendorInvoiceLine[]
 
+  /// A charge that rings with this item every time: a bottle deposit, a
+  /// bag fee. Itself an item of the same store — which the database
+  /// cannot check, so lib/register/tagAdmin does. Never a chain: an item
+  /// that is a charge carries none.
+  tagAlongId String?
+  tagAlong   Item?   @relation("TagAlong", fields: [tagAlongId], references: [id], onDelete: SetNull)
+  carriedBy  Item[]  @relation("TagAlong")
+  /// What it costs on the store's other price lists, if anything.
+  levelPrices ItemLevelPrice[]
+
   @@unique([storeId, upc])
   @@index([storeId, departmentId])
+  @@index([storeId, tagAlongId])
 }
 
 // Every price change is kept — margin analysis needs to know what the
@@ -1495,6 +1651,45 @@ model DaySheet {
  * than typed, which is the point of having both in one app.
  * ---------------------------------------------------------
  */
+/// A second price list — "Wholesale", "Staff". The owner names it and
+/// says what each item costs on it; a sale put on it rings those items
+/// at that price and everything else at the shelf price.
+model PriceLevel {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name    String
+  /// A cashier may put a sale on it alone. Otherwise it takes an owner's
+  /// login or the manager PIN, like a discount.
+  clerkOk Boolean @default(false)
+  /// Switched off, never deleted: its prices are remembered.
+  active  Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  prices ItemLevelPrice[]
+
+  @@unique([storeId, name])
+}
+
+/// What one item costs on one level.
+model ItemLevelPrice {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  levelId String
+  level   PriceLevel @relation(fields: [levelId], references: [id], onDelete: Cascade)
+  itemId  String
+  item    Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  price     Float    @default(0)
+  updatedBy String   @default("")
+  updatedAt DateTime @default(now())
+
+  @@unique([storeId, levelId, itemId])
+  @@index([storeId, itemId])
+}
+
 model RegisterSale {
   id      String @id
   storeId String
@@ -1531,6 +1726,9 @@ model RegisterSale {
   approvedBy String  @default("")
   /// Everything deals took off this sale. Not part of `discount`.
   dealDiscount Float @default(0)
+  /// The price level the sale was rung on, by the name it had then.
+  /// Blank on an ordinary sale, and on one a level priced nothing of.
+  priceLevel   String @default("")
 
   lines   RegisterSaleLine[]
   tenders RegisterTender[]
@@ -1569,6 +1767,11 @@ model RegisterSaleLine {
   /// `amount` is net of both.
   dealDiscount Float  @default(0)
   dealName     String @default("")
+  /// Put on the sale by the item above it (a deposit, a fee), not rung.
+  tagAlong     Boolean @default(false)
+  /// Rung on a price level: what it would have cost at the shelf price.
+  /// Null on every line a level did not price.
+  shelfPrice   Float?
 
   @@index([saleId])
   @@index([storeId, departmentId])

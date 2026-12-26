@@ -35,6 +35,12 @@ import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
+import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { MAX_LEVELS, MAX_LEVEL_CENTS, MAX_LEVEL_ITEMS, atLevel, levelCents, levelCentsOf, levelItemProblem, levelNameOf, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "../lib/register/levels";
+import { MAX_TAG_CENTS, NO_TAGS, feeProblem, linkProblem, tagAlongCents, tagCentsOf, tagName, withTagAlongs, type TagCandidate, type TagItem, type TagLine, type TagLinks } from "../lib/register/tagalong";
+import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
+import { MAX_ACCOUNT_CENTS, PAY_KINDS, accountName, availableCents, balanceCents, chargeProblem, limitCentsOf, paymentProblem, statement } from "../lib/register/accounts";
+import { PIN_LOCK_MINUTES, PIN_TRIES, STALE_HOURS, actionsFor, breakMinutes, decimalHours, hoursText, isStale, normalizeEmployeePin, overlaps, punchProblem, stateOf, timesheet, workedMinutes, type Break, type Punch, type SheetEntry } from "../lib/register/timeclock";
 import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
@@ -9826,7 +9832,7 @@ section("The register");
   const saleFn = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   eq("saveSale was found", saleFn.length > 2000, true);
   eq("a discount from the browser is held to its line", /Math\.min\(Math\.max\(asked, 0\), grossCents\(\{ qty, unitCents \}\)\)/.test(saleFn), true);
-  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
+  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\)[;\s]/.test(saleFn), true);
   eq("an owner or the manager PIN, nothing else",
      /if \(gate\) \{\s*if \(who\.role === "OWNER"\) approvedBy = who\.cashier;\s*else \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(saleFn), true);
   eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines, store.rates)") > 0 && saleFn.indexOf("needsManager(lines, store.rates)") < saleFn.indexOf("tx.registerSale.create"), true);
@@ -9872,7 +9878,7 @@ section("The register");
      of the drawer; the pay outs go on their own line. Leave that out and
      the day shows cash the drawer does not have. */
   eq("cash on the close-out is net of what was paid out of the drawer", /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(srv), true);
-  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments\)/g) ?? []).length, 2);
+  eq("a day and a shift are added up by the same code", (srv.match(/summarize\(sales, events, departments, onAccount, giftLoads\)/g) ?? []).length, 2);
 
   /* The screen. */
   const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
@@ -9946,7 +9952,7 @@ section("The register: no tax, a new item, the journal, this till");
   /* Milk on a no-tax sale, where milk is not taxed, was not waived. Kept
      as waived it was stored exempt and counted in the shift's "no tax". */
   eq("and keeps it only where it takes tax off", waivesTax(L({ taxClass: "FOOD", noTax: true }), PA), false);
-  eq("the lock on it is worked out with the store's own rates", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
+  eq("the lock on it is worked out with the store's own rates", /const gate = needsManager\(lines, store\.rates\)[;\s]/.test(saleFn), true);
   eq("a waived line is stored as it was actually taxed", /taxClass: taxedAs\(l\)/.test(saleFn), true);
   eq("where prices already include the tax it is refused, not half done",
      /if \(store\.inclusive && lines\.some\(\(l\) => l\.noTax\)\) \{\s*return refuse\(/.test(saleFn) &&
@@ -10150,11 +10156,11 @@ section("The register: deals");
   const sale = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   const built = sale.slice(sale.indexOf("const rung:"), sale.indexOf("const lines = applyDeals"));
 
-  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\(rung, deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
+  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\((rung|withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)), deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
   /* Nothing about a deal is read from the request while the lines are
      built; the only deal figures are the ones applyDeals writes. */
   eq("nothing about a deal is read from the browser", built.length > 500 && !/deal/i.test(built.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), true);
-  eq("deals are worked in before the manager lock is decided", sale.indexOf("const lines = applyDeals") > 0 && sale.indexOf("const lines = applyDeals") < sale.indexOf("const gate = needsManager(lines, store.rates);"), true);
+  eq("deals are worked in before the manager lock is decided", sale.indexOf("const lines = applyDeals") > 0 && sale.indexOf("const lines = applyDeals") < sale.indexOf("const gate = needsManager(lines, store.rates)"), true);
   eq("what a deal took off is stored apart from what a cashier gave",
      /dealDiscount: toDollars\(totals\.dealCents\)/.test(sale) && /dealDiscount: toDollars\(lineDealCents\(l\)\)/.test(sale) && /discount: toDollars\(lineDiscountCents\(l\)\)/.test(sale), true);
   /* A till holding yesterday's deals has just taken the wrong money.
@@ -10179,7 +10185,7 @@ section("The register: deals");
 
   /* ---- The screen. ---- */
 
-  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\(rung, deals \?\? \[\], date\), \[rung, deals, date\]\);/.test(reg), true);
+  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\((rung|withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)), deals \?\? \[\], date\), \[rung, (level, )?(tagLinks, )?deals, date\]\);/.test(reg), true);
   eq("the till says what it believes the sale comes to", /expectCents: totals\.totalCents,/.test(reg), true);
   eq("told the price changed, it fetches the deals again and keeps no tender", /if \(r\.body\?\.repriced\) \{\s*await loadBoot\(\);\s*setTenders\(\[\]\);/.test(reg), true);
   eq("Deals is offered to an owner only", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setDialog\(\{ kind: "deals" \}\)\}>/.test(reg), true);
@@ -10198,4 +10204,923 @@ section("The register: deals");
      (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) &&
      (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
   eq("a sale already on file had no deal", (sql.match(/"dealDiscount" DOUBLE PRECISION NOT NULL DEFAULT 0/g) ?? []).length === 2 && /"dealName" TEXT NOT NULL DEFAULT ''/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: sales reports.
+
+   An owner's reading of what the till sold over a range of days. Nothing
+   is stored and nothing is typed, so what can go wrong is what it SAYS:
+   a void counted as money, a return counted as a sale, a closed day
+   missing from the week, one store reading another's till, a cashier
+   reading everybody's.
+--------------------------------------------------------- */
+section("The register: sales reports");
+
+{
+  const G = (over: Partial<{ status: string; count: number; subtotal: number; tax: number; total: number; discount: number; dealDiscount: number }> = {}) => ({
+    status: "DONE", count: 1, subtotal: 0, tax: 0, total: 0, discount: 0, dealDiscount: 0, ...over,
+  });
+  const IN = (over: Partial<ReportInput> = {}): ReportInput => ({
+    from: "2026-12-20", to: "2026-12-26", inclusive: false,
+    days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [], events: [],
+    previous: { count: 0, subtotal: 0 }, ...over,
+  });
+
+  /* ---- Which days. ---- */
+
+  eq("a report needs both days", [rangeProblem(null, "2026-12-26"), rangeProblem("2026-12-26", ""), rangeProblem("yesterday", "2026-12-26")].every((w) => typeof w === "string"), true);
+  eq("and they have to be in order", typeof rangeProblem("2026-12-26", "2026-12-25"), "string");
+  eq("one day is a range", rangeProblem("2026-12-26", "2026-12-26"), null);
+  eq("a quarter is the most one report covers", [rangeProblem("2026-09-26", "2026-12-26"), typeof rangeProblem("2026-09-25", "2026-12-26")], [null, "string"]);
+  eq("days are counted with both ends", [daysIn("2026-12-26", "2026-12-26"), daysIn("2026-12-20", "2026-12-26"), daysIn("2026-12-01", "2027-01-01")], [1, 7, 32]);
+  /* The night the clocks change is still one day on the calendar. */
+  eq("a day on is a day on, across a month, a year and a clock change", [addDay("2026-12-31", 1), addDay("2026-03-01", -1), addDay("2026-03-07", 1), addDay("2026-03-08", 1), addDay("2026-11-01", 1)], ["2027-01-01", "2026-02-28", "2026-03-08", "2026-03-09", "2026-11-02"]);
+  eq("it is compared with the same number of days just before", [previousRange("2026-12-20", "2026-12-26"), previousRange("2026-12-26", "2026-12-26")], [{ from: "2026-12-13", to: "2026-12-19" }, { from: "2026-12-25", to: "2026-12-25" }]);
+  eq("a time zone that is not one never reaches the query", [safeZone("America/Chicago"), safeZone("UTC'; DROP TABLE x; --"), safeZone("Mars/Olympus"), safeZone(null), safeZone("")], ["America/Chicago", "America/New_York", "America/New_York", "America/New_York", "America/New_York"]);
+
+  /* ---- What it says. ---- */
+
+  const week = shapeReport(IN({
+    days: [
+      { date: "2026-12-20", ...G({ count: 3, subtotal: 30, tax: 1.8, total: 31.8, discount: 1, dealDiscount: 0.5 }) },
+      { date: "2026-12-20", ...G({ status: "VOID", count: 2, subtotal: 100, tax: 6, total: 106 }) },
+      { date: "2026-12-23", ...G({ count: 1, subtotal: 10.1, tax: 0.61, total: 10.71 }) },
+    ],
+    cashiers: [
+      { cashier: "Sam", ...G({ count: 3, subtotal: 30, discount: 1 }) },
+      { cashier: "Sam", ...G({ status: "VOID", count: 2, total: 106 }) },
+      { cashier: "Dana", ...G({ count: 1, subtotal: 10.1 }) },
+    ],
+    hours: [{ hour: 7, count: 3, subtotal: 30 }, { hour: 19, count: 1, subtotal: 10.1 }],
+    departments: [{ departmentId: "d1", amount: 55.1 }, { departmentId: "d2", amount: -15 }, { departmentId: null, amount: 0 }],
+    deptNames: [{ id: "d1", name: "Grocery", code: "1" }, { id: "d2", name: "Lottery Paidout", code: "5" }],
+    items: [
+      { itemId: "pepsi", description: "Pepsi", refund: false, qty: 3, amount: 7.47 },
+      { itemId: "pepsi", description: "Pepsi", refund: true, qty: 1, amount: -2.49 },
+      { itemId: null, description: "Grocery", refund: false, qty: 2, amount: 50.12 },
+      { itemId: null, description: "Lottery Paidout", refund: false, qty: 4, amount: -15 },
+    ],
+    refundsByCashier: [{ cashier: "Sam", sales: 1, amount: 2.49 }],
+    tenders: [{ kind: "cash", amount: 30.01 }, { kind: "card", amount: 12.5 }, { kind: "bitcoin", amount: 999 }],
+    events: [{ cashier: "Dana", kind: "NO_SALE", count: 4, amount: 0 }, { cashier: "Sam", kind: "DROP", count: 2, amount: 300 }, { cashier: "Sam", kind: "PAY_OUT", count: 1, amount: 35.5 }],
+    previous: { count: 9, subtotal: 32.08 },
+  }));
+  const T = week.totals;
+
+  /* A voided sale is counted, and is in no money figure: not the sales,
+     not the tax, not the average. $100 of voids on a $40 week would
+     otherwise read as a $140 week. */
+  eq("a voided sale is counted and is in no money figure", [T.sales, T.salesCents, T.taxCents, T.rangCents, T.voids, T.voidCents], [4, 4010, 241, 4251, 2, 10600]);
+  eq("the average sale is over the sales that stood", T.averageCents, 1003);
+  eq("deals and discounts are told apart", [T.dealCents, T.discountCents], [50, 100]);
+  /* A closed Sunday is part of the week. */
+  eq("every day asked for is there, in order, sold or not", [week.days, week.byDay.map((d) => d.date.slice(8)).join(" "), week.byDay.map((d) => d.cents)], [7, "20 21 22 23 24 25 26", [3000, 0, 0, 1010, 0, 0, 0]]);
+  eq("the days add up to the sales", week.byDay.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("every hour of the clock is there", [week.byHour.length, week.byHour[7], week.byHour[19], week.byHour[3]], [24, { hour: 7, sales: 3, cents: 3000 }, { hour: 19, sales: 1, cents: 1010 }, { hour: 3, sales: 0, cents: 0 }]);
+  /* Three sold and one brought back is two sold. */
+  const pepsi = week.items.find((i) => i.key === "pepsi");
+  eq("a return comes back out of what sold", [pepsi?.qty, pepsi?.cents], [2, 498]);
+  eq("something rung under a department key says so", week.items.find((i) => i.description === "Grocery"), { key: "dept:Grocery", description: "Grocery", byDepartment: true, qty: 2, cents: 5012 });
+  /* A lottery prize handed over is not a best seller. */
+  eq("money paid out is not among what sold", [week.items.some((i) => /Paidout/.test(i.description)), T.units], [false, 4]);
+  eq("but it is in the departments, where it nets", week.departments, [{ name: "Grocery", code: "1", cents: 5510 }, { name: "Lottery Paidout", code: "5", cents: -1500 }]);
+  eq("the departments add up to the sales", week.departments.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("each cashier's sales, returns, voids and drawer openings are their own", week.cashiers, [
+    { cashier: "Sam", sales: 3, salesCents: 3000, discountCents: 100, refunds: 1, refundCents: 249, voids: 2, voidCents: 10600, noSales: 0 },
+    { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
+  ]);
+  eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0, gift: 0 });
+  eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
+  /* "Up 100%" from nothing reads like good news and means nothing. */
+  eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
+  eq("a worse stretch is a fall", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }], previous: { count: 3, subtotal: 80 } })).previous.changePct, -37.5);
+  const empty = shapeReport(IN());
+  eq("a range with nothing rung is all noughts, not an error", [empty.totals.sales, empty.totals.salesCents, empty.totals.averageCents, empty.byDay.length, empty.items, empty.cashiers, empty.departments], [0, 0, 0, 7, [], [], []]);
+  /* The best by money and the best by how many are both carried: a
+     store's top seller by count is rarely in its top by dollars. */
+  const many = shapeReport(IN({ items: [
+    ...Array.from({ length: TOP_ITEMS + 10 }, (_, i) => ({ itemId: `big${i}`, description: `Big ${i}`, refund: false, qty: 1, amount: 100 + i })),
+    { itemId: "gum", description: "Gum", refund: false, qty: 500, amount: 5 },
+  ] }));
+  eq("the best by how many is there even when it is not among the best by money", [many.items.some((i) => i.key === "gum"), many.items.length <= TOP_ITEMS * 2, many.totals.units], [true, true, TOP_ITEMS + 10 + 500]);
+
+  /* ---- Who may read it, and whose it is. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/report/route.ts"), "utf8");
+  const queries = readFileSync(join(root, "lib/register/report.ts"), "utf8");
+  const shape = readFileSync(join(root, "lib/register/reportShape.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/SalesReports.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+
+  /* Everything under /api/register/ is reachable by a clerk. What every
+     cashier rang, voided and gave away is the owner's to read. */
+  eq("the report asks for the owner", [/const \{ session, response \} = await requireOwner\(request\);/.test(route), /requireSession/.test(route)], [true, false]);
+  eq("the range is checked before anything is asked of the database", /const why = rangeProblem\(from, to\);\s*if \(why\) return NextResponse\.json\(\{ error: why \}, \{ status: 400 \}\);\s*return NextResponse\.json\(\{ report: await salesReport\(session\.storeId,/.test(route), true);
+  eq("the time zone goes through the guard", /safeZone\(params\.get\("tz"\)\)/.test(route), true);
+  /* Each question names the store: the typed ones in their `where`, the
+     written-out ones in their WHERE. */
+  const asked = queries.split(/(?=prisma\.\w+\.(?:groupBy|findMany|aggregate|findUniqueOrThrow)\(\{)/).slice(1);
+  eq("every question it asks names the store", [asked.length >= 8, asked.filter((q) => !/^where: (\{ (id: )?storeId\b|ofSale\b)/.test(q.match(/where: [^\n]{0,24}/)?.[0] ?? "")).map((q) => q.slice(0, 40))], [true, []]);
+  eq("a line or a tender is the store's own, of the store's own sale", /const ofSale = \{ storeId, sale: \{ storeId, date: days, status: "DONE" \} \};/.test(queries), true);
+  const raw = queries.split("$queryRaw").slice(1).map((q) => q.slice(0, q.indexOf("`,")));
+  eq("the questions written out by hand name it too", [raw.length, raw.every((q) => /"storeId" = \$\{storeId\}/.test(q)), /s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(queries)], [2, true, true]);
+  eq("and are never built from text", [/\$queryRawUnsafe|\$executeRaw|Prisma\.raw|Prisma\.sql/.test(queries), /\$queryRaw</.test(queries)], [false, true]);
+  eq("a voided sale's hour is not a busy hour", raw.every((q) => /"status" = 'DONE'/.test(q)), true);
+  /* A quarter of a busy till is tens of thousands of sales. */
+  eq("the database does the adding up", /registerSale\.findMany|registerSaleLine\.findMany|registerTender\.findMany|registerEvent\.findMany/.test(queries), false);
+  eq("the report's arithmetic reaches no database", [/from "\.\/cart"/.test(shape), /prisma|node:|\.\/server|\.\/report"/.test(shape)], [true, false]);
+  eq("nor does its screen", /lib\/prisma|register\/server|register\/report"|dealAdmin/.test(screen), false);
+
+  /* ---- The screen. ---- */
+
+  eq("Reports is offered to an owner only, on the till", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setOffice\("reports"\)\}>/.test(reg), true);
+  eq("and opens for an owner only", /if \(office === "reports" && boot\.role === "OWNER"\) \{/.test(reg), true);
+  /* An owner reading last week's sales at home has no drawer to count. */
+  const beforeShift = reg.indexOf('if (office === "reports" && boot.role === "OWNER")');
+  eq("it opens without a shift being started", beforeShift > 0 && beforeShift < reg.indexOf("if (!boot.shift) {"), true);
+  eq("a clerk starting a shift is offered neither reports nor deals", /office=\{boot\.role === "OWNER" \? setOffice : null\}/.test(reg) && /\{office && \(/.test(reg) && /office === "deals" && boot\.role === "OWNER" \?/.test(reg), true);
+  /* On a slow line "Last month" can arrive after "Today" was tapped. */
+  eq("an answer to a range since changed is dropped", /if \(stale\) return;/.test(screen) && /return \(\) => \{\s*stale = true;\s*\};/.test(screen), true);
+  eq("and a report is shown only under the days it is for", /report && report\.from === range\.from && report\.to === range\.to && !problem \? report : null/.test(screen), true);
+  eq("the screen uses the server's own rule for a range", /const problem = rangeProblem\(range\.from, range\.to\);/.test(screen) && /if \(problem\) return;/.test(screen), true);
+  eq("it changes nothing: it only ever reads", /method:|"POST"|"DELETE"|"PUT"/.test(screen), false);
+  /* Seven columns do not fit a phone: the table scrolls, the page does not. */
+  eq("the cashier table scrolls inside its own card", /\.reg-repscroll\{[^}]*overflow-x:auto/.test(css) && /<div className="reg-repscroll">\s*<table className="[^"]*reg-repwho/.test(screen), true);
+  eq("the report can be read and copied, unlike the till", /\.reg-rep\{[^}]*user-select:text/.test(css), true);
+  eq("printed, the buttons are left off and the report is not hidden", /@media print\{\s*\.reg\.reg-rep > \*\{display:block !important;\}/.test(css) && /\.reg-rep \.reg-repranges,[^{]*\{display:none !important;\}/.test(css), true);
+}
+
+/* ---------------------------------------------------------
+   The register: the time clock.
+
+   Employees clock in and out with a PIN of their own; the owner reads
+   the hours. A timesheet is money, so what matters is what it cannot be
+   made to say: hours nobody worked, a shift paid twice, a break paid,
+   one store's staff on another's clock, a clerk writing their own hours.
+--------------------------------------------------------- */
+section("The register: the time clock");
+
+{
+  const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 21, h, m)).toISOString();
+  const P = (over: Partial<Punch> = {}): Punch => ({ clockIn: at(9), clockOut: at(17), missed: false, breaks: [], ...over });
+  const NOW = at(23);
+
+  /* ---- Where somebody stands, and what they may do. ---- */
+
+  eq("with no shift open, somebody is out", [stateOf(null), stateOf(P()), stateOf(P({ clockOut: null, missed: true }))], ["out", "out", "out"]);
+  eq("clocked in, and not on a break, is in", stateOf(P({ clockOut: null })), "in");
+  eq("a break still running is on break", [stateOf(P({ clockOut: null, breaks: [{ start: at(12), end: null }] })), stateOf(P({ clockOut: null, breaks: [{ start: at(12), end: at(12, 30) }] }))], ["break", "in"]);
+  eq("what may be done follows from where they stand", [actionsFor("out"), actionsFor("in"), actionsFor("break")], [["in"], ["break", "out"], ["resume", "out"]]);
+
+  /* ---- What a shift comes to. ---- */
+
+  eq("in at nine and out at five is eight hours", workedMinutes(P(), NOW), 480);
+  /* Breaks are unpaid. */
+  eq("a break comes off", [workedMinutes(P({ breaks: [{ start: at(12), end: at(12, 30) }] }), NOW), breakMinutes(P({ breaks: [{ start: at(12), end: at(12, 30) }] }), NOW)], [450, 30]);
+  eq("two breaks both come off", workedMinutes(P({ breaks: [{ start: at(11), end: at(11, 15) }, { start: at(14), end: at(14, 45) }] }), NOW), 420);
+  eq("a shift still running counts up to now", workedMinutes(P({ clockOut: null }), at(12)), 180);
+  eq("and a break still running comes off up to now", workedMinutes(P({ clockOut: null, breaks: [{ start: at(11), end: null }] }), at(12)), 120);
+  /* A break written in by hand cannot take off more than was worked. */
+  eq("only the part of a break inside the shift counts", [breakMinutes(P({ breaks: [{ start: at(8), end: at(9, 30) }] }), NOW), workedMinutes(P({ breaks: [{ start: at(6), end: at(20) }] }), NOW)], [30, 0]);
+  /* Every guess at when somebody left is wrong, and a guess of sixteen
+     hours is wrong expensively. */
+  eq("a shift nobody clocked out of counts nothing", [workedMinutes(P({ clockOut: null, missed: true }), NOW), breakMinutes(P({ clockOut: null, missed: true, breaks: [{ start: at(12), end: null }] }), NOW)], [0, 0]);
+  eq("an open shift is stale once it is longer than anybody works", [isStale(P({ clockOut: null }), at(9 + STALE_HOURS)), isStale(P({ clockOut: null }), new Date(Date.parse(at(9 + STALE_HOURS)) + 60_000).toISOString()), isStale(P(), NOW), isStale(P({ clockOut: null, missed: true }), NOW)], [false, true, false, false]);
+  eq("hours read as hours and minutes", [hoursText(0), hoursText(45), hoursText(60), hoursText(450), hoursText(-5)], ["0m", "45m", "1h 00m", "7h 30m", "0m"]);
+  eq("and as the decimal payroll types", [decimalHours(450), decimalHours(2295), decimalHours(0)], ["7.50", "38.25", "0.00"]);
+
+  /* ---- A PIN. ---- */
+
+  eq("a clock-in PIN is four to six digits", [normalizeEmployeePin("4821"), normalizeEmployeePin(" 482193 "), normalizeEmployeePin("123"), normalizeEmployeePin("1234567"), normalizeEmployeePin("12a4"), normalizeEmployeePin(""), normalizeEmployeePin(null), normalizeEmployeePin(4821)], ["4821", "482193", null, null, null, null, null, "4821"]);
+  eq("guessing one is a year's work", [PIN_TRIES <= 5, PIN_LOCK_MINUTES >= 10], [true, true]);
+
+  /* ---- A shift written by hand. ---- */
+
+  const why = (over: Partial<{ clockIn: string; clockOut: string | null; breaks: Break[] }>) => punchProblem({ clockIn: at(9), clockOut: at(17), breaks: [], ...over }, NOW);
+  eq("a plain shift can be kept", why({}), null);
+  eq("it needs an end", typeof why({ clockOut: null }), "string");
+  eq("and the end after the start", [typeof why({ clockOut: at(9) }), typeof why({ clockOut: at(8) })], ["string", "string"]);
+  eq("nobody is paid for a shift that has not happened", [typeof why({ clockIn: at(23, 30), clockOut: at(23, 59) }), typeof punchProblem({ clockIn: at(9), clockOut: at(17), breaks: [] }, at(12))], ["string", "string"]);
+  eq("one shift is at most a day", [why({ clockIn: at(0), clockOut: at(22) }), typeof punchProblem({ clockIn: at(-10), clockOut: at(15), breaks: [] }, NOW)], [null, "string"]);
+  eq("a break has to be inside the shift, and end after it starts", [why({ breaks: [{ start: at(12), end: at(12, 30) }] }), typeof why({ breaks: [{ start: at(8), end: at(9, 30) }] }), typeof why({ breaks: [{ start: at(16), end: at(18) }] }), typeof why({ breaks: [{ start: at(13), end: at(12) }] }), typeof why({ breaks: [{ start: at(13), end: null }] })], [null, "string", "string", "string", "string"]);
+  eq("a time that is not one is refused, not stored", [typeof why({ clockIn: "yesterday" }), typeof why({ clockOut: "later" })], ["string", "string"]);
+  /* Two shifts that share any time would both be paid. */
+  eq("two shifts that share time overlap", [overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(16), clockOut: at(20) }, NOW), overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(10), clockOut: at(11) }, NOW), overlaps({ clockIn: at(9), clockOut: null }, { clockIn: at(20), clockOut: at(21) }, NOW)], [true, true, true]);
+  eq("out at five and back in at five is two shifts", [overlaps({ clockIn: at(9), clockOut: at(17) }, { clockIn: at(17), clockOut: at(20) }, NOW), overlaps({ clockIn: at(9), clockOut: at(12) }, { clockIn: at(13), clockOut: at(17) }, NOW)], [false, false]);
+
+  /* ---- The timesheet. ---- */
+
+  const E = (id: string, cashierId: string, date: string, over: Partial<Punch> = {}): SheetEntry => ({ id, cashierId, date, note: "", editedBy: "", ...P(over) });
+  const sheet = timesheet(
+    [{ id: "b", name: "Bo" }, { id: "a", name: "Ana" }, { id: "c", name: "Cy" }],
+    [
+      E("2", "a", "2026-12-21", { clockIn: at(13), clockOut: at(17) }),
+      E("1", "a", "2026-12-21", { clockIn: at(8), clockOut: at(12), breaks: [{ start: at(10), end: at(10, 15) }] }),
+      E("3", "a", "2026-12-22", { clockIn: at(33), clockOut: at(41) }),
+      E("4", "b", "2026-12-21", { clockIn: at(9), clockOut: null, missed: true }),
+      E("5", "b", "2026-12-21", { clockIn: at(20), clockOut: null }),
+    ],
+    NOW
+  );
+  eq("everybody on the list is on the timesheet, by name, hours or not", sheet.map((p) => [p.name, p.minutes, p.toFix]), [["Ana", 225 + 240 + 480, 0], ["Bo", 180, 1], ["Cy", 0, 0]]);
+  eq("a day's shifts are in the order they were worked, and add up", [sheet[0].days.map((d) => [d.date, d.minutes, d.entries.map((e) => e.id).join("")]), sheet[0].days[0].entries[0].breakMin], [[["2026-12-21", 465, "12"], ["2026-12-22", 480, "3"]], 15]);
+  eq("a shift still running says so; one never ended is to fix", sheet[1].days[0].entries.map((e) => [e.id, e.minutes, e.running, e.missed]), [["4", 0, false, true], ["5", 180, true, false]]);
+  eq("the people's hours add up to their days'", sheet.every((p) => p.minutes === p.days.reduce((t, d) => t + d.minutes, 0) && p.days.every((d) => d.minutes === d.entries.reduce((t, e) => t + e.minutes, 0))), true);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/timeclock/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/timeclock/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/timeclockAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/timeclock.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/TimeClock.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261227090000_register_timeclock/migration.sql"), "utf8");
+  const fn = (name: string) => {
+    const from = admin.indexOf(`export async function ${name}(`);
+    const next = admin.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : admin.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A clerk who could write a shift could write their own pay. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("hours, PINs and the employee list ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the clock itself is anybody's who is signed in", [(till.match(/await requireSession\(request\)/g) ?? []).length, /saveEmployee|saveEntry|removeEntry|sheet\(/.test(till)], [2, false]);
+  eq("the board tells a clerk names and states, never hours", /minutes|workedMinutes|timesheet/.test(fn("board")), false);
+
+  const punch = fn("punch");
+  /* One clerk login is often shared by a whole shift: who is signed in
+     to the till proves nothing about whose punch it is. */
+  eq("a punch is for one of this store's employees who still works here", /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId, active: true \}/.test(punch), true);
+  eq("and is proved by their own PIN, before anything is read or written about their shift", punch.indexOf("verifyPassword(pin, person.pinHash)") > 0 && punch.indexOf("verifyPassword(pin, person.pinHash)") < punch.indexOf("prisma.timeEntry."), true);
+  eq("somebody with no PIN cannot be clocked in by anybody", punch.indexOf("if (!person.pinHash) return bad(") > 0 && punch.indexOf("if (!person.pinHash) return bad(") < punch.indexOf("verifyPassword("), true);
+  /* Counted on the row: memory is forgotten whenever another process
+     starts, which on this host is most of the time. */
+  eq("wrong tries are counted where they survive, and lock the PIN", /const fails = person\.pinFails \+ 1;\s*const locked = fails >= PIN_TRIES;/.test(punch) && /pinLockedUntil: locked \? new Date\(now\.getTime\(\) \+ PIN_LOCK_MINUTES \* 60_000\) : null/.test(punch), true);
+  eq("a locked PIN is refused before it is even compared", punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") > 0 && punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") < punch.indexOf("verifyPassword("), true);
+  /* A till's clock is whatever somebody set it to. */
+  eq("the time of a punch is the server's, never sent", [/const now = new Date\(\);/.test(punch), /body\?\.(at|time|clockIn|clockOut|now)\b/.test(punch)], [true, false]);
+  eq("what state they are in is looked up, never sent", /const open = await prisma\.timeEntry\.findFirst\(\{ where: \{ storeId, cashierId: person\.id, clockOut: null, missed: false \}/.test(punch) && !/body\?\.state/.test(punch), true);
+  /* Closing it at "now" would pay for the night. */
+  eq("a shift open too long is set aside for the owner, not closed at now", /if \(current && isStale\(punchOf\(current\), at\)\) \{\s*await prisma\.timeEntry\.updateMany\(\{ where: \{ id: current\.id, storeId, clockOut: null \}, data: \{ missed: true \} \}\);/.test(punch), true);
+  eq("every change to a shift names it as still open", [/const stillOpen = \{ id: current\.id, storeId, clockOut: null, missed: false \};/.test(punch), (punch.match(/updateMany\(\{ where: stillOpen,/g) ?? []).length], [true, 3]);
+  eq("clocking out ends a break that is still running", /const breaks = mine\.breaks\.map\(\(b\) => \(b\.end === null \? \{ \.\.\.b, end: at \} : b\)\);\s*const n = await prisma\.timeEntry\.updateMany\(\{ where: stillOpen, data: \{ clockOut: now, breaks: stored\(breaks\) \} \}\);/.test(punch), true);
+  /* Both tills read before either writes: only the database can say no. */
+  eq("one person is clocked in once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "TimeEntry_storeId_cashierId_open_key" ON "TimeEntry"\("storeId", "cashierId"\) WHERE "clockOut" IS NULL AND "missed" = false;/.test(sql) && /code === "P2002"\) return bad\(/.test(punch), true);
+
+  eq("an employee named by the request has to be this store's", /prisma\.cashier\.findFirst\(\{ where: \{ id, storeId \}/.test(fn("saveEmployee")) && /prisma\.cashier\.updateMany\(\{ where: \{ id, storeId \}/.test(fn("saveEmployee")) && /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId \}/.test(fn("saveEntry")), true);
+  eq("so does a shift", /prisma\.timeEntry\.findFirst\(\{ where: \{ id, storeId \}/.test(fn("saveEntry")) && /prisma\.timeEntry\.updateMany\(\{ where: \{ id, storeId \}, data \}\)/.test(fn("saveEntry")) && /prisma\.timeEntry\.deleteMany\(\{ where: \{ id, storeId \} \}\)/.test(fn("removeEntry")), true);
+  const asks = admin.match(/prisma\.(cashier|timeEntry)\.\w+\(\{[\s\S]{0,90}/g) ?? [];
+  eq("every question the time clock asks names the store", [asks.length >= 14, asks.filter((q) => !/storeId|where: stillOpen/.test(q)).map((q) => q.slice(0, 50))], [true, []]);
+  eq("a PIN is stored hashed and never sent back", [/pinHash: hashPassword\(pin\)/.test(admin), /hasPin: Boolean\(/.test(admin), /pinHash: (p|r|person|e)\.pinHash\b/.test(admin), /pin(Hash)?:/.test(fn("board").replace(/pinHash: true/g, "").replace(/hasPin: Boolean\(p\.pinHash\)/g, ""))], [true, true, false, false]);
+  eq("a shift written by hand uses the form's own rules, and says who wrote it", /const why = punchProblem\(draft, now\);\s*if \(why\) return bad\(why\);/.test(fn("saveEntry")) && /editedBy: editor\.slice\(0, 80\)/.test(fn("saveEntry")) && /punchProblem\(/.test(screen), true);
+  eq("and is refused if it shares time with another of theirs", /const clash = near\.find\(\(n\) => overlaps\(draft,/.test(fn("saveEntry")) && /if \(clash\) return bad\(/.test(fn("saveEntry")), true);
+  eq("somebody clocked in is not taken off the list with their hours left open", /if \(id && !active\) \{\s*const working = await prisma\.timeEntry\.count\(\{ where: \{ storeId, cashierId: id, clockOut: null, missed: false \} \}\);\s*if \(working\) return bad\(/.test(fn("saveEmployee")), true);
+  eq("the arithmetic reaches no database and reads no clock", [/prisma|node:|\.\/server|timeclockAdmin/.test(pure), /Date\.now\(\)|new Date\(\)/.test(pure)], [false, false]);
+  eq("nor does the screen reach one", /lib\/prisma|register\/server|timeclockAdmin|lib\/auth/.test(screen), false);
+
+  /* ---- The screen. ---- */
+
+  /* Somebody clocks in when they walk in, not when they first ring a sale. */
+  const clockAt = reg.indexOf('if (office === "clock") {');
+  eq("the time clock opens for everybody, before a drawer is counted", [clockAt > 0 && clockAt < reg.indexOf("if (!boot.shift) {"), /onClock=\{\(\) => setOffice\("clock"\)\}/.test(reg), /<button className="reg-link" onClick=\{onClock\}>/.test(reg)], [true, true, true]);
+  eq("the owner's tabs are offered to an owner only", /\{owner && \(\s*<div className="reg-tabs reg-repranges">/.test(screen) && /\{tab === "hours" && owner && <Hours/.test(screen) && /\{tab === "staff" && owner && <Staff/.test(screen) && /owner=\{boot\.role === "OWNER"\}/.test(reg), true);
+  eq("the buttons offered are the ones the rules allow", /actionsFor\(person\.state\)\.map\(/.test(screen), true);
+  eq("a PIN is typed hidden, and cleared after every press", /className="reg-pin"\s+type="password"/.test(screen) && /setBusy\(false\);\s*setPin\(""\);/.test(screen), true);
+  eq("deleting a shift asks first", /sure === draft\.id \? \(/.test(screen) && /Yes, delete it/.test(screen), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the time clock migration can be run twice", /CREATE TABLE IF NOT EXISTS "TimeEntry"/.test(sql) && (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 2, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), false);
+  eq("an employee already on file has no PIN and no wrong tries", /"pinHash" TEXT;/.test(sql) && /"pinFails" INTEGER NOT NULL DEFAULT 0;/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: house accounts.
+
+   A customer buys now and pays later. That is the store lending money,
+   so what matters is what cannot happen: owing past the limit, owing for
+   a sale that was voided, a payment counted twice, cash paid on a tab
+   that no drawer expects, one store's customers on another's books, a
+   clerk raising a limit.
+--------------------------------------------------------- */
+section("The register: house accounts");
+
+{
+  const E = (kind: "CHARGE" | "PAYMENT", cents: number, voided = false) => ({ kind, cents, voided });
+
+  /* ---- What somebody owes. ---- */
+
+  eq("what is owed is what was charged less what was paid", balanceCents([E("CHARGE", 1000), E("CHARGE", 3000), E("PAYMENT", 1500)]), 2500);
+  eq("an account nothing has gone on owes nothing", balanceCents([]), 0);
+  /* A voided sale's charge stays on the statement and is owed by nobody. */
+  eq("a voided charge, or a payment taken back, counts for nothing", [balanceCents([E("CHARGE", 1000, true), E("CHARGE", 400)]), balanceCents([E("CHARGE", 1000), E("PAYMENT", 600, true)])], [400, 1000]);
+
+  /* ---- What may go on an account. ---- */
+
+  const dave = { name: "Dave", active: true, limitCents: 5000, owedCents: 4000 };
+  eq("there is room up to the limit", [availableCents(5000, 4000), availableCents(5000, 5000), availableCents(5000, 6000)], [1000, 0, 0]);
+  eq("no limit set is no limit, not a limit of nothing", [availableCents(0, 999_999), chargeProblem({ ...dave, limitCents: 0, owedCents: 999_999 }, 50_000)], [null, null]);
+  eq("a charge that fits is taken, to the cent", [chargeProblem(dave, 1000), chargeProblem(dave, 1)], [null, null]);
+  eq("a cent past the limit is refused, and says what is left", [typeof chargeProblem(dave, 1001), /\$10\.00 left/.test(chargeProblem(dave, 1001) ?? "")], ["string", true]);
+  eq("at the limit, nothing more goes on", /at their limit of \$50\.00/.test(chargeProblem({ ...dave, owedCents: 5000 }, 1) ?? ""), true);
+  eq("a closed account takes nothing, however much room it has", typeof chargeProblem({ ...dave, active: false, owedCents: 0 }, 100), "string");
+  eq("nothing, or less, is not a charge", [typeof chargeProblem(dave, 0), typeof chargeProblem(dave, -500), typeof chargeProblem(dave, NaN)], ["string", "string", "string"]);
+
+  /* ---- A payment. ---- */
+
+  eq("a payment up to what is owed is taken", [paymentProblem(2500, 2500), paymentProblem(2500, 1)], [null, null]);
+  /* Below nothing is the store holding a customer's money with no record
+     of why — and the usual cause is a payment keyed twice. */
+  eq("never more than is owed", [typeof paymentProblem(2500, 2501), typeof paymentProblem(0, 100), typeof paymentProblem(-300, 100)], ["string", "string", "string"]);
+  eq("nothing is not a payment", [typeof paymentProblem(2500, 0), typeof paymentProblem(2500, -100), typeof paymentProblem(2500, NaN)], ["string", "string", "string"]);
+  eq("benefits do not pay a tab", [[...PAY_KINDS], (PAY_KINDS as readonly string[]).includes("ebt")], [["cash", "card", "check"], false]);
+
+  /* ---- What the owner types. ---- */
+
+  eq("a limit typed as dollars is kept in cents", [limitCentsOf("50"), limitCentsOf("50.5"), limitCentsOf("$1,250.00"), limitCentsOf(75)], [5000, 5050, 125_000, 7500]);
+  eq("left empty, there is no limit", [limitCentsOf(""), limitCentsOf(null), limitCentsOf(undefined), limitCentsOf("0")], [0, 0, 0, 0]);
+  eq("words, a negative, or a slipped digit are not a limit", [limitCentsOf("lots"), limitCentsOf("-5"), limitCentsOf(String(MAX_ACCOUNT_CENTS / 100 + 1))], [null, null, null]);
+  eq("a name is kept tidy", [accountName("  Dave   Miller "), accountName(""), accountName(null), accountName("x".repeat(90)).length], ["Dave Miller", "", "", 60]);
+
+  /* ---- The statement. ---- */
+
+  const rows = statement([
+    { ...E("PAYMENT", 1500), at: "2026-12-03T10:00:00.000Z" },
+    { ...E("CHARGE", 1000), at: "2026-12-01T10:00:00.000Z" },
+    { ...E("CHARGE", 700, true), at: "2026-12-02T09:00:00.000Z" },
+    { ...E("CHARGE", 3000), at: "2026-12-02T10:00:00.000Z" },
+  ]);
+  eq("a statement runs oldest first, with what was owed after each line", rows.map((r) => [r.entry.cents, r.owedCents]), [[1000, 1000], [700, 1000], [3000, 4000], [1500, 2500]]);
+  eq("and ends at what is owed", rows[rows.length - 1].owedCents, balanceCents(rows.map((r) => r.entry)));
+
+  /* ---- The till's arithmetic. ---- */
+
+  /* A charge is not money: it must never be what change is made from. */
+  eq("an account pays its face toward the sale, and cash the rest", settle(4500, [{ kind: "cash", cents: 2000 }, { kind: "account", cents: 3000 }]), [{ kind: "account", amountCents: 3000, tenderedCents: 3000 }, { kind: "cash", amountCents: 1500, tenderedCents: 2000 }]);
+  eq("an account cannot be for more than the sale", typeof tenderProblem(500, [{ kind: "account", cents: 900 }]), "string");
+  const drawer = { openingCents: 10_000, cashSalesCents: 4000, payInCents: 500, payOutCents: 300, dropCents: 2000 };
+  /* Left out, an honest drawer counts over by what the customer paid. */
+  eq("cash paid on an account is in the drawer", [expectedDrawerCents({ ...drawer, onAccountCashCents: 2500 }), expectedDrawerCents(drawer)], [14_700, 12_200]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/accounts/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/accounts/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/accountAdmin.ts"), "utf8");
+  const books = readFileSync(join(root, "lib/register/accountBooks.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/accounts.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const voidRoute = readFileSync(join(root, "app/api/register/sales/[id]/void/route.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/Accounts.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261227150000_register_accounts/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.indexOf(`export async function ${name}(`);
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A clerk who could raise a limit could lend the store's money to a friend. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("opening an account, its limit, its statement and taking a payment back ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the till's half can list and take a payment, and nothing else", [(till.match(/await requireSession\(request\)/g) ?? []).length, /saveAccount|voidPayment|statementFor/.test(till)], [2, false]);
+  /* There is no route that makes somebody owe money: only a sale does. */
+  eq("a charge is written by saving a sale, and nowhere else", [/kind: "CHARGE"/.test(admin), (server.match(/kind: "CHARGE"/g) ?? []).length], [false, 1]);
+
+  const sale = fn(server, "saveSale");
+  eq("whose account a sale goes on has to be this store's", /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \}/.test(sale) && /if \(!account\) return \{ ok: false, status: 400, error: "Pick whose account this goes on\.", accountRefused: true \};/.test(sale), true);
+  /* Two tills charging one account at once each read that there is room. */
+  const lock = sale.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  const room = sale.indexOf("const owed = await owedCentsOf(tx, storeId, account.id);");
+  eq("the room on an account is measured behind the store's lock, inside the sale's own transaction", lock > 0 && room > lock && room < sale.indexOf("await tx.registerSale.create("), true);
+  eq("with the rule the till shows, from what is owed then", /const why = chargeProblem\(\{ name: account\.name, active: account\.active, limitCents: toCents\(account\.limit\), owedCents: owed \}, onAccountCents\);\s*if \(why\) throw new AccountRefusal\(why\);/.test(sale), true);
+  eq("what goes on the account is what the account paid toward the sale, never a figure sent", /const onAccountCents = settled\.filter\(\(t\) => t\.kind === "account"\)\.reduce\(\(s, t\) => s \+ t\.amountCents, 0\);/.test(sale), true);
+  eq("the charge is written with the sale or not at all", /await tx\.accountEntry\.create\(\{\s*data: \{ storeId, accountId: account\.id, date, kind: "CHARGE", amount: toDollars\(onAccountCents\), saleId: id,/.test(sale) && sale.indexOf("await tx.accountEntry.create(") > sale.indexOf("await tx.registerSale.create(") && sale.indexOf("await tx.accountEntry.create(") < sale.indexOf("return made;"), true);
+  eq("a refused charge stores nothing, and the till is told why", /if \(e instanceof AccountRefusal\) return \{ ok: false, status: 409, error: e\.message, accountRefused: true \};/.test(sale), true);
+  eq("one sale is owed once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "AccountEntry_storeId_saleId_key" ON "AccountEntry"\("storeId", "saleId"\);/.test(sql), true);
+  /* Billed for goods that went back on the shelf. */
+  eq("voiding a sale stops it being owed, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),\s*prisma\.accountEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),[^;]*\]\);/.test(voidRoute), true);
+
+  const pay = fn(admin, "takePayment");
+  eq("a payment is for one of this store's accounts", /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \}/.test(pay), true);
+  eq("it carries an id of the till's, so sent twice it is one payment", /const id = recordId\(body\?\.id\);\s*if \(!id\) return bad\(/.test(pay) && /const existing = await prisma\.accountEntry\.findUnique\(\{ where: \{ id \} \}\);/.test(pay) && /repeat: true/.test(pay), true);
+  eq("an id that is another store's, or another account's, is not found", /if \(existing\.storeId !== storeId \|\| existing\.accountId !== account\.id\) return bad\("Not found", 404\);/.test(pay), true);
+  const payLock = pay.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  eq("what is owed is read behind the lock that writes the payment", payLock > 0 && pay.indexOf("const owed = await owedCentsOf(tx, storeId, account.id);") > payLock && /const why = paymentProblem\(owed, cents\);\s*if \(why\) throw new Refused\(why\);/.test(pay), true);
+  eq("how it was paid is one of the three, never taken as sent", /const tender = PAY_KINDS\.find\(\(k\) => k === body\?\.tender\);\s*if \(!tender\) return bad\(/.test(pay), true);
+  /* Whose drawer the cash went into is looked up, like a sale's. */
+  eq("a cash payment is filed against the cashier's own open shift, and needs one", /const shift = await currentShift\(storeId, who\.userId\);/.test(pay) && /if \(tender === "cash" && !shift\) return bad\(/.test(pay) && /shiftId: shift\?\.id \?\? null/.test(pay) && !/body\?\.shiftId/.test(pay), true);
+  eq("the drawer is expected to hold what was paid in cash on accounts", /onAccountCashCents: s\.onAccount\.cash,/.test(fn(server, "shiftReport")) && /paymentsTaken\(storeId, \{ shiftId: shift\.id \}\)/.test(fn(server, "shiftReport")), true);
+
+  const back = fn(admin, "voidPayment");
+  eq("a payment taken back is kept and stamped, once, and only this store's", /prisma\.accountEntry\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(back) && /updateMany\(\{ where: \{ id, storeId, kind: "PAYMENT", voidedAt: null \}, data: \{ voidedAt: new Date\(\), voidedBy:/.test(back) && !/delete/.test(back), true);
+  eq("a charge is not taken back here — its sale is voided", /if \(entry\.kind !== "PAYMENT"\) return bad\(/.test(back), true);
+  eq("an account named by the request has to be this store's", /prisma\.houseAccount\.findFirst\(\{ where: \{ id, storeId \}/.test(fn(admin, "saveAccount")) && /prisma\.houseAccount\.updateMany\(\{ where: \{ id, storeId \}, data \}\)/.test(fn(admin, "saveAccount")) && /prisma\.houseAccount\.findFirst\(\{ where: \{ id: accountId, storeId \} \}\)/.test(fn(admin, "statementFor")), true);
+  eq("one customer has one account, whatever the capitals", /name: \{ equals: name, mode: "insensitive" \}/.test(fn(admin, "saveAccount")), true);
+  const asks = [...admin.matchAll(/prisma\.(houseAccount|accountEntry|registerSale)\.(findFirst|findMany|updateMany|count|groupBy)\(\{[\s\S]{0,120}/g), ...books.matchAll(/\.accountEntry\.(groupBy|findMany)\(\{[\s\S]{0,120}/g)].map((m) => m[0]);
+  eq("every question the accounts ask names the store", [asks.length >= 9, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("what is owed leaves out what was voided, wherever it is summed", (books.match(/voidedAt: null/g) ?? []).length, 3);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|accountAdmin|accountBooks/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|accountAdmin|accountBooks|lib\/auth/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("a store with no accounts is not offered On account", /lines\.length > 0 && boot\.houseAccounts > 0 && \(/.test(reg) && /prisma\.houseAccount\.count\(\{ where: \{ storeId, active: true \} \}\)/.test(server), true);
+  eq("the till says whose account only when something went on one", /accountId: paid\.some\(\(t\) => t\.kind === "account"\) \? to\?\.id : undefined,/.test(reg), true);
+  /* Left as it was, the cashier could only press "Try again" for ever. */
+  eq("a refused charge comes off the sale, and the rest is paid another way", /if \(r\.body\?\.accountRefused\) \{\s*setTenders\(paid\.filter\(\(t\) => t\.kind !== "account"\)\);\s*setChargeTo\(null\);\s*setUnsaved\(null\);/.test(reg), true);
+  eq("the next sale does not go on the last customer's account", (reg.match(/setChargeTo\(null\);/g) ?? []).length >= 3, true);
+  eq("the picker shows who cannot take it, with the server's own rule", /const no = chargeProblem\(\{ name: a\.name, active: a\.active, limitCents: a\.limitCents, owedCents: a\.owedCents \}, chargeCents\);/.test(screen) && /disabled=\{Boolean\(no\)\}/.test(screen), true);
+  eq("a slip for a charge says whose, what they owe now, and has somewhere to sign", /\{r\.account && \(/.test(reg) && /Now owes \{fmt\(r\.account\.owedCents\)\}/.test(reg) && /reg-slipsign/.test(reg), true);
+  eq("a payment keeps its id until the server has it", /const \[payId, setPayId\] = useState\(\(\) => newRecordId\(\)\);/.test(screen) && /if \(!r\.ok\) return setSaid\([^\n]*\n\s*setPayId\(newRecordId\(\)\);/.test(screen), true);
+  eq("the owner's parts of the screen are offered to an owner only", /\{owner && \(\s*<button className="reg-key reg-go reg-newdeal"/.test(screen) && /\{owner && lines && \(/.test(screen) && /\{owner && \(\s*<button className="reg-key" onClick=\{onChange\}>/.test(screen), true);
+  eq("taking a payment back asks first", /sure === l\.id \? \(/.test(screen) && /Yes, take it back/.test(screen), true);
+
+  /* ---- The close-out and the reports. ---- */
+
+  const apply = fn(server, "applyToCloseOut");
+  eq("a sale on a tab is on the close-out with how the day was paid", /\[day\.tenders\.account, \/house\|on account\|receivable\|\\btabs\?\\b\/i, undefined, "House accounts"\]/.test(apply), true);
+  /* On Cash it would make today look like it sold more than it did. */
+  eq("money paid on accounts is said, not put on the cash line", /if \(day\.onAccount\.cash \+ day\.onAccount\.card \+ day\.onAccount\.check > 0\) skipped\.push\("Payments on account"\);/.test(apply) && /const cashCents = day\.tenders\.cash - day\.payOutCents;/.test(apply), true);
+  const shaped = shapeReport({ from: "2026-12-01", to: "2026-12-01", inclusive: false, days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [{ kind: "account", amount: 12.5 }, { kind: "cash", amount: 3 }], events: [], previous: { count: 0, subtotal: 0 } } as ReportInput);
+  eq("the sales report counts what went on accounts", [shaped.tenders.account, shaped.tenders.cash], [1250, 300]);
+
+  /* ---- The migration. ---- */
+
+  eq("the accounts migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!HouseAccount|AccountEntry)/.test(sql), false);
+  eq("a store's accounts are unique by store first", /"HouseAccount_storeId_name_key" ON "HouseAccount"\("storeId", "name"\)/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: gift cards.
+
+   A customer pays now and spends later. That is the store holding
+   somebody's money, so what matters is what cannot happen: a card spent
+   for more than it holds, a card spent twice by two tills, money put on
+   a card that no drawer expects, a voided sale that keeps the card's
+   money, one store's cards spending in another, a clerk reading the list
+   of every card number.
+--------------------------------------------------------- */
+section("The register: gift cards");
+
+{
+  const E = (kind: "LOAD" | "REDEEM", cents: number, voided = false) => ({ kind, cents, voided });
+
+  /* ---- What a card holds. ---- */
+
+  eq("a card holds what was put on it less what was spent", giftBalanceCents([E("LOAD", 2500), E("REDEEM", 1000), E("LOAD", 2000), E("REDEEM", 500)]), 3000);
+  eq("a load or a spend that was taken back counts for nothing", giftBalanceCents([E("LOAD", 2500), E("LOAD", 5000, true), E("REDEEM", 1000, true)]), 2500);
+  eq("a card nothing happened to holds nothing", giftBalanceCents([]), 0);
+
+  /* ---- The number on the card. ---- */
+
+  eq("the same card typed four ways is one card", ["7000 1234", "7000-1234", "70001234", " 7000.1234 "].map(cardCode), ["70001234", "70001234", "70001234", "70001234"]);
+  eq("letters are kept, as capitals", cardCode("gift-ab12"), "GIFTAB12");
+  /* Three digits is a thousand guesses, and one of them is somebody's card. */
+  eq("too short or too long is not a card number", [cardCode("123"), cardCode("1 2 3"), cardCode("1".repeat(25)), cardCode(""), cardCode(null), cardCode({})], ["", "", "", "", "", ""]);
+  eq("a receipt names a card by its last four only", [cardTail("70001234"), cardTail("70001234").includes("7000")], ["••1234", false]);
+
+  /* ---- Putting money on. ---- */
+
+  const fresh = { active: true, balanceCents: 0 };
+  eq("an ordinary load is fine", [loadProblem(fresh, 2500), loadProblem(fresh, MIN_LOAD_CENTS), loadProblem(fresh, MAX_LOAD_CENTS)], [null, null, null]);
+  eq("nothing, less than the least, or not a number is not a load", [0, -500, 99, NaN, Infinity].map((c) => typeof loadProblem(fresh, c)), ["string", "string", "string", "string", "string"]);
+  /* A slipped digit: $250.00 keyed as $2,500.00. */
+  eq("one load has a most", typeof loadProblem(fresh, MAX_LOAD_CENTS + 1), "string");
+  eq("and so does a card", [loadProblem({ active: true, balanceCents: MAX_CARD_CENTS - 1000 }, 1000), typeof loadProblem({ active: true, balanceCents: MAX_CARD_CENTS - 1000 }, 1001)], [null, "string"]);
+  eq("nothing goes on a card that is turned off", typeof loadProblem({ active: false, balanceCents: 500 }, 1000), "string");
+
+  /* ---- Spending. ---- */
+
+  const held = { active: true, balanceCents: 3500 };
+  eq("a card covers up to what it holds", [redeemProblem(held, 1000), redeemProblem(held, 3500)], [null, null]);
+  eq("and not a cent more", [typeof redeemProblem(held, 3501), /35\.00/.test(redeemProblem(held, 5000) ?? "")], ["string", true]);
+  eq("an empty card, or one below nothing, spends nothing", [typeof redeemProblem({ active: true, balanceCents: 0 }, 1), typeof redeemProblem({ active: true, balanceCents: -200 }, 1)], ["string", "string"]);
+  /* "That card has $0.00 on it. Take the rest another way" sends the cashier looking for a rest that is the whole sale. */
+  eq("and says so plainly", [/nothing on it/.test(redeemProblem({ active: true, balanceCents: 0 }, 500) ?? ""), /nothing on it/.test(redeemProblem({ active: true, balanceCents: -200 }, 500) ?? "")], [true, true]);
+  eq("a card that is turned off spends nothing, whatever it holds", typeof redeemProblem({ active: false, balanceCents: 5000 }, 100), "string");
+  eq("nothing, or not a number, is not a spend", [0, -1, NaN].map((c) => typeof redeemProblem(held, c)), ["string", "string", "string"]);
+
+  /* ---- Taking a load back. ---- */
+
+  eq("a load still on the card can be taken back", [unloadProblem(2500, 2500), unloadProblem(4000, 2500)], [null, null]);
+  /* Otherwise the card is left below nothing, and the till owes the shelf. */
+  eq("one that has been partly spent cannot", typeof unloadProblem(1500, 2500), "string");
+
+  eq("an amount is read the way it is typed", [giftCentsOf("25"), giftCentsOf("$1,000.50"), giftCentsOf(10.1), giftCentsOf(""), giftCentsOf("abc"), giftCentsOf("0"), giftCentsOf("-5")], [2500, 100050, 1010, null, null, null, null]);
+
+  const H = (at: string, kind: "LOAD" | "REDEEM", cents: number, voided = false) => ({ at, kind, cents, voided });
+  eq("a card's history runs oldest first, each line with what it held after",
+     giftHistory([H("2026-12-03T10:00:00Z", "REDEEM", 1000), H("2026-12-01T10:00:00Z", "LOAD", 2500), H("2026-12-02T10:00:00Z", "LOAD", 5000, true)]).map((r) => [r.entry.kind, r.balanceCents]),
+     [["LOAD", 2500], ["LOAD", 2500], ["REDEEM", 1500]]);
+
+  /* ---- The till's arithmetic. ---- */
+
+  /* A card is not cash: it must never be what change is made from. */
+  eq("a gift card pays its face toward the sale, and cash the rest", settle(4500, [{ kind: "cash", cents: 2000 }, { kind: "gift", cents: 3000 }]), [{ kind: "gift", amountCents: 3000, tenderedCents: 3000 }, { kind: "cash", amountCents: 1500, tenderedCents: 2000 }]);
+  eq("a gift card cannot be for more than the sale", typeof tenderProblem(500, [{ kind: "gift", cents: 900 }]), "string");
+  const drawer = { openingCents: 10_000, cashSalesCents: 4000, payInCents: 500, payOutCents: 300, dropCents: 2000 };
+  /* Left out, an honest drawer counts over by what the card cost. */
+  eq("cash that bought a gift card is in the drawer", [expectedDrawerCents({ ...drawer, giftCashCents: 2500 }), expectedDrawerCents({ ...drawer, giftCashCents: 2500, onAccountCashCents: 1000 }), expectedDrawerCents(drawer)], [14_700, 15_700, 12_200]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const till = readFileSync(join(root, "app/api/register/giftcards/route.ts"), "utf8");
+  const manage = readFileSync(join(root, "app/api/register/giftcards/manage/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/giftAdmin.ts"), "utf8");
+  const books = readFileSync(join(root, "lib/register/giftBooks.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/giftcards.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const voidRoute = readFileSync(join(root, "app/api/register/sales/[id]/void/route.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/GiftCards.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261228090000_register_giftcards/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.indexOf(`export async function ${name}(`);
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* The list of cards is a list of numbers that spend like cash. */
+  const verbs = manage.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("the list of cards, a card's history, taking a load back and turning a card off ask for the owner on every verb", [verbs.length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(manage)], [3, 3, false]);
+  eq("the till's half can look one card up and put money on one, and nothing else", [(till.match(/await requireSession\(request\)/g) ?? []).length, /\bcards\(|voidLoad|historyFor|setCardActive/.test(till)], [2, false]);
+  /* A till that could list cards could be used to find one to spend. */
+  eq("a card is only ever found by its whole number", /prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(fn(admin, "lookUp")) && !/findMany|contains|startsWith/.test(fn(admin, "lookUp")), true);
+  /* There is no route that spends a card: only a sale does. */
+  eq("a card is spent by saving a sale, and nowhere else", [/kind: "REDEEM"/.test(admin), (server.match(/kind: "REDEEM"/g) ?? []).length], [false, 1]);
+
+  const sale = fn(server, "saveSale");
+  eq("the card a sale is paid with has to be this store's", /const code = cardCode\(body\?\.giftCode\);\s*gift = code \? await prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(sale) && /if \(!gift\) return \{ ok: false, status: 400, error: "[^"]+", giftRefused: true \};/.test(sale), true);
+  /* Two tills spending one card at once each read that the money is there. */
+  const lock = sale.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  const read = sale.indexOf("const held = await giftBalanceOf(tx, storeId, gift.id);");
+  eq("what a card holds is read behind the store's lock, inside the sale's own transaction", lock > 0 && read > lock && read < sale.indexOf("await tx.registerSale.create("), true);
+  eq("with the rule the till shows, from what it holds then", /const why = redeemProblem\(\{ active: gift\.active, balanceCents: held \}, giftCents\);\s*if \(why\) throw new GiftRefusal\(why\);/.test(sale), true);
+  eq("what comes off the card is what the card paid toward the sale, never a figure sent", /const giftCents = settled\.filter\(\(t\) => t\.kind === "gift"\)\.reduce\(\(s, t\) => s \+ t\.amountCents, 0\);/.test(sale), true);
+  eq("the spend is written with the sale or not at all", /await tx\.giftCardEntry\.create\(\{\s*data: \{ storeId, cardId: gift\.id, date, kind: "REDEEM", amount: toDollars\(giftCents\), saleId: id,/.test(sale) && sale.indexOf("await tx.giftCardEntry.create(") > sale.indexOf("await tx.registerSale.create(") && sale.indexOf("await tx.giftCardEntry.create(") < sale.indexOf("return made;"), true);
+  eq("a card that will not cover it stores nothing, and the till is told why", /if \(e instanceof GiftRefusal\) return \{ ok: false, status: 409, error: e\.message, giftRefused: true \};/.test(sale), true);
+  eq("one sale spends a card once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "GiftCardEntry_storeId_saleId_key" ON "GiftCardEntry"\("storeId", "saleId"\);/.test(sql), true);
+  /* The goods went back on the shelf and the card stayed empty. */
+  eq("voiding a sale puts its money back on the card, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),[\s\S]*?prisma\.giftCardEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),\s*\]\);/.test(voidRoute), true);
+  eq("the till can take a gift card at all", /const KINDS: TenderKind\[\] = \[[^\]]*"gift"[^\]]*\];/.test(server), true);
+
+  const put = fn(admin, "loadCard");
+  eq("a load carries an id of the till's, so sent twice it is one load", /const id = recordId\(body\?\.id\);\s*if \(!id\) return bad\(/.test(put) && /prisma\.giftCardEntry\.findUnique\(\{ where: \{ id \}/.test(put) && /repeat: true/.test(put), true);
+  eq("an id that is another store's, or another card's, is not found", /if \(existing\.storeId !== storeId \|\| existing\.card\.code !== code \|\| existing\.kind !== "LOAD"\) return bad\("Not found", 404\);/.test(put), true);
+  const putLock = put.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  /* Two tills selling the same new card would each make one. */
+  eq("the card is found or made, and what it holds read, behind the lock that writes the load", putLock > 0 && put.indexOf("await tx.giftCard.findUnique({ where: { storeId_code: { storeId, code } } })") > putLock && put.indexOf("const held = await giftBalanceOf(tx, storeId, card.id);") > putLock && /const why = loadProblem\(\{ active: card\.active, balanceCents: held \}, cents\);[\s\S]{0,140}if \(why\) throw new Refused\(why\);/.test(put), true);
+  eq("a new card belongs to the store that sold it", /tx\.giftCard\.create\(\{ data: \{ storeId, code \} \}\)/.test(put), true);
+  eq("how it was paid for is one of the three, never taken as sent", /const tender = LOAD_KINDS\.find\(\(k\) => k === body\?\.tender\);\s*if \(!tender\) return bad\(/.test(put), true);
+  /* Not EBT, and not a gift card bought with a gift card or put on a tab. */
+  eq("and the three are money", [...LOAD_KINDS], ["cash", "card", "check"]);
+  /* Whose drawer the cash went into is looked up, like a sale's. */
+  eq("cash for a card is filed against the cashier's own open shift, and needs one", /const shift = await currentShift\(storeId, who\.userId\);/.test(put) && /if \(tender === "cash" && !shift\) return bad\(/.test(put) && /shiftId: shift\?\.id \?\? null/.test(put), true);
+  eq("the drawer is expected to hold the cash that bought gift cards", /giftCashCents: s\.giftLoads\.cash,/.test(fn(server, "shiftReport")) && /giftLoadsTaken\(storeId, \{ shiftId: shift\.id \}\)/.test(fn(server, "shiftReport")), true);
+  eq("a day and a shift count the same loads the same way", (server.match(/summarize\(sales, events, departments, onAccount, giftLoads\)/g) ?? []).length, 2);
+
+  const back = fn(admin, "voidLoad");
+  eq("a load taken back is kept and stamped, once, and only this store's", /prisma\.giftCardEntry\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(back) && /updateMany\(\{ where: \{ id, storeId, kind: "LOAD", voidedAt: null \}, data: \{ voidedAt: new Date\(\), voidedBy:/.test(back) && /if \(entry\.voidedAt\) return bad\(/.test(back), true);
+  eq("a spend is not taken back here — its sale is voided", /if \(entry\.kind !== "LOAD"\) return bad\(/.test(back), true);
+  const backLock = back.indexOf('await tx.$queryRaw`SELECT id FROM "Store" WHERE id = ${storeId} FOR UPDATE`');
+  /* The card could be at a till this second. */
+  eq("and only while the money is still on the card, read behind the lock", backLock > 0 && back.indexOf("unloadProblem(await giftBalanceOf(tx, storeId, entry.cardId), toCents(entry.amount))") > backLock && back.indexOf("tx.giftCardEntry.updateMany(") > back.indexOf("unloadProblem("), true);
+  eq("turning a card off or on touches this store's card only", /prisma\.giftCard\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setCardActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setCardActive")), true);
+  eq("a card's history is this store's card's", /prisma\.giftCard\.findFirst\(\{ where: \{ id: cardId, storeId \} \}\)/.test(fn(admin, "historyFor")), true);
+  const asks = [...admin.matchAll(/(prisma|tx)\.(giftCard|giftCardEntry|registerSale)\.(findFirst|findMany|updateMany|count|groupBy|findUnique)\(\{[\s\S]{0,120}/g), ...books.matchAll(/\.giftCardEntry\.(groupBy|findMany)\(\{[\s\S]{0,120}/g)].map((m) => m[0]);
+  /* The two that ask by a load's own id are followed by a storeId comparison, checked above. */
+  eq("every question the gift cards ask names the store", [asks.length >= 10, asks.filter((q) => !/storeId/.test(q) && !/giftCardEntry\.findUnique\(\{ where: \{ id \}/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("what a card holds leaves out what was voided, wherever it is summed", (books.match(/voidedAt: null/g) ?? []).length, 3);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|giftAdmin|giftBooks/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|giftAdmin|giftBooks|lib\/auth/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("a store that has sold no gift cards is not offered Gift card", /lines\.length > 0 && boot\.giftCards > 0 && \(/.test(reg) && /prisma\.giftCard\.count\(\{ where: \{ storeId \} \}\)/.test(server), true);
+  eq("the till names a card only when something was paid with one", /giftCode: paid\.some\(\(t\) => t\.kind === "gift"\) \? card\?\.code : undefined,/.test(reg), true);
+  /* Left as it was, the cashier could only press "Try again" for ever. */
+  eq("a card that will not cover it comes off the sale, and the rest is paid another way", /if \(r\.body\?\.giftRefused\) \{\s*setTenders\(paid\.filter\(\(t\) => t\.kind !== "gift"\)\);\s*setGiftCard\(null\);\s*setUnsaved\(null\);/.test(reg), true);
+  eq("the next sale is not paid with the last customer's card", (reg.match(/setGiftCard\(null\);/g) ?? []).length >= 4, true);
+  /* The server takes the whole gift part of a sale from one card. */
+  eq("one gift card a sale", /disabled=\{busy \|\| tenders\.some\(\(t\) => t\.kind === "gift"\)\} onClick=\{\(\) => setDialog\(\{ kind: "gift" \}\)\}/.test(reg), true);
+  eq("the till takes no more from a card than it holds or than is due", /const use = card \? Math\.min\(dueCents, card\.balanceCents\) : 0;/.test(screen) && /redeemProblem\(\{ active: card\.active, balanceCents: card\.balanceCents \}, use\)/.test(screen), true);
+  eq("a slip says which card, by its last four, and what is left on it", /\{r\.gift && \(/.test(reg) && /from gift card \{r\.gift\.tail\}/.test(reg) && /left on the card`/.test(reg) && /"Nothing left on the card"/.test(reg), true);
+  eq("a load keeps its id until the server has it", /const \[loadId, setLoadId\] = useState\(\(\) => newRecordId\(\)\);/.test(screen) && /id: loadId, code: card\.code, cents, tender, date/.test(screen) && /setLoadId\(newRecordId\(\)\);/.test(screen), true);
+  eq("the list of cards is asked for by an owner only", /useEffect\(\(\) => \{\s*if \(!owner\) return;[\s\S]{0,200}\/api\/register\/giftcards\/manage/.test(screen) && /\{owner && list && list\.length > 0 && \(/.test(screen), true);
+  eq("taking a load back asks first", /sure === l\.id \? \(/.test(screen) && /Yes, take it back/.test(screen), true);
+
+  /* ---- The close-out and the reports. ---- */
+
+  const apply = fn(server, "applyToCloseOut");
+  eq("a sale paid with a gift card is on the close-out with how the day was paid", /\[day\.tenders\.gift, \/gift\/i, undefined, "Gift cards"\],/.test(apply), true);
+  /* On Cash it would make today look like it sold more than it did. */
+  eq("money put on gift cards is said, not put on the cash line", /if \(day\.giftLoads\.cash \+ day\.giftLoads\.card \+ day\.giftLoads\.check > 0\) skipped\.push\("Gift cards sold"\);/.test(apply), true);
+  const shaped = shapeReport({ from: "2026-12-01", to: "2026-12-01", inclusive: false, days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [{ kind: "gift", amount: 12.5 }, { kind: "cash", amount: 3 }], events: [], previous: { count: 0, subtotal: 0 } } as ReportInput);
+  eq("the sales report counts what gift cards paid", [shaped.tenders.gift, shaped.tenders.cash], [1250, 300]);
+
+  /* ---- The migration. ---- */
+
+  eq("the gift card migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && (sql.match(/INDEX IF NOT EXISTS/g) ?? []).length === 5 && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
+  eq("it changes nothing that is already there", /DROP |ALTER COLUMN|DELETE FROM|UPDATE "|ALTER TABLE "(?!GiftCard|GiftCardEntry)/.test(sql), false);
+  eq("a store's card numbers are unique by store first", /"GiftCard_storeId_code_key" ON "GiftCard"\("storeId", "code"\)/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: tag-alongs.
+
+   A charge that rings with an item every time — a bottle deposit, a bag
+   fee. It is money the store has to collect and often has to hand on,
+   so what matters is what cannot happen: an item sold without it, one
+   charged twice, a deposit kept when the bottle comes back, a discount
+   taken off a deposit, one store's cola ringing another store's fee, a
+   clerk deciding what carries one.
+--------------------------------------------------------- */
+section("The register: tag-alongs");
+
+{
+  const line = (key: string, itemId: string | null, extra: Partial<CartLine> = {}): CartLine => ({ key, description: key, departmentId: "d1", itemId, upc: "", qty: 1, unitCents: 249, taxClass: "STANDARD", negative: false, restricted: true, ...extra });
+  const deposit: TagItem = { id: "dep", upc: "TAG-1", description: "Bottle deposit", unitCents: 5, departmentId: "d9", taxClass: "EXEMPT", negative: false };
+  const links: TagLinks = { of: { cola: "dep", water: "dep", loop: "loop", ghost: "gone", free: "zero" }, items: { dep: deposit, loop: { ...deposit, id: "loop" }, zero: { ...deposit, id: "zero", unitCents: 0 } } };
+  const built = withTagAlongs([line("a", "cola", { qty: 6 }), line("b", "milk"), line("c", null)], links);
+
+  /* ---- What goes on the sale. ---- */
+
+  eq("an item that carries a charge gets it, straight after itself", built.map((l) => l.key), ["a", "a+tag", "b", "c"]);
+  eq("at the item's own quantity and the charge's own price", [built[1].qty, built[1].unitCents, built[1].itemId, built[1].description], [6, 5, "dep", "Bottle deposit"]);
+  eq("filed and taxed as the charge is, not as the item", [built[1].departmentId, built[1].taxClass], ["d9", "EXEMPT"]);
+  eq("and it says which line it rides on", built[1].tagOf, "a");
+  eq("an item that carries none, and a line with no item, get none", built.filter((l) => l.tagOf).length, 1);
+  /* The cola asked for ID if it had to; the deposit must not ask again, or the till has no way to answer. */
+  eq("a tag line never asks for ID", [built[1].restricted, (built[1] as TagLine).minAge], [false, 0]);
+  /* A till that held, resumed or made up a tag line. */
+  eq("tag lines that came in are thrown away and built again", withTagAlongs([line("a", "cola"), line("x", "dep", { tagOf: "a", unitCents: 0, qty: 40 }), line("y", "dep", { tagOf: "nothing" })], links).map((l) => [l.key, l.qty, l.unitCents]), [["a", 1, 249], ["a+tag", 1, 5]]);
+  eq("so running it twice is running it once", withTagAlongs(built, links), built);
+  eq("the deposit rung by hand is an ordinary line and stays", withTagAlongs([line("h", "dep", { unitCents: 5 })], links).map((l) => [l.key, l.tagOf]), [["h", undefined]]);
+  /* The bottle comes back, the deposit goes back. */
+  eq("a returned item returns its charge", withTagAlongs([line("r", "cola", { refund: true })], links)[1].refund, true);
+  eq("an item rung without tax takes its charge with it", [withTagAlongs([line("n", "cola", { noTax: true })], links)[1].noTax, built[1].noTax], [true, undefined]);
+  /* Money off is off the goods. */
+  eq("a discount or a deal on the item is not on its charge", (() => { const t = withTagAlongs([line("d", "cola", { discountCents: 100, dealCents: 50, dealName: "2 for $4" })], links)[1]; return [t.discountCents, t.dealCents, t.dealName]; })(), [undefined, undefined, undefined]);
+  eq("a charge with no price, one that is gone, and one that points at itself ring nothing", withTagAlongs([line("f", "free"), line("g", "ghost"), line("l", "loop")], links).map((l) => l.key), ["f", "g", "l"]);
+  eq("a store with no tag-alongs is left exactly as it was", [withTagAlongs([line("a", "cola")], NO_TAGS).length, withTagAlongs([line("a", "cola")], null).length, withTagAlongs([line("a", "cola")], undefined).length], [1, 1, 1]);
+  eq("what the charges on a sale come to", [tagAlongCents(built), tagAlongCents(withTagAlongs([line("a", "cola", { qty: 2 }), line("r", "water", { refund: true })], links)), tagAlongCents([line("a", "cola")])], [30, 5, 0]);
+  /* The whole point: priced with the same code as everything else. */
+  eq("the deposit is in the total and, filed exempt, not in the tax", (() => { const t = cartTotals(built, { standard: 6, food: 0 }, false); return [t.subtotalCents, t.taxCents, t.totalCents]; })(), [6 * 249 + 249 + 249 + 30, Math.round((8 * 249 * 6) / 100), 8 * 249 + 30 + Math.round((8 * 249 * 6) / 100)]);
+
+  /* ---- What may be a charge, and what may carry one. ---- */
+
+  const fee: TagCandidate = { id: "dep", active: true, unitCents: 5, hasTag: false, isTag: false, negative: false, minAge: 0 };
+  eq("an ordinary priced item can be a charge", [feeProblem(fee), feeProblem({ ...fee, unitCents: MAX_TAG_CENTS })], [null, null]);
+  eq("not one switched off, with no price, or priced past the most", [typeof feeProblem({ ...fee, active: false }), typeof feeProblem({ ...fee, unitCents: 0 }), typeof feeProblem({ ...fee, unitCents: MAX_TAG_CENTS + 1 })], ["string", "string", "string"]);
+  /* A deposit on a deposit: nobody could say where it stops. */
+  eq("not one that carries a charge itself", typeof feeProblem({ ...fee, hasTag: true }), "string");
+  /* Under Lottery Paidout it would come OFF every sale. */
+  eq("not money going out, and not something that needs ID", [typeof feeProblem({ ...fee, negative: true }), typeof feeProblem({ ...fee, minAge: 21 })], ["string", "string"]);
+  eq("an item can carry a good charge", linkProblem({ id: "cola", isTag: false }, fee), null);
+  eq("not itself, and not if it is a charge on other things", [typeof linkProblem({ id: "dep", isTag: false }, fee), typeof linkProblem({ id: "bag", isTag: true }, fee)], ["string", "string"]);
+  eq("and only a charge that is one", typeof linkProblem({ id: "cola", isTag: false }, { ...fee, active: false }), "string");
+  eq("a name is one tidy line", [tagName("  Bottle   deposit \n"), tagName("x".repeat(90)).length, tagName(5), tagName(null)], ["Bottle deposit", 60, "", ""]);
+  eq("an amount is read the way it is typed, up to the most", [tagCentsOf("0.05"), tagCentsOf("$1.50"), tagCentsOf(0.1), tagCentsOf("100"), tagCentsOf("100.01"), tagCentsOf("0"), tagCentsOf("-1"), tagCentsOf("five"), tagCentsOf("")], [5, 150, 10, 10_000, null, null, null, null, null]);
+
+  /* ---- Who may do what, and whose it is. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/tagalongs/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/tagAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/tagalong.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/TagAlongs.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261228150000_register_tagalongs/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.search(new RegExp(`(export )?async function ${name}\\(`));
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* A charge is a price, and which items carry it is the price book. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("making a charge, changing one, and saying what carries it ask for the owner on every verb", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [4, 4, false]);
+
+  const sale = fn(server, "saveSale");
+  /* The lock. Everything on the screen is a courtesy; this is what puts the deposit on. */
+  eq("the server puts the charges on itself, before the sale is priced", /const lines = applyDeals\(withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\), deals, date\);/.test(sale) && sale.search(/withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\)/) < sale.indexOf("const totals = cartTotals(lines"), true);
+  eq("from the store's own links, for the items it has proved are the store's", /const tagLinks = await tagLinksFor\(storeId, itemIds\);/.test(sale) && sale.indexOf("await tagLinksFor(storeId, itemIds)") > sale.indexOf("if (items.length !== itemIds.length) return refuse("), true);
+  /* Sent as well as built, the customer pays the deposit twice. */
+  eq("a tag line that was sent is not read", /for \(const \[i, l\] of rawLines\.entries\(\)\) \{[\s\S]{0,260}if \(l\.tagOf\) continue;/.test(sale), true);
+  eq("a sale of nothing but tag lines is no sale", /if \(rung\.length === 0\) return refuse\("Nothing has been rung\."\);/.test(sale), true);
+  eq("a line that rode along is stored as one, so a return can tell", /tagAlong: Boolean\(l\.tagOf\),/.test(sale), true);
+
+  const linksFor = fn(server, "tagLinksFor");
+  /* The link is a plain foreign key: Postgres will point one store's cola at another's deposit. */
+  eq("which items carry a charge is asked of this store", /prisma\.item\.findMany\(\{\s*where: \{ storeId, tagAlongId: \{ not: null \}/.test(linksFor), true);
+  eq("and the charge itself has to be this store's, and switched on", /prisma\.item\.findMany\(\{ where: \{ storeId, id: \{ in: tagIds \}, active: true \}, select: ITEM \}\)/.test(linksFor), true);
+  eq("an item whose charge was not found rings nothing", /if \(c\.tagAlongId && links\.items\[c\.tagAlongId\]\) links\.of\[c\.id\] = c\.tagAlongId;/.test(linksFor), true);
+  eq("the charge is taxed by its department, in use or not, as a sale would", /prisma\.department\.findMany\(\{ where: \{ storeId, id: \{ in: deptIds \} \} \}\)/.test(linksFor), true);
+  /* Two copies of the rule would drift, and the till would be refused its own total. */
+  eq("the till is handed the same links the server prices with", (server.match(/tagLinksFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /\n    tagLinksFor\(storeId\),\n/.test(fn(server, "bootFor")) && /\n    tagAlongs,\n/.test(fn(server, "bootFor")), true);
+
+  const link = fn(admin, "linkItems");
+  eq("a charge named by the request has to be this store's", /const charge = await candidate\(storeId, chargeId\);\s*if \(!charge\) return bad\("[^"]+", 404\);/.test(link) && /prisma\.item\.findFirst\(\{ where: \{ id, storeId \}, include: \{ department: true \} \}\)/.test(fn(admin, "candidate")), true);
+  eq("and fit to be one, by the rule the screen shows", /const why = feeProblem\(charge\);\s*if \(why\) return bad\(why, 409\);/.test(link), true);
+  eq("the items it goes on are looked up in this store", /prisma\.item\.findMany\(\{\s*where: \{ storeId, active: true, \.\.\.\(departmentId \? \{ departmentId \} : \{ id: \{ in: ids \} \}\) \},/.test(link), true);
+  eq("a department named by the request has to be this store's", /prisma\.department\.findFirst\(\{ where: \{ id: departmentId, storeId \}, select: \{ id: true \} \}\);\s*if \(!dept\) return bad\(/.test(link), true);
+  eq("an item that is a charge itself is left alone", /linkProblem\(\{ id: i\.id, isTag: chargeIds\.has\(i\.id\) \|\| i\.upc\.startsWith\(TAG_CODE\) \}, charge\) === null/.test(link) && /chargeIds\.add\(charge\.id\);/.test(link), true);
+  eq("the write names the store again", /prisma\.item\.updateMany\(\{ where: \{ storeId, id: \{ in: can \} \}, data: \{ tagAlongId: charge\.id \} \}\)/.test(link), true);
+  eq("one request tags so many items and no more", /if \(ids\.length > MAX_LINK_ITEMS\) return bad\(/.test(link) && Number(/export const MAX_LINK_ITEMS = (\d+);/.exec(admin)?.[1] ?? Infinity) <= 1000, true);
+  eq("taking a charge off touches only this store's items that carry that charge", /prisma\.item\.updateMany\(\{\s*where: \{ storeId, tagAlongId: chargeId, \.\.\.\(body\?\.all === true \? \{\} : \{ id: \{ in: ids \} \}\) \},\s*data: \{ tagAlongId: null \},/.test(fn(admin, "unlinkItems")), true);
+
+  const save = fn(admin, "saveCharge");
+  eq("a charge that is changed has to be this store's", /prisma\.item\.findFirst\(\{ where: \{ id, storeId \} \}\);\s*if \(!item\) return bad\("[^"]+", 404\);/.test(save) && /prisma\.item\.updateMany\(\{ where: \{ id, storeId \}, data: \{ description: name, retailPrice: newPrice \} \}\)/.test(save), true);
+  eq("a new one is filed under a department of this store that is in use", /prisma\.department\.findFirst\(\{ where: \{ id: departmentId, storeId, active: true \} \}\)/.test(save), true);
+  eq("never one that takes money off a sale or asks for ID", /if \(dept\.negative\) return bad\(/.test(save) && /if \(minAgeFor\(dept\.name\) > 0\) return bad\(/.test(save), true);
+  eq("its price is one a tag-along can be", /const cents = tagCentsOf\(body\?\.price\);/.test(save) && /if \(cents === null\) return bad\(/.test(save), true);
+  /* "Since when is the deposit 10¢" has to be answerable, like any price. */
+  eq("a new price leaves a dated row, like any other", (save.match(/priceChange\.create\(/g) ?? []).length, 2);
+  eq("it is made with a code no scanner reads, in this store", /data: \{ storeId, upc: `\$\{TAG_CODE\}\$\{randomBytes\(5\)\.toString\("hex"\)\.toUpperCase\(\)\}`,/.test(save) && /export const TAG_CODE = "TAG-";/.test(admin), true);
+  eq("switching one off or on touches this store's item only", /prisma\.item\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setChargeActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setChargeActive")), true);
+  const asks = [...admin.matchAll(/(prisma|tx)\.(item|department|priceChange)\.(findFirst|findMany|updateMany|count|groupBy|create)\(\{(?=([^\n]{0,140}\n?[^\n]{0,90}))/g)].map((m) => m[0] + m[4]);
+  eq("every question the tag-alongs ask names the store", [asks.length >= 14, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|tagAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|tagAdmin|lib\/auth|node:/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("the till builds the sale's charges the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\((rung|atLevel\(rung, level\)), tagLinks\), deals \?\? \[\], date\), \[rung, (level, )?tagLinks, deals, date\]\);/.test(reg), true);
+  eq("it does not send them", /lines: lines\.filter\(\(l\) => !l\.tagOf\)\.map\(\(l\) => \(\{\s*description: l\.description,/.test(reg), true);
+  eq("nor hold them", /totalCents: totals\.totalCents, lines: lines\.filter\(\(l\) => !l\.tagOf\) \}\)/.test(reg), true);
+  /* A percentage off the sale would otherwise be worked on the deposits too, and then not given. */
+  eq("money off is worked on the goods only", /<Discount[\s\S]{0,220}lines=\{lines\.filter\(\(l\) => !l\.tagOf\)\}/.test(reg), true);
+  /* The receipt has the deposit as a line; the item brings its own back. Both would hand it back twice. */
+  eq("a receipt brought back as a return does not bring its tag lines too", /\.filter\(\(l\) => !l\.refund && l\.amount > 0 && !l\.tagAlong\)/.test(reg), true);
+  eq("a tag line cannot be tapped, so it cannot be removed or changed on its own", /onClick=\{l\.tagOf \? undefined : \(\) => setSelected\(selected === l\.key \? null : l\.key\)\}/.test(reg), true);
+  eq("six bottles are six items, not twelve", /lines\.reduce\(\(n, l\) => \(l\.tagOf \? n : n \+ l\.qty\), 0\)/.test(reg), true);
+  eq("the tag-alongs screen is the owner's, and the till fetches its links again after a change", /if \(office === "tags" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg.slice(reg.indexOf("<TagAlongs"), reg.indexOf("/>", reg.indexOf("<TagAlongs")))), true);
+  eq("taking a charge off everything asks first", /sure \? \(/.test(screen) && /Yes, take it off all/.test(screen), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the tag-along migration can be run twice", (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 2 && !/ADD COLUMN "/.test(sql) && /CREATE INDEX IF NOT EXISTS/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 1, true);
+  /* A default that is a constant does not rewrite a table the till is writing to. */
+  eq("what it adds is empty or a constant, so nothing on file changes", /"tagAlongId" TEXT;/.test(sql) && /"tagAlong" BOOLEAN NOT NULL DEFAULT false;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "|CREATE TABLE/.test(sql), true);
+  eq("removing a charge from the price book takes it off its items, not the items with it", /FOREIGN KEY \("tagAlongId"\) REFERENCES "Item"\("id"\) ON DELETE SET NULL/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: price levels.
+
+   A second price list — wholesale, staff. It is money off for whoever
+   the cashier says is entitled to it, so what matters is what cannot
+   happen: a price the store did not set, a level used without the
+   manager it takes, a level's price kept by a sale that is no longer on
+   the level, a deal stacked on a special price, one store's wholesale
+   price ringing in another, a clerk writing a price list.
+--------------------------------------------------------- */
+section("The register: price levels");
+
+{
+  const line = (key: string, itemId: string | null, extra: Partial<CartLine> = {}): CartLine => ({ key, description: key, departmentId: "d1", itemId, upc: "", qty: 1, unitCents: 249, taxClass: "STANDARD", negative: false, restricted: false, ...extra });
+  const ws: PriceLevel = { id: "ws", name: "Wholesale", clerkOk: false, prices: { cola: 195, crisps: 300, free: 0, half: 1.5, silly: MAX_LEVEL_CENTS + 1 } };
+  const staff: PriceLevel = { ...ws, id: "st", name: "Staff", clerkOk: true };
+  const rung = [line("a", "cola", { qty: 3 }), line("b", "milk"), line("c", null)];
+  const on = atLevel(rung, ws);
+
+  /* ---- What a level does to a sale. ---- */
+
+  eq("an item the level prices rings at the level's price", [on[0].unitCents, on[0].levelName, on[0].shelfCents], [195, "Wholesale", 249]);
+  eq("everything else is left exactly as it was rung", [on[1], on[2]], [rung[1], rung[2]]);
+  eq("no level, and nothing changes", [atLevel(rung, null), atLevel(rung, undefined)], [rung, rung]);
+  eq("a level can be dearer than the shelf", atLevel([line("d", "crisps")], ws)[0].unitCents, 300);
+  /* A level's list is the store's; these would each be a price nobody meant. */
+  eq("a price of nothing, a fraction of a cent or past the most is no price", atLevel([line("f", "free"), line("h", "half"), line("s", "silly")], ws).map((l) => [l.unitCents, l.levelName]), [[249, undefined], [249, undefined], [249, undefined]]);
+  eq("a name that is only on the list's prototype is not an item", levelCents(ws, line("p", "toString")), null);
+  /* What comes back is what was paid, and the receipt says what that was. */
+  eq("a return is not re-priced", atLevel([line("r", "cola", { refund: true })], ws)[0], line("r", "cola", { refund: true }));
+  eq("nor a paidout, nor a tag-along", atLevel([line("n", "cola", { negative: true }), line("t", "cola", { tagOf: "a" })], ws).map((l) => l.unitCents), [249, 249]);
+  eq("the level is applied afresh: twice is once", atLevel(on, ws), on);
+  eq("switching it off puts every price back", atLevel(on, null), rung);
+  eq("changing level re-prices from the shelf, not from the last level", atLevel(on, { ...ws, name: "Other", prices: { cola: 220 } }).map((l) => [l.unitCents, l.shelfCents, l.levelName])[0], [220, 249, "Other"]);
+  /* A line that arrives SAYING it is on a level. */
+  eq("a level a line only claims counts for nothing", atLevel([line("x", "milk", { levelName: "Wholesale" })], ws)[0], line("x", "milk"));
+  eq("a claimed level with a shelf price beside it goes back to that shelf price", atLevel([line("y", "milk", { levelName: "Wholesale", shelfCents: 419, unitCents: 1 })], null)[0].unitCents, 419);
+  eq("a discount already on the line is held to what the line now comes to", [atLevel([line("z", "cola", { discountCents: 249 })], ws)[0].discountCents, atLevel([line("z", "cola", { discountCents: 20 })], ws)[0].discountCents], [195, 20]);
+  eq("whether a level priced anything", [onLevel(on), onLevel(atLevel([line("b", "milk")], ws)), onLevel(rung)], [true, false, false]);
+  eq("and what it took off the shelf prices", [levelSavingCents(on), levelSavingCents(atLevel([line("d", "crisps", { qty: 2 })], ws)), levelSavingCents(rung)], [3 * 54, -102, 0]);
+  eq("the sale is totalled at the level's prices by the same code as any other", cartTotals(on, { standard: 6, food: 0 }, false).subtotalCents, 3 * 195 + 249 + 249);
+
+  /* A special price is the whole of what that customer was promised. */
+  const twoFor: Deal = { id: "d", name: "2 for $3", kind: "PRICE", buyQty: 2, priceCents: 300, getQty: 1, percentOff: 100, startDate: "2026-01-01", endDate: "2026-12-31", itemIds: ["cola"] };
+  eq("a deal is not stacked on a level's price", [applyDeals(atLevel([line("a", "cola", { qty: 2 })], ws), [twoFor], "2026-06-01")[0].dealCents ?? 0, applyDeals([line("a", "cola", { qty: 2 })], [twoFor], "2026-06-01")[0].dealCents], [0, 198]);
+
+  /* ---- Who may use one. ---- */
+
+  eq("a level takes a manager unless the owner said cashiers may use it", [levelTakesManager(ws, on), levelTakesManager(staff, atLevel(rung, staff))], [true, false]);
+  eq("but only when it priced something", [levelTakesManager(ws, atLevel([line("b", "milk")], ws)), levelTakesManager(null, rung), levelTakesManager(undefined, on)], [false, false, false]);
+
+  /* ---- What can be on a list. ---- */
+
+  eq("an ordinary item can be priced on a level", levelItemProblem({ active: true, isTag: false, negative: false }), null);
+  eq("not one switched off, a tag-along, or money going out", [typeof levelItemProblem({ active: false, isTag: false, negative: false }), typeof levelItemProblem({ active: true, isTag: true, negative: false }), typeof levelItemProblem({ active: true, isTag: false, negative: true })], ["string", "string", "string"]);
+  eq("a name is one short line", [levelNameOf("  Whole   sale \n"), levelNameOf("x".repeat(60)).length, levelNameOf(7), levelNameOf(null)], ["Whole sale", 24, "", ""]);
+  eq("a price is read the way it is typed, up to the most", [levelCentsOf("21.50"), levelCentsOf("$1,021.50"), levelCentsOf(0.1), levelCentsOf("0"), levelCentsOf("-1"), levelCentsOf("five"), levelCentsOf(""), levelCentsOf(String(MAX_LEVEL_CENTS / 100)), levelCentsOf(String(MAX_LEVEL_CENTS / 100 + 0.01))], [2150, 102150, 10, null, null, null, null, MAX_LEVEL_CENTS, null]);
+  eq("a store has a handful of levels and a level a bounded list", [MAX_LEVELS <= 6, MAX_LEVEL_ITEMS <= 1000], [true, true]);
+
+  /* ---- The server. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/levels/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/levelAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/levels.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/PriceLevels.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261229090000_register_pricelevels/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.search(new RegExp(`(export )?async function ${name}\\(`));
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* This is the price book. A clerk who could write a level could sell anything at any price. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("making a level, and pricing an item on one, ask for the owner on every verb", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [4, 4, false]);
+
+  const sale = fn(server, "saveSale");
+  /* The lock: which level is all the till says. */
+  eq("the server prices the sale on the level itself, before tag-alongs, deals and totals", /const lines = applyDeals\(withTagAlongs\(atLevel\(rung, level\), tagLinks\), deals, date\);/.test(sale) && sale.indexOf("atLevel(rung, level)") < sale.indexOf("const totals = cartTotals(lines"), true);
+  eq("from the store's own levels, in use, for the items it has proved are the store's", /const level = levelId \? \(await levelsFor\(storeId, itemIds\)\)\.find\(\(l\) => l\.id === levelId\) \?\? null : null;/.test(sale) && sale.indexOf("await levelsFor(storeId, itemIds)") > sale.indexOf("if (items.length !== itemIds.length) return refuse("), true);
+  /* Rung at shelf prices instead, the customer is charged more than the total they were just told. */
+  eq("a level that is not there any more refuses the sale rather than ringing it some other way", /if \(levelId && !level\) \{\s*return \{ ok: false, status: 409, error: "[^"]+", repriced: true \};/.test(sale), true);
+  eq("nothing a line says about a level is read from the request", /levelName: l\.|shelfCents: l\.|levelName: String|shelfCents: Number/.test(sale.slice(0, sale.indexOf("const lines = applyDeals("))), false);
+  eq("a sale on a level takes a manager, decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\) \?\? \(levelTakesManager\(level, lines\) \? \("level" as const\) : null\);/.test(sale) && /level: "That price level takes a manager\.",/.test(server), true);
+  eq("the level is written on the sale by the name it had, only when it priced something", /priceLevel: level && onLevel\(lines\) \? level\.name : "",/.test(sale), true);
+  eq("and what a line would have cost is taken from the price book, not from the till", /shelfPrice: l\.levelName \? toDollars\(toCents\(itemById\.get\(l\.itemId \?\? ""\)\?\.retailPrice \?\? 0\) \|\| \(l\.shelfCents \?\? l\.unitCents\)\) : null,/.test(sale), true);
+
+  const lf = fn(server, "levelsFor");
+  eq("the levels are asked of this store, and only the ones in use", /prisma\.priceLevel\.findMany\(\{ where: \{ storeId, active: true \}, orderBy: \{ createdAt: "asc" \} \}\)/.test(lf), true);
+  /* A price row hangs off its level by a plain foreign key. */
+  eq("their prices are asked of this store too, not only of the level", /where: \{ storeId, levelId: \{ in: levels\.map\(\(l\) => l\.id\) \}, \.\.\.\(itemIds \? \{ itemId: \{ in: itemIds \} \} : \{\}\) \},/.test(lf), true);
+  /* Two copies of the rule would drift, and the till would be refused its own total. */
+  eq("the till is handed the same levels the server prices with", (server.match(/levelsFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /levelsFor\(storeId\),\n  \]\);/.test(fn(server, "bootFor")) && /\n    levels,\n/.test(fn(server, "bootFor")), true);
+
+  /* Kept at the level's price, a held sale comes back cheap with nothing
+     to say why, and is rung that way with no manager asked. */
+  const hold = fn(server, "saveHold");
+  eq("a held line that was on a level is parked at its shelf price, with the level's name", /unitCents: Math\.round\(Number\(typeof l\.levelName === "string" && l\.levelName && Number\.isFinite\(Number\(l\.shelfCents\)\) \? l\.shelfCents : l\.unitCents\)\) \|\| 0,/.test(hold) && /\.\.\.\(typeof l\.levelName === "string" && l\.levelName \? \{ levelName: l\.levelName\.slice\(0, 24\) \} : \{\}\),/.test(hold) && !/shelfCents:/.test(hold), true);
+
+  /* ---- The owner's half. ---- */
+
+  const setP = fn(admin, "setLevelPrice");
+  eq("a level named by the request has to be this store's", /prisma\.priceLevel\.findFirst\(\{ where: \{ id: levelId, storeId \}, select: \{ id: true \} \}\)/.test(setP) && /if \(!level\) return bad\("[^"]+", 404\);/.test(setP), true);
+  eq("and so does the item", /prisma\.item\.findFirst\(\{ where: \{ id: itemId, storeId \}, include: \{ department: true \} \}\)/.test(setP) && /if \(!item\) return bad\("[^"]+", 404\);/.test(setP), true);
+  eq("what may be priced is decided by the rule the screen shows", /const why = levelItemProblem\(\{ active: item\.active, isTag: carried > 0 \|\| item\.upc\.startsWith\(TAG_CODE\), negative: Boolean\(item\.department\?\.negative\) \}\);\s*if \(why\) return bad\(why, 409\);/.test(setP), true);
+  eq("the price has to be one a level can hold", /const cents = levelCentsOf\(body\?\.price\);\s*if \(cents === null\) return bad\(/.test(setP), true);
+  eq("the row is written under the store's own key", /where: \{ storeId_levelId_itemId: \{ storeId, levelId: level\.id, itemId: item\.id \} \},/.test(setP) && /create: \{ storeId, levelId: level\.id, itemId: item\.id, price: toDollars\(cents\)/.test(setP), true);
+  eq("a level's list is bounded", /if \(count >= MAX_LEVEL_ITEMS\) return bad\(/.test(setP), true);
+  /* PriceChange is the SHELF price's history, and an invoice's cost change waits for as long as it is the item's newest row there. */
+  eq("a level price writes nothing into the shelf price's history", /priceChange/.test(admin.replace(/\/\*[\s\S]*?\*\//g, "")), false);
+  eq("taking a price off touches this store's row for that level and item only", /prisma\.itemLevelPrice\.deleteMany\(\{ where: \{ storeId, levelId, itemId \} \}\)/.test(fn(admin, "removeLevelPrice")), true);
+  const saveL = fn(admin, "saveLevel");
+  eq("a level that is changed has to be this store's", /prisma\.priceLevel\.updateMany\(\{ where: \{ id, storeId \}, data: \{ name,/.test(saveL) && /if \(done\.count === 0\) return bad\("[^"]+", 404\);/.test(saveL), true);
+  eq("a store makes so many levels and no more", /const have = await prisma\.priceLevel\.count\(\{ where: \{ storeId \} \}\);\s*if \(have >= MAX_LEVELS\) return bad\(/.test(saveL), true);
+  /* The safe side is the default: nobody ticked a box to make a price list a manager's. */
+  eq("a new level takes a manager unless the owner says otherwise", /data: \{ storeId, name, clerkOk: body\?\.clerkOk === true \}/.test(saveL), true);
+  eq("two levels in one store do not share a name", /prisma\.priceLevel\.findFirst\(\{ where: \{ storeId, name: \{ equals: name, mode: "insensitive" \}/.test(saveL), true);
+  eq("switching one off or on touches this store's level only", /prisma\.priceLevel\.updateMany\(\{ where: \{ id, storeId \}, data: \{ active: body\.active \} \}\)/.test(fn(admin, "setLevelActive")) && /if \(done\.count === 0\) return bad\(/.test(fn(admin, "setLevelActive")), true);
+  const asks = [...admin.matchAll(/prisma\.(item|priceLevel|itemLevelPrice)\.(findFirst|findMany|updateMany|deleteMany|count|groupBy|create|upsert)\(\{(?=([^\n]{0,140}\n?[^\n]{0,90}))/g)].map((m) => m[0] + m[3]);
+  eq("every question the price levels ask names the store", [asks.length >= 13, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|levelAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|levelAdmin|lib\/auth|node:/.test(screen), false);
+
+  /* ---- The till. ---- */
+
+  eq("the till prices the sale on its level the way the server does, from what was rung", /const lines = useMemo\(\(\) => applyDeals\(withTagAlongs\(atLevel\(rung, level\), tagLinks\), deals \?\? \[\], date\), \[rung, level, tagLinks, deals, date\]\);/.test(reg), true);
+  /* Looked up every time, so one the owner switched off is simply gone. */
+  eq("the level is looked up in the store's list, never kept as a copy", /const level = useMemo\(\(\) => boot\?\.levels\?\.find\(\(l\) => l\.id === levelId\) \?\? null, \[boot\?\.levels, levelId\]\);/.test(reg), true);
+  eq("the till sends which level and the price that was rung, not what the level costs", /priceLevelId: level && onLevel\(lines\) \? level\.id : undefined,/.test(reg) && /unitCents: l\.shelfCents \?\? l\.unitCents,/.test(reg), true);
+  /* Left on, the next customer gets the last one's prices. */
+  eq("a level is for one sale: it is cleared wherever the sale is", (reg.match(/setNoTaxAll\(false\);\n\s*setLevelId\(null\);/g) ?? []).length, 2);
+  eq("the till says a level takes a manager before the server has to", /const gate = needsManager\(lines, boot\.rates\) \?\? \(levelTakesManager\(level, lines\) \? "level" : null\);/.test(reg), true);
+  eq("a sale resumed from hold goes back on its level by name", /const heldOn = r\.body\.lines\.find\(\(l\) => l\.levelName\)\?\.levelName;\s*const back = heldOn \? boot\?\.levels\?\.find\(\(l\) => l\.name === heldOn\) : undefined;\s*if \(back\) setLevelId\(back\.id\);/.test(reg), true);
+  eq("the button is offered only in a store that has a level", /\{\(boot\.levels\?\.length \?\? 0\) > 0 && \(\s*<button className=\{`reg-fn/.test(reg), true);
+  eq("the price levels screen is the owner's, and the till fetches its levels again after a change", /if \(office === "levels" && boot\.role === "OWNER"\) \{/.test(reg) && /onChanged=\{\(\) => void loadBoot\(\)\}/.test(reg.slice(reg.indexOf("<PriceLevels"), reg.indexOf("/>", reg.indexOf("<PriceLevels")))), true);
+  eq("the receipt says which prices it was rung at", /\{r\.level && \(/.test(reg) && /\{r\.level\} prices/.test(reg) && /level: r\.priceLevel \|\| undefined,/.test(reg), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the price level migration can be run twice", (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 2 && !/CREATE TABLE "/.test(sql) && (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 2 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) && (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 4, true);
+  eq("what it adds to the sale tables is empty or a constant, so nothing on file changes", /"priceLevel" TEXT NOT NULL DEFAULT '';/.test(sql) && /"shelfPrice" DOUBLE PRECISION;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), true);
+  eq("a level's name and an item's price on a level are each the store's own", /UNIQUE INDEX IF NOT EXISTS "PriceLevel_storeId_name_key" ON "PriceLevel"\("storeId", "name"\)/.test(sql) && /UNIQUE INDEX IF NOT EXISTS "ItemLevelPrice_storeId_levelId_itemId_key" ON "ItemLevelPrice"\("storeId", "levelId", "itemId"\)/.test(sql), true);
+  eq("removing an item or a level takes its prices with it", (sql.match(/REFERENCES "(Item|PriceLevel)"\("id"\) ON DELETE CASCADE/g) ?? []).length, 2);
 }

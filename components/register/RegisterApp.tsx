@@ -8,6 +8,14 @@ import { todayStr } from "@/lib/lottery/logic";
 import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
 import { applyDeals, type Deal } from "@/lib/register/deals";
 import { Deals } from "./Deals";
+import { SalesReports } from "./SalesReports";
+import { TimeClock } from "./TimeClock";
+import { AccountPick, Accounts } from "./Accounts";
+import { GiftCards, GiftPick } from "./GiftCards";
+import { TagAlongs } from "./TagAlongs";
+import { PriceLevels } from "./PriceLevels";
+import { withTagAlongs, type TagLinks } from "@/lib/register/tagalong";
+import { atLevel, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "@/lib/register/levels";
 import {
   CLERK_DISCOUNT_PCT,
   afterDealCents,
@@ -90,6 +98,14 @@ interface Boot {
   role: "OWNER" | "CLERK";
   /** The deals switched on, for pricing the sale as it is rung. */
   deals: Deal[];
+  /** How many customers have an open house account. None, and "On account" is not offered. */
+  houseAccounts: number;
+  /** How many gift cards the store has sold. None, and "Gift card" is not offered. */
+  giftCards: number;
+  /** Which items carry a charge of their own (a bottle deposit). */
+  tagAlongs?: TagLinks;
+  /** The store's other price lists, with what each item costs on them. None, and "Price level" is not offered. */
+  levels?: PriceLevel[];
 }
 
 type Line = CartLine & { minAge: number };
@@ -109,6 +125,12 @@ interface Receipt {
   tenders: { kind: string; cents: number }[];
   changeCents: number;
   void?: boolean;
+  /** Whose account part of it went on, and what they owe now. */
+  account?: { name: string; chargedCents: number; owedCents: number };
+  /** The gift card part of it was paid with, and what is left on it. */
+  gift?: { tail: string; usedCents: number; leftCents: number };
+  /** The price level it was rung on, if a level priced any of it. */
+  level?: string;
 }
 
 interface JournalRow {
@@ -123,7 +145,9 @@ interface JournalRow {
   status: string;
   cashier: string;
   createdAt: string;
-  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; dealDiscount: number; dealName: string; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string }[];
+  /** The price level it was rung on. Blank on an ordinary sale. */
+  priceLevel?: string;
+  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; dealDiscount: number; dealName: string; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string; tagAlong?: boolean }[];
   tenders: { kind: string; amount: number; tendered: number }[];
 }
 
@@ -147,6 +171,10 @@ interface ShiftReport {
   payInCents: number;
   departments: { name: string; code: string; cents: number }[];
   tenders: Record<TenderKind, number>;
+  /** Payments customers made on their accounts this shift. */
+  onAccount?: { cash: number; card: number; check: number };
+  /** Money put on gift cards this shift. */
+  giftLoads?: { cash: number; card: number; check: number };
   moves: { kind: string; cents: number; note: string; at: string }[];
   expectedCents: number;
   countedCents?: number;
@@ -164,13 +192,16 @@ type Dialog =
   | { kind: "return" }
   | { kind: "receipts" }
   | { kind: "notax" }
+  | { kind: "level" }
   | { kind: "newitem"; code: string }
   | { kind: "till" }
   | { kind: "deals" }
-  | { kind: "pin"; why: "return" | "discount" | "notax" | "void"; tenders?: Tender[]; row?: JournalRow }
+  | { kind: "account" }
+  | { kind: "gift" }
+  | { kind: "pin"; why: "return" | "discount" | "notax" | "level" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
-const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check" };
+const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account", gift: "Gift card" };
 const MOVE_LABEL: Record<string, string> = { DROP: "Drop to safe", PAY_OUT: "Pay out", PAY_IN: "Pay in" };
 
 async function api<T>(url: string, init?: RequestInit): Promise<{ ok: true; body: T } | { ok: false; why: string; status: number; body: Record<string, unknown> | null }> {
@@ -235,6 +266,7 @@ function receiptOf(r: JournalRow, deptClass: Map<string, TaxClass>): Receipt {
       dealName: l.dealName,
       noTax: taxWasWaived(l.taxClass, l.departmentId ? deptClass.get(l.departmentId) : null),
     })),
+    level: r.priceLevel || undefined,
     subtotalCents: toCents(r.subtotal),
     discountCents: toCents(r.discount),
     dealCents: toCents(r.dealDiscount),
@@ -268,6 +300,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [returning, setReturning] = useState<"off" | "next" | "all">("off");
   /** Everything rung on this sale goes on without tax: an exempt customer. */
   const [noTaxAll, setNoTaxAll] = useState(false);
+  /* The price level this sale is on, by id. For one sale: it goes back to
+     regular prices when the sale is finished or cleared, like No tax. */
+  const [levelId, setLevelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** `addCode` is a barcode the price book did not know, offered for adding. */
   const [say, setSay] = useState<{ text: string; bad: boolean; addCode?: string } | null>(null);
@@ -285,6 +320,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [journalQ, setJournalQ] = useState<JournalQuery>(() => ({ date: todayStr(), kind: "all", number: "" }));
   /** Bumped when a receipt changes, so the journal reads again. */
   const [journalStamp, setJournalStamp] = useState(0);
+  /** The owner's two back-office screens that live on the register. Held
+      apart from `dialog` because both have to open before a shift has
+      been started, when there is no till on screen to hang a dialog on. */
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels">(null);
+  /** Whose account this sale is going on, once the cashier has picked. One per sale. */
+  const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
+  /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
+  const [giftCard, setGiftCard] = useState<{ code: string; tail: string } | null>(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -294,7 +337,17 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
      has since dropped below what earns it. The server does the same sum
      with its own copy of the deals and stores that. */
   const deals = boot?.deals;
-  const lines = useMemo(() => applyDeals(rung, deals ?? [], date), [rung, deals, date]);
+  /* And its tag-alongs — a bottle deposit under each bottle — built the
+     same way and for the same reason: `rung` holds only what was rung, so
+     a deposit can never be left behind by a line that was removed, nor
+     kept at a quantity its item no longer has. */
+  const tagLinks = boot?.tagAlongs;
+  /* And the price level, first of the three. Looked up in the store's
+     list every time, so a level the owner switched off while a sale was
+     on the screen is simply not found and the sale is at shelf prices
+     again. `rung` keeps the shelf price; the level's is worked out here. */
+  const level = useMemo(() => boot?.levels?.find((l) => l.id === levelId) ?? null, [boot?.levels, levelId]);
+  const lines = useMemo(() => applyDeals(withTagAlongs(atLevel(rung, level), tagLinks), deals ?? [], date), [rung, level, tagLinks, deals, date]);
 
   /* The scan box keeps the focus, so a scanner — a keyboard that types a
      barcode and presses Enter — always lands in it. Found by id rather
@@ -339,7 +392,8 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   );
   const due = dueCents(totals.totalCents, tenders);
   const entryCents = padCents(entry);
-  const itemCount = lines.reduce((n, l) => n + l.qty, 0);
+  // A deposit is not an item: six bottles are six items, not twelve.
+  const itemCount = lines.reduce((n, l) => (l.tagOf ? n : n + l.qty), 0);
 
   /* ---------------- ringing ---------------- */
 
@@ -449,12 +503,15 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   function clearSale() {
     setLines([]);
     setTenders([]);
+    setChargeTo(null);
+    setGiftCard(null);
     setEntry("");
     setQty(1);
     setSelected(null);
     setAgeOk(false);
     setReturning("off");
     setNoTaxAll(false);
+    setLevelId(null);
     setUnsaved(null);
     setSay(null);
     setFound(null);
@@ -463,26 +520,37 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   /* ---------------- paying ---------------- */
 
-  async function complete(paid: Tender[], pin?: string) {
+  async function complete(paid: Tender[], pin?: string, acct?: { id: string; name: string }, gift?: { code: string; tail: string }) {
+    // Just picked, and so not in state yet — or picked earlier in this sale.
+    const to = acct ?? chargeTo;
+    const card = gift ?? giftCard;
     setBusy(true);
-    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number } }>(
+    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } } }>(
       "/api/register/sales",
       send("POST", {
         id: saleId,
         date,
         ageChecked: ageOk,
         pin,
-        lines: lines.map((l) => ({
+        // Tag lines are not sent: the server puts them on from its own
+        // links, and one sent as well would be charged twice.
+        lines: lines.filter((l) => !l.tagOf).map((l) => ({
           description: l.description,
           departmentId: l.departmentId,
           itemId: l.itemId,
           qty: l.qty,
-          unitCents: l.unitCents,
+          // What was rung, which is the shelf price. A line on a price
+          // level is priced by the server from the store's own list.
+          unitCents: l.shelfCents ?? l.unitCents,
           discountCents: lineDiscountCents(l),
           refund: Boolean(l.refund),
           noTax: Boolean(l.noTax),
         })),
         tenders: paid,
+        // Which level, never what it costs. Only when it priced something.
+        priceLevelId: level && onLevel(lines) ? level.id : undefined,
+        accountId: paid.some((t) => t.kind === "account") ? to?.id : undefined,
+        giftCode: paid.some((t) => t.kind === "gift") ? card?.code : undefined,
         // What this till believes the sale comes to, so a deal that
         // changed under it is caught before the money is in the drawer.
         expectCents: totals.totalCents,
@@ -497,12 +565,35 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       if (r.body?.repriced) {
         await loadBoot();
         setTenders([]);
+        setGiftCard(null);
+        setUnsaved(null);
+        setDialog(null);
+        return note(r.why, true);
+      }
+      /* The account would not take it: at its limit, closed, or somebody
+         else charged it in the meantime. What went on the account comes
+         off; anything else already taken stays, and the rest is paid
+         another way. Same sale id, so nothing is rung twice. */
+      if (r.body?.accountRefused) {
+        setTenders(paid.filter((t) => t.kind !== "account"));
+        setChargeTo(null);
+        setUnsaved(null);
+        setDialog(null);
+        return note(r.why, true);
+      }
+      /* The gift card would not cover it: spent at another till a moment
+         ago, turned off, or not this store's. What was taken from the card
+         comes off; anything else already taken stays, and the rest is paid
+         another way. Same sale id, so nothing is rung twice. */
+      if (r.body?.giftRefused) {
+        setTenders(paid.filter((t) => t.kind !== "gift"));
+        setGiftCard(null);
         setUnsaved(null);
         setDialog(null);
         return note(r.why, true);
       }
       // A return or a deep discount: the server wants a manager.
-      const gate = r.body?.needsPin as "return" | "discount" | "notax" | null | undefined;
+      const gate = r.body?.needsPin as "return" | "discount" | "notax" | "level" | null | undefined;
       // 403 is "that PIN is not right" (or none was given yet): ask for it.
       // Anything else — the store has no manager PIN at all — is said
       // plainly; a PIN box cannot fix it.
@@ -535,7 +626,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       totalCents: s.totalCents,
       tenders: paid.map((t) => ({ kind: t.kind, cents: t.cents })),
       changeCents: s.changeCents,
+      account: s.account,
+      gift: s.gift,
+      level: level && onLevel(lines) ? level.name : undefined,
     };
+    setChargeTo(null);
+    setGiftCard(null);
     setDone(receipt);
     setPrinting({ receipt });
     // A till set to print every receipt does, once React has drawn it.
@@ -549,13 +645,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setAgeOk(false);
     setReturning("off");
     setNoTaxAll(false);
+    setLevelId(null);
     setUnsaved(null);
     setSay(null);
     setSaleId(newRecordId());
     refocus();
   }
 
-  function tender(kind: TenderKind, cents?: number) {
+  function tender(kind: TenderKind, cents?: number, acct?: { id: string; name: string }, gift?: { code: string; tail: string }) {
     if (lines.length === 0) return note("Nothing has been rung.", true);
     if (busy) return;
     // What was typed, or else what is owed. A card can never be for more
@@ -565,7 +662,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     if (amount <= 0) return;
     const next = [...tenders, { kind, cents: amount }];
     setEntry("");
-    if (paidCents(next) >= totals.totalCents) return void complete(next);
+    if (paidCents(next) >= totals.totalCents) return void complete(next, undefined, acct, gift);
     setTenders(next);
     note(`${fmt(amount)} ${TENDER_LABEL[kind].toLowerCase()} taken. ${fmt(totals.totalCents - paidCents(next))} still due.`);
     refocus();
@@ -580,7 +677,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /* ---------------- the function bar ---------------- */
 
   async function hold(name: string) {
-    const r = await api("/api/register/holds", send("POST", { id: newRecordId(), name, totalCents: totals.totalCents, lines }));
+    const r = await api("/api/register/holds", send("POST", { id: newRecordId(), name, totalCents: totals.totalCents, lines: lines.filter((l) => !l.tagOf) }));
     if (!r.ok) return note(r.why, true);
     clearSale();
     setDialog(null);
@@ -602,6 +699,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     }
     // Fresh keys: these lines are joining whatever is already on the sale.
     setLines((ls) => [...ls, ...r.body.lines.map((l) => ({ ...l, key: newRecordId() }))]);
+    /* A sale held on a price level comes back on it, if the store still
+       has a level by that name. The lines carry the shelf price beside
+       the level's, so nothing is taken from what was held but the name. */
+    const heldOn = r.body.lines.find((l) => l.levelName)?.levelName;
+    const back = heldOn ? boot?.levels?.find((l) => l.name === heldOn) : undefined;
+    if (back) setLevelId(back.id);
     if (r.body.lines.some((l) => l.minAge > 0 && !l.refund)) setAgeOk(false);
     setDone(null);
     close();
@@ -633,7 +736,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** Bring a past receipt back as a return: its lines, going the other way. */
   function returnReceipt(row: JournalRow) {
     const back: Line[] = row.lines
-      .filter((l) => !l.refund && l.amount > 0)
+      // A deposit that rode along comes back with its item, built from
+      // the item like any other tag line — brought back here as well it
+      // would be handed back twice.
+      .filter((l) => !l.refund && l.amount > 0 && !l.tagAlong)
       .map((l) => ({
         key: newRecordId(),
         description: l.description,
@@ -694,6 +800,96 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   }
   if (!boot) return <div className="reg reg-wait">Opening the register…</div>;
 
+  /* An owner reading the sales. In front of everything, shift or no
+     shift: reading last week's figures takes no drawer. */
+  if (office === "reports" && boot.role === "OWNER") {
+    return (
+      <SalesReports
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+      />
+    );
+  }
+
+  /* The time clock is everybody's, and comes before the drawer: somebody
+     clocks in when they walk in, not when they first ring a sale. Whose
+     punch it is, is the employee's PIN — not who is signed in here. */
+  if (office === "gift") {
+    return (
+      <GiftCards
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          // The first card sold is what puts "Gift card" on the pay row.
+          void loadBoot();
+          refocus();
+        }}
+      />
+    );
+  }
+  if (office === "tags" && boot.role === "OWNER") {
+    return (
+      <TagAlongs
+        storeName={boot.storeName}
+        departments={boot.departments}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+        // The till rings with the links it was given at the start; after
+        // the owner has changed them, fetch them again.
+        onChanged={() => void loadBoot()}
+      />
+    );
+  }
+  if (office === "levels" && boot.role === "OWNER") {
+    return (
+      <PriceLevels
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+        // The till prices with the levels it was given at the start;
+        // after the owner has changed them, fetch them again.
+        onChanged={() => void loadBoot()}
+      />
+    );
+  }
+  if (office === "accounts") {
+    return (
+      <Accounts
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          // The first account opened is what puts "On account" on the pay row.
+          void loadBoot();
+          refocus();
+        }}
+      />
+    );
+  }
+  if (office === "clock") {
+    return (
+      <TimeClock
+        storeName={boot.storeName}
+        owner={boot.role === "OWNER"}
+        date={date}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+      />
+    );
+  }
+
   /* A shift starts with what is in the drawer. Nothing can be rung until
      it has, because a drawer nobody counted in cannot be counted out. */
   if (!boot.shift) {
@@ -701,6 +897,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       <StartShift
         storeName={boot.storeName}
         cashier={boot.cashier}
+        // Sales reports and deals are the owner's, and neither needs a
+        // counted drawer — so they are offered here too, not only on the
+        // till behind this screen.
+        office={boot.role === "OWNER" ? setOffice : null}
+        onClock={() => setOffice("clock")}
+        deals={
+          office === "deals" && boot.role === "OWNER" ? (
+            <Deals
+              onClose={() => {
+                setOffice(null);
+                void loadBoot();
+              }}
+            />
+          ) : null
+        }
         onStart={async (openingCents) => {
           const r = await api("/api/register/shift", send("POST", { date, openingCents }));
           if (!r.ok) return r.why;
@@ -715,8 +926,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const paid = paidCents(tenders);
   const payout = totals.totalCents < 0;
   const tabs = ["Departments", ...[...new Set(boot.quick.map((q) => q.tab))]];
-  const gate = needsManager(lines, boot.rates);
+  const gate = needsManager(lines, boot.rates) ?? (levelTakesManager(level, lines) ? "level" : null);
   const isOwner = boot.role === "OWNER";
+  const levelSaving = levelSavingCents(lines);
   /* What was taken off in tax: the sale priced with the tax left on, less
      the sale as it stands. */
   const waivedTax = lines.some((l) => l.noTax)
@@ -740,11 +952,26 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           Receipts
         </button>
         {/* The owner's alone, and locked again at the route: a deal is a price. */}
+        <button className="reg-link" onClick={() => setOffice("clock")}>
+          Time clock
+        </button>
+        <button className="reg-link" onClick={() => setOffice("accounts")}>
+          Accounts
+        </button>
+        <button className="reg-link" onClick={() => setOffice("gift")}>
+          Gift cards
+        </button>
+        {isOwner && (
+          <button className="reg-link" onClick={() => setOffice("reports")}>
+            Reports
+          </button>
+        )}
         {isOwner && (
           <button className="reg-link" onClick={() => setDialog({ kind: "deals" })}>
             Deals
           </button>
         )}
+
         <button className="reg-link" onClick={() => setDialog({ kind: "till" })}>
           This till
         </button>
@@ -810,16 +1037,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           ) : (
             <ul className="reg-lines">
               {lines.map((l) => (
-                <li key={l.key} className={`reg-line${selected === l.key ? " on" : ""}`} onClick={() => setSelected(selected === l.key ? null : l.key)}>
-                  <span className="reg-qty">{l.qty}</span>
+                // A tag line is not tapped: its quantity is its item's, and
+                // the only way to take it off is to take the item off.
+                <li key={l.key} className={`reg-line${l.tagOf ? " reg-tagline" : selected === l.key ? " on" : ""}`} onClick={l.tagOf ? undefined : () => setSelected(selected === l.key ? null : l.key)}>
+                  <span className="reg-qty">{l.tagOf ? "+" : l.qty}</span>
                   <span className="reg-what">
                     {l.refund && <b className="reg-tag">Return</b>}
                     {waivesTax(l, boot.rates) && <b className="reg-tag reg-notax">No tax</b>}
+                    {l.levelName && <b className="reg-tag reg-level">{l.levelName}</b>}
                     {l.description}
-                    {(l.qty !== 1 || lineDiscountCents(l) > 0) && (
+                    {(l.qty !== 1 || lineDiscountCents(l) > 0 || l.levelName) && (
                       <em>
-                        {l.qty !== 1 ? `${fmt(l.unitCents)} each` : ""}
-                        {lineDiscountCents(l) > 0 ? `${l.qty !== 1 ? " · " : ""}${fmt(lineDiscountCents(l))} off` : ""}
+                        {l.qty !== 1 || l.levelName ? `${fmt(l.unitCents)} each` : ""}
+                        {/* What it would have been, so the cashier can see the level did something. */}
+                        {l.levelName && typeof l.shelfCents === "number" && l.shelfCents !== l.unitCents ? `, not ${fmt(l.shelfCents)}` : ""}
+                        {lineDiscountCents(l) > 0 ? `${l.qty !== 1 || l.levelName ? " · " : ""}${fmt(lineDiscountCents(l))} off` : ""}
                       </em>
                     )}
                     {lineDealCents(l) > 0 && (
@@ -864,6 +1096,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               <div className="reg-off">
                 <span>Discount</span>
                 <span>−{fmt(totals.discountCents)}</span>
+              </div>
+            )}
+            {/* Said, not subtracted: the lines above are already at the
+                level's prices. */}
+            {level && onLevel(lines) && (
+              <div className="reg-off reg-onlevel">
+                <span>{level.name} prices</span>
+                <span>{levelSaving > 0 ? `${fmt(levelSaving)} under shelf` : ""}</span>
               </div>
             )}
             <div>
@@ -1012,6 +1252,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             {noTaxAll ? "No tax ✓" : "No tax"}
           </button>
         )}
+        {/* Only in a store that has made a price level. */}
+        {(boot.levels?.length ?? 0) > 0 && (
+          <button className={`reg-fn${level ? " on" : ""}`} onClick={() => setDialog({ kind: "level" })}>
+            {level ? `${level.name} ✓` : "Price level"}
+          </button>
+        )}
         <button className="reg-fn" onClick={() => void drawer("NO_SALE")}>
           No sale
         </button>
@@ -1054,11 +1300,52 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                   {TENDER_LABEL[k]}
                 </button>
               ))}
+            {/* Only where the store runs accounts at all. Whose it is, is
+                asked once per sale; the server decides whether it fits. */}
+            {lines.length > 0 && boot.houseAccounts > 0 && (
+              <button className="reg-key reg-tender" disabled={busy} onClick={() => (chargeTo ? tender("account") : setDialog({ kind: "account" }))}>
+                On account{chargeTo ? ` — ${chargeTo.name}` : ""}
+              </button>
+            )}
+            {/* Only where the store has sold a gift card at all. One card
+                a sale: the server takes the whole gift part from one card. */}
+            {lines.length > 0 && boot.giftCards > 0 && (
+              <button className="reg-key reg-tender" disabled={busy || tenders.some((t) => t.kind === "gift")} onClick={() => setDialog({ kind: "gift" })}>
+                Gift card{giftCard && tenders.some((t) => t.kind === "gift") ? ` ${giftCard.tail}` : ""}
+              </button>
+            )}
           </>
         )}
       </footer>
 
       {/* ---------------- dialogs ---------------- */}
+
+      {dialog?.kind === "account" && (
+        <Modal title="Whose account?" onClose={close}>
+          <AccountPick
+            chargeCents={Math.min(entryCents > 0 ? entryCents : due, due)}
+            onPick={(a) => {
+              const to = { id: a.id, name: a.name };
+              setChargeTo(to);
+              setDialog(null);
+              tender("account", undefined, to);
+            }}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === "gift" && (
+        <Modal title="Pay with a gift card" onClose={close}>
+          <GiftPick
+            dueCents={Math.min(entryCents > 0 ? entryCents : due, due)}
+            onPick={(card, cents) => {
+              setGiftCard(card);
+              setDialog(null);
+              tender("gift", cents, undefined, card);
+            }}
+          />
+        </Modal>
+      )}
 
       {dialog?.kind === "lookup" && (
         <Lookup
@@ -1076,7 +1363,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
       {dialog?.kind === "discount" && (
         <Discount
-          lines={lines}
+          // Money off is off the goods: a deposit is never discounted, and
+          // is not part of what a percentage is taken from.
+          lines={lines.filter((l) => !l.tagOf)}
           selected={selected}
           isOwner={isOwner}
           onClose={close}
@@ -1189,6 +1478,40 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         />
       )}
 
+      {dialog?.kind === "level" && (
+        <Modal title="Price level" onClose={close}>
+          <p>For a customer who buys at another price. Only the items the level prices change; everything else rings as usual. It goes back to regular prices for the next sale.</p>
+          <div className="reg-choices">
+            <button
+              className={`reg-key${level ? "" : " reg-go"}`}
+              onClick={() => {
+                setLevelId(null);
+                close();
+                if (level) note("Back to regular prices.");
+              }}
+            >
+              Regular prices{level ? "" : " ✓"}
+            </button>
+            {(boot.levels ?? []).map((l) => (
+              <button
+                key={l.id}
+                className={`reg-key${level?.id === l.id ? " reg-go" : ""}`}
+                onClick={() => {
+                  setLevelId(l.id);
+                  close();
+                  note(`${l.name} prices on this sale.`);
+                }}
+              >
+                {l.name}
+                {level?.id === l.id ? " ✓" : ""}
+                {!isOwner && !l.clerkOk ? " — manager" : ""}
+              </button>
+            ))}
+          </div>
+          {!isOwner && (boot.levels ?? []).some((l) => !l.clerkOk) && <p className="reg-fine">A level marked manager takes the manager PIN when the sale is finished.</p>}
+        </Modal>
+      )}
+
       {dialog?.kind === "notax" && (
         <Modal title="No tax" onClose={close}>
           <p>For a customer who does not pay sales tax — a church, a school, a reseller with a certificate. Keep a copy of the certificate with the day&apos;s paperwork.</p>
@@ -1251,6 +1574,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
       {dialog?.kind === "deals" && (
         <Deals
+          onTags={() => {
+            close();
+            setOffice("tags");
+          }}
+          onLevels={() => {
+            close();
+            setOffice("levels");
+          }}
           onClose={() => {
             // The till prices with the deals it was given at the start;
             // after the owner has changed them, fetch them again.
@@ -1270,6 +1601,8 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                 ? "A return takes a manager"
                 : dialog.why === "notax"
                   ? "Taking the tax off takes a manager"
+                  : dialog.why === "level"
+                    ? "That price level takes a manager"
                   : `More than ${CLERK_DISCOUNT_PCT}% off takes a manager`
           }
           onClose={close}
@@ -1355,7 +1688,24 @@ function MoneyPad({ digits, onDigits }: { digits: string; onDigits: (d: string) 
   );
 }
 
-function StartShift({ storeName, cashier, onStart }: { storeName: string; cashier: string; onStart: (openingCents: number) => Promise<string | null> }) {
+function StartShift({
+  storeName,
+  cashier,
+  onStart,
+  office,
+  onClock,
+  deals,
+}: {
+  storeName: string;
+  cashier: string;
+  onStart: (openingCents: number) => Promise<string | null>;
+  /** For an owner: open the reports or the deals. Null for a clerk. */
+  office: ((which: "reports" | "deals") => void) | null;
+  /** Open the time clock. For everybody. */
+  onClock: () => void;
+  /** The deals editor, when it is open. */
+  deals: React.ReactNode;
+}) {
   const [digits, setDigits] = useState("");
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
@@ -1380,10 +1730,26 @@ function StartShift({ storeName, cashier, onStart }: { storeName: string; cashie
         >
           {busy ? "Starting…" : `Start with ${fmt(padCents(digits))} in the drawer`}
         </button>
-        <Link className="reg-link" href="/">
-          Back office
-        </Link>
+        <div className="reg-startlinks">
+          <button className="reg-link" onClick={onClock}>
+            Time clock
+          </button>
+          {office && (
+            <>
+              <button className="reg-link" onClick={() => office("reports")}>
+                Sales reports
+              </button>
+              <button className="reg-link" onClick={() => office("deals")}>
+                Deals
+              </button>
+            </>
+          )}
+          <Link className="reg-link" href="/">
+            Back office
+          </Link>
+        </div>
       </div>
+      {deals}
     </div>
   );
 }
@@ -1794,6 +2160,18 @@ function EndShift({
                 <td>Cash from sales</td>
                 <td>{fmt(report.tenders.cash)}</td>
               </tr>
+              {(report.onAccount?.cash ?? 0) > 0 && (
+                <tr>
+                  <td>Cash paid on accounts</td>
+                  <td>{fmt(report.onAccount?.cash ?? 0)}</td>
+                </tr>
+              )}
+              {(report.giftLoads?.cash ?? 0) > 0 && (
+                <tr>
+                  <td>Cash for gift cards</td>
+                  <td>{fmt(report.giftLoads?.cash ?? 0)}</td>
+                </tr>
+              )}
               <tr>
                 <td>Paid in</td>
                 <td>{fmt(report.payInCents)}</td>
@@ -1984,6 +2362,7 @@ function Receipts({
               <em>
                 {query.date ? "" : `${r.date} · `}
                 {timeOf(r.createdAt)} · {r.cashier} · {r.tenders.map((t) => t.kind).join(" + ") || "no tender"}
+                {r.priceLevel ? ` · ${r.priceLevel} prices` : ""}
                 {r.discount > 0 ? ` · ${fmt(toCents(r.discount))} off` : ""}
               </em>
             </span>
@@ -2163,6 +2542,12 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
         Receipt {r.number} · {r.date} {r.at}
         <br />
         {r.cashier}
+        {r.level && (
+          <>
+            <br />
+            {r.level} prices
+          </>
+        )}
         {r.void && (
           <>
             <br />
@@ -2222,6 +2607,26 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
           )}
         </tbody>
       </table>
+      {/* A charge is a promise to pay: the slip says whose, what they owe
+          now, and has somewhere to sign for it. */}
+      {r.account && (
+        <div className="reg-slipacct">
+          <p>
+            {fmt(r.account.chargedCents)} on {r.account.name}&apos;s account
+          </p>
+          <p>Now owes {fmt(r.account.owedCents)}</p>
+          <p className="reg-slipsign">Signed</p>
+        </div>
+      )}
+      {/* The customer keeps the card, so the slip says what is left on it. */}
+      {r.gift && (
+        <div className="reg-slipacct">
+          <p>
+            {fmt(r.gift.usedCents)} from gift card {r.gift.tail}
+          </p>
+          <p>{r.gift.leftCents > 0 ? `${fmt(r.gift.leftCents)} left on the card` : "Nothing left on the card"}</p>
+        </div>
+      )}
       <p>Thank you</p>
     </div>
   );
@@ -2258,6 +2663,14 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {row("Card", fmt(r.tenders.card))}
           {row("EBT", fmt(r.tenders.ebt))}
           {row("Check", fmt(r.tenders.check))}
+          {(r.tenders.account ?? 0) !== 0 && row("On account", fmt(r.tenders.account))}
+          {(r.onAccount?.cash ?? 0) > 0 && row("Paid on accounts, cash", fmt(r.onAccount?.cash ?? 0))}
+          {(r.onAccount?.card ?? 0) > 0 && row("Paid on accounts, card", fmt(r.onAccount?.card ?? 0))}
+          {(r.onAccount?.check ?? 0) > 0 && row("Paid on accounts, check", fmt(r.onAccount?.check ?? 0))}
+          {(r.tenders.gift ?? 0) !== 0 && row("Gift cards spent", fmt(r.tenders.gift))}
+          {(r.giftLoads?.cash ?? 0) > 0 && row("Gift cards sold, cash", fmt(r.giftLoads?.cash ?? 0))}
+          {(r.giftLoads?.card ?? 0) > 0 && row("Gift cards sold, card", fmt(r.giftLoads?.card ?? 0))}
+          {(r.giftLoads?.check ?? 0) > 0 && row("Gift cards sold, check", fmt(r.giftLoads?.check ?? 0))}
           {row("Opening cash", fmt(r.shift.openingCents), true)}
           {row("Paid in", fmt(r.payInCents))}
           {row("Paid out", `-${fmt(r.payOutCents)}`)}

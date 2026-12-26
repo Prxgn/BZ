@@ -30,9 +30,16 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   }
 
   const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } });
-  await prisma.registerSale.update({
-    where: { id: sale.id },
-    data: { status: "VOID", voidedAt: new Date(), voidedBy: user?.email ?? "" },
-  });
+  /* A sale that went on a customer's account stops being owed the moment
+     it is void — together, or a customer is billed for goods that went
+     back on the shelf. The charge is kept and stamped, like the sale. */
+  const voidedAt = new Date();
+  const voidedBy = user?.email ?? "";
+  await prisma.$transaction([
+    prisma.registerSale.update({ where: { id: sale.id }, data: { status: "VOID", voidedAt, voidedBy } }),
+    prisma.accountEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
+    // And what a gift card paid toward it goes back on the card, the same way.
+    prisma.giftCardEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
+  ]);
   return NextResponse.json({ ok: true, number: sale.number });
 }
