@@ -21,7 +21,7 @@ export async function salesReport(storeId: string, from: string, to: string, tz:
   const before = previousRange(from, to);
   const sums = { subtotal: true, tax: true, total: true, discount: true, dealDiscount: true } as const;
 
-  const [store, byDay, byCashier, hours, departments, deptNames, items, refundsByCashier, tenders, events, previous] = await Promise.all([
+  const [store, byDay, byCashier, hours, departments, deptNames, items, refundsByCashier, tenders, events, previous, levels] = await Promise.all([
     prisma.store.findUniqueOrThrow({ where: { id: storeId }, select: { taxIncludedInSales: true } }),
     prisma.registerSale.groupBy({ by: ["date", "status"], where: { storeId, date: days }, _count: { _all: true }, _sum: sums }),
     prisma.registerSale.groupBy({ by: ["cashier", "status"], where: { storeId, date: days }, _count: { _all: true }, _sum: sums }),
@@ -55,6 +55,23 @@ export async function salesReport(storeId: string, from: string, to: string, tz:
     prisma.registerTender.groupBy({ by: ["kind"], where: ofSale, _sum: { amount: true } }),
     prisma.registerEvent.groupBy({ by: ["cashier", "kind"], where: { storeId, date: days }, _count: { _all: true }, _sum: { amount: true } }),
     prisma.registerSale.aggregate({ where: { storeId, date: { gte: before.from, lte: before.to }, status: "DONE" }, _count: { _all: true }, _sum: { subtotal: true } }),
+    /* What went out on a price level, by level and by who rang it. Only
+       the lines a level priced (they are the ones that kept a shelf
+       price), on sales that were not voided. A second price is money off
+       for whoever the cashier said was entitled to it, so it is read the
+       way discounts are: how much, and by whom. */
+    prisma.$queryRaw<{ level: string; cashier: string; sales: number; amount: number; under: number }[]>`
+      SELECT s."priceLevel" AS level,
+             s."cashier" AS cashier,
+             COUNT(DISTINCT s."id")::int AS sales,
+             COALESCE(SUM(l."amount"), 0)::float8 AS amount,
+             COALESCE(SUM(l."qty" * (l."shelfPrice" - l."unitPrice")), 0)::float8 AS under
+      FROM "RegisterSaleLine" l
+      JOIN "RegisterSale" s ON s."id" = l."saleId"
+      WHERE s."storeId" = ${storeId} AND l."storeId" = ${storeId}
+        AND s."date" >= ${from} AND s."date" <= ${to} AND s."status" = 'DONE'
+        AND l."shelfPrice" IS NOT NULL AND s."priceLevel" <> ''
+      GROUP BY s."priceLevel", s."cashier"`,
   ]);
 
   const group = (g: { status: string; _count: { _all: number }; _sum: { subtotal: number | null; tax: number | null; total: number | null; discount: number | null; dealDiscount: number | null } }) => ({
@@ -81,5 +98,6 @@ export async function salesReport(storeId: string, from: string, to: string, tz:
     tenders: tenders.map((t) => ({ kind: t.kind, amount: t._sum.amount ?? 0 })),
     events: events.map((e) => ({ cashier: e.cashier, kind: e.kind, count: e._count._all, amount: e._sum.amount ?? 0 })),
     previous: { count: previous._count._all, subtotal: previous._sum.subtotal ?? 0 },
+    levels,
   });
 }

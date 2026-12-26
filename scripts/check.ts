@@ -10327,7 +10327,7 @@ section("The register: sales reports");
   eq("every question it asks names the store", [asked.length >= 8, asked.filter((q) => !/^where: (\{ (id: )?storeId\b|ofSale\b)/.test(q.match(/where: [^\n]{0,24}/)?.[0] ?? "")).map((q) => q.slice(0, 40))], [true, []]);
   eq("a line or a tender is the store's own, of the store's own sale", /const ofSale = \{ storeId, sale: \{ storeId, date: days, status: "DONE" \} \};/.test(queries), true);
   const raw = queries.split("$queryRaw").slice(1).map((q) => q.slice(0, q.indexOf("`,")));
-  eq("the questions written out by hand name it too", [raw.length, raw.every((q) => /"storeId" = \$\{storeId\}/.test(q)), /s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(queries)], [2, true, true]);
+  eq("the questions written out by hand name it too", [raw.length >= 2, raw.every((q) => /"storeId" = \$\{storeId\}/.test(q)), /s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(queries)], [true, true, true]);
   eq("and are never built from text", [/\$queryRawUnsafe|\$executeRaw|Prisma\.raw|Prisma\.sql/.test(queries), /\$queryRaw</.test(queries)], [false, true]);
   eq("a voided sale's hour is not a busy hour", raw.every((q) => /"status" = 'DONE'/.test(q)), true);
   /* A quarter of a busy till is tens of thousands of sales. */
@@ -11123,4 +11123,46 @@ section("The register: price levels");
   eq("what it adds to the sale tables is empty or a constant, so nothing on file changes", /"priceLevel" TEXT NOT NULL DEFAULT '';/.test(sql) && /"shelfPrice" DOUBLE PRECISION;/.test(sql) && !/DROP |ALTER COLUMN|DELETE FROM|UPDATE "/.test(sql), true);
   eq("a level's name and an item's price on a level are each the store's own", /UNIQUE INDEX IF NOT EXISTS "PriceLevel_storeId_name_key" ON "PriceLevel"\("storeId", "name"\)/.test(sql) && /UNIQUE INDEX IF NOT EXISTS "ItemLevelPrice_storeId_levelId_itemId_key" ON "ItemLevelPrice"\("storeId", "levelId", "itemId"\)/.test(sql), true);
   eq("removing an item or a level takes its prices with it", (sql.match(/REFERENCES "(Item|PriceLevel)"\("id"\) ON DELETE CASCADE/g) ?? []).length, 2);
+}
+
+/* ---------------------------------------------------------
+   The register: price levels in the sales report.
+
+   A second price is money off for whoever the cashier said was entitled
+   to it. Without a place to read how much went out that way, and by
+   whom, the one control on it is the owner's memory.
+--------------------------------------------------------- */
+section("The register: price levels in the sales report");
+
+{
+  const base = { from: "2026-12-01", to: "2026-12-01", inclusive: false, days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [], events: [], previous: { count: 0, subtotal: 0 } };
+  const shaped = shapeReport({
+    ...base,
+    levels: [
+      { level: "Staff", cashier: "sam", sales: 2, amount: 4.5, under: 0.48 },
+      { level: "Wholesale", cashier: "sam", sales: 1, amount: 1.95, under: 0.54 },
+      { level: "Wholesale", cashier: "maple", sales: 3, amount: 19.5, under: 5.4 },
+      { level: "Wholesale", cashier: "", sales: 1, amount: 1.95, under: 0.54 },
+      { level: "", cashier: "sam", sales: 9, amount: 99, under: 99 },
+    ],
+  });
+  eq("a level is one row, however many people rang on it", shaped.levels.map((l) => l.name), ["Wholesale", "Staff"]);
+  eq("with its sales, what its lines came to, and how far under the shelf that was", shaped.levels.map((l) => [l.sales, l.cents, l.underCents]), [[5, 2340, 648], [2, 450, 48]]);
+  /* The level that took the most off is the one to look at, and under it the person who rang the most. */
+  eq("and who rang it, the most first", shaped.levels[0].cashiers, [{ cashier: "maple", sales: 3, underCents: 540 }, { cashier: "(nobody)", sales: 1, underCents: 54 }, { cashier: "sam", sales: 1, underCents: 54 }]);
+  eq("a sale with no level is in none of it", shaped.levels.reduce((n, l) => n + l.sales, 0), 7);
+  eq("a store with no levels has an empty list, not a missing one", [shapeReport(base).levels, shapeReport({ ...base, levels: [] }).levels], [[], []]);
+
+  const root = findRoot();
+  const report = readFileSync(join(root, "lib/register/report.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/SalesReports.tsx"), "utf8");
+  const q = report.slice(report.indexOf('s."priceLevel" AS level'), report.indexOf('GROUP BY s."priceLevel", s."cashier"') + 40);
+  eq("the question is one GROUP BY, by level and by who rang it", /GROUP BY s\."priceLevel", s\."cashier"/.test(q) && /COUNT\(DISTINCT s\."id"\)::int AS sales/.test(q), true);
+  /* The join is on a plain foreign key: the sale and the line are each named by store. */
+  eq("it names the store on the sale and on the line", /WHERE s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(q), true);
+  eq("a voided sale is in none of it, and only the days asked for are", /s\."date" >= \$\{from\} AND s\."date" <= \$\{to\} AND s\."status" = 'DONE'/.test(q), true);
+  eq("only the lines a level priced are counted", /AND l\."shelfPrice" IS NOT NULL AND s\."priceLevel" <> ''/.test(q), true);
+  eq("what the level took off is shelf less sold, times how many", /SUM\(l\."qty" \* \(l\."shelfPrice" - l\."unitPrice"\)\)/.test(q), true);
+  eq("the answer reaches the report", /\n    levels,\n  \}\);/.test(report), true);
+  eq("the section is drawn only where there is something in it", /\{r\.levels\.length > 0 && \(\s*<section className="reg-repcard reg-replevels">/.test(screen), true);
 }

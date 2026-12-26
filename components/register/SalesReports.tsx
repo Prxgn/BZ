@@ -277,6 +277,38 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
               </div>
             </div>
 
+            {/* Only in a store that rang something on a level in these days. */}
+            {r.levels.length > 0 && (
+              <section className="reg-repcard reg-replevels">
+                <h3>Price levels</h3>
+                <p className="reg-fine">Sales rung at a second price. “Under shelf” is what the level took off the regular prices.</p>
+                <div className="reg-repscroll">
+                  <table className="reg-table reg-reptable reg-repwho">
+                    <thead>
+                      <tr>
+                        <th>Level</th>
+                        <th>Sales</th>
+                        <th>Came to</th>
+                        <th>Under shelf</th>
+                        <th>Rung by</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.levels.map((l) => (
+                        <tr key={l.name}>
+                          <td>{l.name}</td>
+                          <td>{l.sales}</td>
+                          <td>{fmt(l.cents)}</td>
+                          <td>{fmt(l.underCents)}</td>
+                          <td>{l.cashiers.map((c) => `${c.cashier} ${c.sales}× (${fmt(c.underCents)})`).join(", ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             <section className="reg-repcard">
               <h3>By cashier</h3>
               <div className="reg-repscroll">
