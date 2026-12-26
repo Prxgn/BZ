@@ -29,7 +29,7 @@ import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
-import { CLERK_DISCOUNT_PCT, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, tenderProblem, toCents, toDollars, type CartLine } from "../lib/register/cart";
+import { CLERK_DISCOUNT_PCT, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -9447,7 +9447,7 @@ section("The register");
      is the server's, and reading ITS class is the point. */
   const reads = srv.slice(srv.indexOf("for (const [i, l] of rawLines.entries())"), srv.indexOf("if (lines.some((l) => l.restricted && !l.refund)"));
   eq("the loop over what the browser sent was found", reads.length > 400, true);
-  eq("what a line is taxed as comes from the department, not the browser", /taxClass: \(\(dept \? asTaxClass\(dept\.taxClass\)/.test(reads) && !/l\.taxClass/.test(reads), true);
+  eq("what a line is taxed as comes from the department, not the browser", /const lineClass = \(\(dept \? asTaxClass\(dept\.taxClass\)/.test(reads) && /taxClass: lineClass,/.test(reads) && !/l\.taxClass/.test(reads), true);
   eq("and so does which way it goes", /negative: Boolean\(dept\?\.negative\)/.test(reads) && !/l\.negative/.test(reads), true);
   eq("a total sent by the browser is never read", /body\??\.(total|subtotal|tax)\b/.test(srv), false);
   eq("a department from another store is not found", /if \(departmentId && !dept\) return refuse/.test(srv), true);
@@ -9552,10 +9552,10 @@ section("The register");
   const saleFn = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
   eq("saveSale was found", saleFn.length > 2000, true);
   eq("a discount from the browser is held to its line", /Math\.min\(Math\.max\(asked, 0\), grossCents\(\{ qty, unitCents \}\)\)/.test(saleFn), true);
-  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines\);/.test(saleFn), true);
+  eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
   eq("an owner or the manager PIN, nothing else",
      /if \(gate\) \{\s*if \(who\.role === "OWNER"\) approvedBy = who\.cashier;\s*else \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(saleFn), true);
-  eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines)") > 0 && saleFn.indexOf("needsManager(lines)") < saleFn.indexOf("tx.registerSale.create"), true);
+  eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines, store.rates)") > 0 && saleFn.indexOf("needsManager(lines, store.rates)") < saleFn.indexOf("tx.registerSale.create"), true);
   eq("who approved it is kept on the sale", /approvedBy,/.test(saleFn), true);
   eq("whether a line is a return is the only direction the browser may give", /refund: l\.refund === true/.test(saleFn), true);
   eq("taking tobacco back needs no ID; selling it does", /lines\.some\(\(l\) => l\.restricted && !l\.refund\) && body\?\.ageChecked !== true/.test(saleFn), true);
@@ -9620,4 +9620,135 @@ section("The register");
   eq("the receipt is printed and never shown", /\.reg-receipt\{display:none;\}/.test(regCss) && /@media print\{[\s\S]*\.reg-receipt\{display:block/.test(regCss), true);
   const regPage = readFileSync(join(findRoot(), "app/register/page.tsx"), "utf8");
   eq("the register page is held to the same rules as the rest", /databaseReady\(\)/.test(regPage) && /actingStore\(/.test(regPage), true);
+}
+
+section("The register: no tax, a new item, the journal, this till");
+
+{
+  const L = (over: Partial<CartLine> = {}): CartLine => ({
+    key: "k", description: "x", departmentId: "d", itemId: null, upc: "", qty: 1, unitCents: 1000,
+    taxClass: "STANDARD", negative: false, restricted: false, ...over,
+  });
+  const PA = { standard: 6, food: 0 };
+  const srv = readFileSync(join(findRoot(), "lib/register/server.ts"), "utf8");
+  const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+
+  /* ---- No tax: a customer who is exempt. ---- */
+
+  eq("a line rung without tax is not taxed", cartTotals([L({ noTax: true })], PA, false), { subtotalCents: 1000, taxCents: 0, totalCents: 1000, discountCents: 0 });
+  eq("and the line beside it still is", cartTotals([L({ noTax: true }), L({ unitCents: 500 })], PA, false).taxCents, 30);
+  eq("its price does not move, only its tax", lineCents(L({ noTax: true })), 1000);
+  eq("it is taxed as exempt, whatever its department says", [taxedAs(L({ noTax: true })), taxedAs(L())], ["EXEMPT", "STANDARD"]);
+  /* The store still owes the state that tax unless the customer really is
+     exempt. Left to whoever is on the till, "no tax" is a 6% discount for
+     friends that no discount limit ever sees. */
+  eq("taking the tax off takes a manager", needsManager([L({ noTax: true })], PA), "notax");
+  eq("and without the rates to hand it still asks", needsManager([L({ noTax: true })]), "notax");
+  eq("an ordinary taxed sale still does not", needsManager([L()], PA), null);
+  /* Marking something that was never taxed changes nothing, and must not
+     send a cashier to find a manager for it. */
+  eq("no tax on lottery gives nothing away", needsManager([L({ taxClass: "EXEMPT", noTax: true })], PA), null);
+  eq("nor on fuel", needsManager([L({ taxClass: "FUEL", noTax: true })], PA), null);
+  eq("nor on grocery food where food is not taxed", needsManager([L({ taxClass: "FOOD", noTax: true })], PA), null);
+  eq("but it does where food is taxed", needsManager([L({ taxClass: "FOOD", noTax: true })], { standard: 7, food: 4 }), "notax");
+  eq("one waived line among many is enough", needsManager([L(), L({ key: "b", noTax: true }), L({ key: "c" })], PA), "notax");
+  eq("a return still says it is a return first", needsManager([L({ refund: true, noTax: true })], PA), "return");
+  eq("waivesTax is only for a line that would have been taxed",
+     [waivesTax(L({ noTax: true }), PA), waivesTax(L(), PA), waivesTax(L({ taxClass: "EXEMPT", noTax: true }), PA)], [true, false, false]);
+
+  /* Nothing extra is stored to say a line was waived: it is stored as it
+     was taxed, and its department says what it would have been. */
+  eq("stored exempt in a taxed department was waived", taxWasWaived("EXEMPT", "STANDARD"), true);
+  eq("and in a food department", taxWasWaived("EXEMPT", "FOOD"), true);
+  eq("lottery stored exempt was never taxed, so nothing was waived", taxWasWaived("EXEMPT", "EXEMPT"), false);
+  eq("nor fuel", taxWasWaived("EXEMPT", "FUEL"), false);
+  eq("a taxed line was not waived", taxWasWaived("STANDARD", "STANDARD"), false);
+  eq("a line with no department is not guessed at", [taxWasWaived("EXEMPT", null), taxWasWaived("EXEMPT", undefined)], [false, false]);
+
+  const saleFn = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
+  const reads = saleFn.slice(saleFn.indexOf("for (const [i, l] of rawLines.entries())"), saleFn.indexOf("if (lines.some((l) => l.restricted && !l.refund)"));
+  eq("the server reads 'no tax' as a flag beside the department's class", /noTax: waivesTax\(\{ taxClass: lineClass, noTax: l\.noTax === true \}, store\.rates\)/.test(reads) && !/l\.taxClass/.test(reads), true);
+  /* Milk on a no-tax sale, where milk is not taxed, was not waived. Kept
+     as waived it was stored exempt and counted in the shift's "no tax". */
+  eq("and keeps it only where it takes tax off", waivesTax(L({ taxClass: "FOOD", noTax: true }), PA), false);
+  eq("the lock on it is worked out with the store's own rates", /const gate = needsManager\(lines, store\.rates\);/.test(saleFn), true);
+  eq("a waived line is stored as it was actually taxed", /taxClass: taxedAs\(l\)/.test(saleFn), true);
+  eq("where prices already include the tax it is refused, not half done",
+     /if \(store\.inclusive && lines\.some\(\(l\) => l\.noTax\)\) \{\s*return refuse\(/.test(saleFn) &&
+     saleFn.indexOf("store.inclusive && lines.some((l) => l.noTax)") < saleFn.indexOf("tx.registerSale.create"), true);
+  eq("the cashier is told it was the tax that needed a manager", /notax: "Taking the tax off takes a manager\."/.test(srv), true);
+  eq("tax taken off is counted where the owner reads it", /taxWasWaived\(l\.taxClass, named\.get\(l\.departmentId \?\? ""\)\?\.taxClass\)/.test(srv) && /noTaxSales,\s*noTaxCents,/.test(srv), true);
+  eq("a held sale keeps it", /noTax: l\.noTax === true,\s*\}\];/.test(srv), true);
+
+  eq("the screen sends it with the line", /noTax: Boolean\(l\.noTax\)/.test(reg.slice(reg.indexOf("async function complete"), reg.indexOf("function tender("))), true);
+  eq("it is not offered where prices already include the tax", /\{!boot\.inclusive && \(\s*<button className=\{`reg-fn/.test(reg), true);
+  eq("it comes off when the sale is finished or cleared, so the next customer is taxed",
+     (reg.match(/setNoTaxAll\(false\);/g) ?? []).length >= 3, true);
+  eq("the same item with and without tax are two lines, not one", /Boolean\(x\.noTax\) === Boolean\(line\.noTax\)/.test(reg), true);
+  eq("a receipt brought back as a return gives back no tax that was never taken",
+     /noTax: taxWasWaived\(l\.taxClass, l\.departmentId \? deptClass\.get\(l\.departmentId\) : null\)/.test(reg), true);
+  eq("the shift report says how much went out without tax", /\["No tax", `\$\{report\.noTaxSales\} · \$\{fmt\(report\.noTaxCents\)\}`\]/.test(reg), true);
+  eq("and the receipt says so", /Tax exempt sale/.test(reg), true);
+
+  /* ---- Adding what the scanner did not know. ---- */
+
+  const addFn = srv.slice(srv.indexOf("export async function addItem"), srv.indexOf("/** Which receipts the journal is asking for. */"));
+  eq("addItem was found", addFn.length > 1500, true);
+  /* A barcode and a price together are the shelf price from then on. A
+     clerk who could add a carton at a dollar would have made every later
+     scan of it ring a dollar. */
+  eq("an owner's login or the manager PIN, checked on the server",
+     /if \(who\.role !== "OWNER"\) \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(addFn), true);
+  eq("and before anything is written", addFn.indexOf("checkManagerPin(") > 0 && addFn.indexOf("checkManagerPin(") < addFn.indexOf("tx.item.create("), true);
+  eq("the department has to be this store's own, and in use", /department\.findFirst\(\{ where: \{ id: departmentId, storeId, active: true \} \}\)/.test(addFn), true);
+  /* It only ever adds. A barcode already on file is refused, so this is
+     not a second way to change a price past the owner. */
+  eq("a barcode already in the price book is refused, under any spelling", /mine\.find\(\(i\) => gtin\(i\.upc\) === key\)/.test(addFn) && /if \(there\) return bad\(/.test(addFn), true);
+  eq("it never updates an item", /item\.update|item\.upsert/.test(addFn), false);
+  eq("the item is made in this store", /tx\.item\.create\(\{[\s\S]{0,260}data: \{ storeId, upc: code/.test(addFn), true);
+  eq("its first price leaves a dated row, like any other", /tx\.priceChange\.create\(/.test(addFn) && /reason: "register"/.test(addFn), true);
+  eq("a name and a real price are needed", /if \(!description\) return bad\(/.test(addFn) && /cents <= 0 \|\| cents > MAX_UNIT_CENTS\) return bad\(/.test(addFn), true);
+  const newRoute = readFileSync(join(findRoot(), "app/api/register/items/new/route.ts"), "utf8");
+  eq("the route hands the whole decision to addItem", /addItem\(session\.storeId, await whoIs\(session\), body\)/.test(newRoute), true);
+  eq("a clerk can reach it, because the PIN is checked inside", canAccess("CLERK", "/api/register/items/new", "POST"), true);
+  const itemsRoute = readFileSync(join(findRoot(), "app/api/register/items/route.ts"), "utf8");
+  eq("changing a price is still the owner's alone", /requireOwner\(request\)/.test(itemsRoute) && !/requireSession|addItem/.test(itemsRoute), true);
+  eq("an unknown barcode can still be sold by hand; adding it is offered, not forced",
+     /isn't in the price book\. Type the price and tap its department\.`, true, c\)/.test(reg) && /Add it to the price book/.test(reg), true);
+  eq("a paidout is not offered as a product's department", /departments\.filter\(\(d\) => !d\.negative\)/.test(reg), true);
+
+  /* ---- The journal: any day's receipts. ---- */
+
+  const journalFn = srv.slice(srv.indexOf("export async function journal"), srv.indexOf("export type SaleResult"));
+  eq("journal was found", journalFn.length > 400, true);
+  eq("receipts are this store's, whatever is asked for", /where: \{\s*storeId,/.test(journalFn), true);
+  eq("a day that is not a day is not a filter", /\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$/.test(journalFn), true);
+  eq("returns, discounts and voids are each one question",
+     /kind === "returns" \? \{ lines: \{ some: \{ refund: true \} \} \}/.test(journalFn) &&
+     /kind === "discounts" \? \{ discount: \{ gt: 0 \} \}/.test(journalFn) &&
+     /kind === "voids" \? \{ status: "VOID" \}/.test(journalFn), true);
+  eq("never more than a screenful at once", Number(/take: (\d+)/.exec(journalFn)?.[1] ?? 0) > 0 && Number(/take: (\d+)/.exec(journalFn)?.[1] ?? 9999) <= 200, true);
+  const salesRoute = readFileSync(join(findRoot(), "app/api/register/sales/route.ts"), "utf8");
+  eq("the route reads receipts through it", /journal\(session\.storeId, \{/.test(salesRoute) && !/registerSale\.findMany/.test(salesRoute), true);
+  eq("what the journal shows survives the PIN box a void puts in front of it", /const \[journalQ, setJournalQ\] = useState<JournalQuery>/.test(reg), true);
+  eq("an answer to a question that has since changed is not shown", /if \(stale\) return;/.test(reg), true);
+
+  /* ---- This till. ---- */
+
+  eq("how a till is set up is kept on the device, not sent anywhere", /window\.localStorage\.setItem\(TILL_KEY/.test(reg) && !/api\/register\/till/.test(reg), true);
+  eq("a till that has never been set up prints only when asked, with the pad showing", /const TILL_DEFAULT: TillSettings = \{ autoPrint: false, hidePad: false \};/.test(reg), true);
+  eq("a stored setting that is not plainly 'on' is off", /autoPrint: raw\.autoPrint === true, hidePad: raw\.hidePad === true/.test(reg), true);
+  /* With the pad off, a few digits and Enter is a price. Six or more are
+     still a barcode, tested first, or a scanner would type prices. */
+  const findFn = reg.slice(reg.indexOf("async function find(raw: string)"), reg.indexOf("const bump ="));
+  eq("six or more digits are a barcode before anything else", findFn.indexOf("/^\\d{6,}$/") > 0 && findFn.indexOf("/^\\d{6,}$/") < findFn.indexOf("till.hidePad"), true);
+  eq("fewer are a price only on a till with the pad off", /if \(till\.hidePad && \/\^\\d\{1,5\}\$\/\.test\(c\)\)/.test(findFn), true);
+  eq("the keys that are not digits stay when the pad goes", /\{!till\.hidePad &&\s*\["7", "8", "9"/.test(reg) && /× Qty/.test(reg) && /Void sale/.test(reg), true);
+  eq("a till set to print every receipt does", /if \(till\.autoPrint\) setTimeout\(\(\) => window\.print\(\), 80\);/.test(reg), true);
+  const switchRule = /\n\.reg-switch\{[^}]*\}/.exec(css)?.[0] ?? "";
+  eq("a switch has a rule of its own", switchRule.length > 20, true);
+  /* A dialog squeezes its children before it scrolls. In the add-item
+     form, which is long, the name box was drawn at half its height. */
+  eq("a box that is typed into is not squeezed by a long dialog", /\.reg-card > \.reg-text,\.reg-card > \.reg-pin\{flex:none;\}/.test(css), true);
 }

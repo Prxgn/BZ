@@ -38,6 +38,9 @@ export interface CartLine {
   discountCents?: number;
   /** A return: money going back to the customer for this line. */
   refund?: boolean;
+  /** Rung without its tax, for this sale only: a customer who is exempt.
+      The department still says what it would have been taxed as. */
+  noTax?: boolean;
 }
 
 export interface Rates {
@@ -100,6 +103,25 @@ function rateFor(cls: TaxClass, rates: Rates): number {
   return cls === "STANDARD" ? rates.standard : cls === "FOOD" ? rates.food : 0;
 }
 
+/** What a line is actually taxed as on this sale: its department's class,
+    unless the tax was taken off it. */
+export function taxedAs(l: Pick<CartLine, "taxClass" | "noTax">): TaxClass {
+  return l.noTax ? "EXEMPT" : l.taxClass;
+}
+
+/**
+ * Whether "no tax" on this line gives anything away.
+ *
+ * Only a line that would have been taxed. Marking lottery or fuel "no tax"
+ * changes nothing and must not send a cashier looking for a manager; with
+ * the store's rates to hand, neither does grocery food where food is not
+ * taxed. Without them the class decides, which errs toward asking.
+ */
+export function waivesTax(l: Pick<CartLine, "taxClass" | "noTax">, rates?: Rates): boolean {
+  if (!l.noTax) return false;
+  return rates ? rateFor(l.taxClass, rates) > 0 : l.taxClass === "STANDARD" || l.taxClass === "FOOD";
+}
+
 /**
  * Subtotal, tax and total.
  *
@@ -116,7 +138,7 @@ export function cartTotals(lines: readonly CartLine[], rates: Rates, inclusive: 
     // ten percent off a taxed item is ten percent off its tax as well.
     const c = lineCents(l);
     subtotalCents += c;
-    byClass[l.taxClass] += c;
+    byClass[taxedAs(l)] += c;
     discountCents += lineDiscountCents(l);
   }
   let taxCents = 0;
@@ -182,19 +204,37 @@ export const CLERK_DISCOUNT_PCT = 20;
 /**
  * Whether a sale needs a manager to sign it off.
  *
- * Two things do. A return, because a refund rung to nobody is cash out of
- * the drawer with a receipt to cover it. And a discount past what a clerk
- * may give, because a hundred percent off is the same theft with a
- * different button. Everything else a cashier rings alone.
+ * Three things do. A return, because a refund rung to nobody is cash out of
+ * the drawer with a receipt to cover it. A discount past what a clerk may
+ * give, because a hundred percent off is the same theft with a different
+ * button. And tax taken off a sale: the store still owes the state that
+ * tax unless the customer really is exempt, and "is this certificate good"
+ * is not a question for whoever happens to be on the till. Everything else
+ * a cashier rings alone.
  */
-export function needsManager(lines: readonly CartLine[]): "return" | "discount" | null {
+export function needsManager(lines: readonly CartLine[], rates?: Rates): "return" | "discount" | "notax" | null {
   if (lines.some((l) => l.refund)) return "return";
   const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
   const off = lines.reduce((s, l) => s + lineDiscountCents(l), 0);
   // Compared in whole cents on both sides, so 20% of an odd total does not
   // fall the wrong side of a rounding.
   if (off * 100 > base * CLERK_DISCOUNT_PCT) return "discount";
+  if (lines.some((l) => waivesTax(l, rates))) return "notax";
   return null;
+}
+
+/**
+ * Whether a stored line had its tax taken off.
+ *
+ * Nothing extra is kept to say so. A line is stored with the class it was
+ * actually taxed as, and its department still says what it would have
+ * been — so "stored exempt, department taxed" is a waived line. The one
+ * thing this cannot see is a department whose class was changed since;
+ * that reads as waived or not by today's setting, which is the same
+ * blind spot every figure keyed on a department already has.
+ */
+export function taxWasWaived(storedClass: string, departmentClass: string | null | undefined): boolean {
+  return storedClass === "EXEMPT" && (departmentClass === "STANDARD" || departmentClass === "FOOD");
 }
 
 /* ---------------------------------------------------------

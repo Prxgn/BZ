@@ -1,20 +1,15 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
-import { saveSale } from "@/lib/register/server";
+import { journal, saveSale } from "@/lib/register/server";
 import { whoIs } from "@/lib/register/who";
 
-/** The day's receipts, newest first, for the journal on the register. */
+/** Receipts for the journal on the register: a day's, filtered, or one by
+    its number. Scoped to the signed-in store inside journal(). */
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
-  const date = new URL(request.url).searchParams.get("date") ?? "";
-  const rows = await prisma.registerSale.findMany({
-    where: { storeId: session.storeId, ...(date ? { date } : {}) },
-    orderBy: [{ date: "desc" }, { number: "desc" }],
-    take: 60,
-    include: { lines: true, tenders: true },
-  });
+  const params = new URL(request.url).searchParams;
+  const rows = await journal(session.storeId, { date: params.get("date"), kind: params.get("kind"), number: params.get("number") });
   return NextResponse.json({ rows });
 }
 

@@ -24,7 +24,9 @@ import {
   percentOff,
   quickCash,
   spreadDiscount,
+  taxWasWaived,
   toCents,
+  waivesTax,
   type CartLine,
   type Rates,
   type TaxClass,
@@ -92,7 +94,7 @@ interface Receipt {
   date: string;
   at: string;
   cashier: string;
-  lines: { description: string; qty: number; cents: number; discountCents: number }[];
+  lines: { description: string; qty: number; cents: number; discountCents: number; noTax?: boolean }[];
   subtotalCents: number;
   discountCents: number;
   taxCents: number;
@@ -126,6 +128,8 @@ interface ShiftReport {
   refunds: number;
   refundCents: number;
   discountCents: number;
+  noTaxSales: number;
+  noTaxCents: number;
   subtotalCents: number;
   taxCents: number;
   totalCents: number;
@@ -149,8 +153,11 @@ type Dialog =
   | { kind: "hold" }
   | { kind: "resume"; holds: { id: string; name: string; cashier: string; totalCents: number; count: number; createdAt: string }[] }
   | { kind: "return" }
-  | { kind: "receipts"; rows: JournalRow[] }
-  | { kind: "pin"; why: "return" | "discount" | "void"; tenders?: Tender[]; row?: JournalRow }
+  | { kind: "receipts" }
+  | { kind: "notax" }
+  | { kind: "newitem"; code: string }
+  | { kind: "till" }
+  | { kind: "pin"; why: "return" | "discount" | "notax" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
 const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check" };
@@ -166,7 +173,42 @@ async function api<T>(url: string, init?: RequestInit): Promise<{ ok: true; body
 const send = (method: string, body?: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
-function receiptOf(r: JournalRow): Receipt {
+/** Which receipts the journal is showing. */
+interface JournalQuery {
+  /** A day, or "" for every day. */
+  date: string;
+  kind: "all" | "returns" | "discounts" | "voids";
+  /** A receipt number, as typed. */
+  number: string;
+}
+
+/**
+ * How this one till is set up. Kept on the device, not on the store: the
+ * till by the door has a receipt printer and a touch screen, the one in
+ * the back office has a keyboard and prints nothing.
+ */
+interface TillSettings {
+  /** Print a receipt after every sale without being asked. */
+  autoPrint: boolean;
+  /** Take the number pad off the screen: prices are typed on a keyboard. */
+  hidePad: boolean;
+}
+const TILL_KEY = "tl-register-till";
+const TILL_DEFAULT: TillSettings = { autoPrint: false, hidePad: false };
+
+function readTill(): TillSettings {
+  // On the server there is no device to ask; the first thing drawn is the
+  // same "opening" line either way, so the two renders still agree.
+  if (typeof window === "undefined") return TILL_DEFAULT;
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(TILL_KEY) ?? "{}") as Partial<TillSettings>;
+    return { autoPrint: raw.autoPrint === true, hidePad: raw.hidePad === true };
+  } catch {
+    return TILL_DEFAULT;
+  }
+}
+
+function receiptOf(r: JournalRow, deptClass: Map<string, TaxClass>): Receipt {
   const total = toCents(r.total);
   const tendered = r.tenders.reduce((s, t) => s + toCents(t.tendered), 0);
   return {
@@ -174,7 +216,13 @@ function receiptOf(r: JournalRow): Receipt {
     date: r.date,
     at: timeOf(r.createdAt),
     cashier: r.cashier,
-    lines: r.lines.map((l) => ({ description: l.description, qty: l.qty, cents: toCents(l.amount), discountCents: toCents(l.discount) })),
+    lines: r.lines.map((l) => ({
+      description: l.description,
+      qty: l.qty,
+      cents: toCents(l.amount),
+      discountCents: toCents(l.discount),
+      noTax: taxWasWaived(l.taxClass, l.departmentId ? deptClass.get(l.departmentId) : null),
+    })),
     subtotalCents: toCents(r.subtotal),
     discountCents: toCents(r.discount),
     taxCents: toCents(r.tax),
@@ -203,8 +251,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [ageOk, setAgeOk] = useState(false);
   /** Ring the next thing, or everything, as a return. */
   const [returning, setReturning] = useState<"off" | "next" | "all">("off");
+  /** Everything rung on this sale goes on without tax: an exempt customer. */
+  const [noTaxAll, setNoTaxAll] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [say, setSay] = useState<{ text: string; bad: boolean } | null>(null);
+  /** `addCode` is a barcode the price book did not know, offered for adding. */
+  const [say, setSay] = useState<{ text: string; bad: boolean; addCode?: string } | null>(null);
   const [done, setDone] = useState<Receipt | null>(null);
   const [unsaved, setUnsaved] = useState<Tender[] | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -213,6 +264,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [found, setFound] = useState<Item[] | null>(null);
   /** What is on the printer: a receipt, or the end-of-shift report. */
   const [printing, setPrinting] = useState<{ receipt?: Receipt; shift?: ShiftReport } | null>(null);
+  const [till, setTill] = useState<TillSettings>(readTill);
+  /** What the journal is showing. Kept here so it survives the PIN box
+      that a void puts in front of it. */
+  const [journalQ, setJournalQ] = useState<JournalQuery>(() => ({ date: todayStr(), kind: "all", number: "" }));
+  /** Bumped when a receipt changes, so the journal reads again. */
+  const [journalStamp, setJournalStamp] = useState(0);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -240,7 +297,15 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     })();
   }, [loadBoot, refocus]);
 
-  const note = useCallback((text: string, bad = false) => setSay({ text, bad }), []);
+  const note = useCallback((text: string, bad = false, addCode?: string) => setSay({ text, bad, addCode }), []);
+  const changeTill = useCallback((next: TillSettings) => {
+    setTill(next);
+    try {
+      window.localStorage.setItem(TILL_KEY, JSON.stringify(next));
+    } catch {
+      // A browser that will not keep it still works for this sitting.
+    }
+  }, []);
   const close = useCallback(() => {
     setDialog(null);
     refocus();
@@ -258,11 +323,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   const push = useCallback(
     (l: Line) => {
-      const line = returning === "off" ? l : { ...l, refund: true };
+      const taxed = noTaxAll ? { ...l, noTax: true } : l;
+      const line = returning === "off" ? taxed : { ...taxed, refund: true };
       setDone(null);
       setLines((ls) => {
         // The same thing scanned again is one more of it, not a second line.
-        const same = ls.find((x) => x.itemId && x.itemId === line.itemId && x.unitCents === line.unitCents && Boolean(x.refund) === Boolean(line.refund) && !x.discountCents);
+        const same = ls.find((x) => x.itemId && x.itemId === line.itemId && x.unitCents === line.unitCents && Boolean(x.refund) === Boolean(line.refund) && Boolean(x.noTax) === Boolean(line.noTax) && !x.discountCents);
         if (same) return ls.map((x) => (x === same ? { ...x, qty: x.qty + line.qty } : x));
         return [...ls, line];
       });
@@ -271,7 +337,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       setSay(null);
       if (returning === "next") setReturning("off");
     },
-    [returning]
+    [returning, noTaxAll]
   );
 
   const add = useCallback(
@@ -335,8 +401,19 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       const r = await api<{ item: Item | null }>(`/api/register/lookup?code=${encodeURIComponent(c)}`);
       refocus();
       if (!r.ok) return note(r.why, true);
-      if (!r.body.item) return note(`${c} isn't in the price book. Type the price and tap its department.`, true);
+      // Not on file. It can still be sold — price, then department — and
+      // the offer to add it sits beside the message rather than in the way.
+      if (!r.body.item) return note(`${c} isn't in the price book. Type the price and tap its department.`, true, c);
       return ringItem(r.body.item);
+    }
+    /* With the pad off the screen, a price comes from the keyboard through
+       this same box: a few digits and Enter is $1.25, not a search for
+       something called "125". Six or more are still a barcode. */
+    if (till.hidePad && /^\d{1,5}$/.test(c)) {
+      setCode("");
+      setEntry(c.replace(/^0+/, ""));
+      setSay(null);
+      return refocus();
     }
     const r = await api<{ items: Item[] }>(`/api/register/lookup?q=${encodeURIComponent(c)}`);
     if (!r.ok) return note(r.why, true);
@@ -355,6 +432,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setSelected(null);
     setAgeOk(false);
     setReturning("off");
+    setNoTaxAll(false);
     setUnsaved(null);
     setSay(null);
     setFound(null);
@@ -380,6 +458,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           unitCents: l.unitCents,
           discountCents: lineDiscountCents(l),
           refund: Boolean(l.refund),
+          noTax: Boolean(l.noTax),
         })),
         tenders: paid,
       })
@@ -387,7 +466,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setBusy(false);
     if (!r.ok) {
       // A return or a deep discount: the server wants a manager.
-      const gate = r.body?.needsPin as "return" | "discount" | null | undefined;
+      const gate = r.body?.needsPin as "return" | "discount" | "notax" | null | undefined;
       // 403 is "that PIN is not right" (or none was given yet): ask for it.
       // Anything else — the store has no manager PIN at all — is said
       // plainly; a PIN box cannot fix it.
@@ -412,7 +491,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       date,
       at: new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
       cashier: boot?.cashier ?? "",
-      lines: lines.map((l) => ({ description: l.description, qty: l.qty, cents: lineCents(l), discountCents: lineDiscountCents(l) })),
+      lines: lines.map((l) => ({ description: l.description, qty: l.qty, cents: lineCents(l), discountCents: lineDiscountCents(l), noTax: waivesTax(l, boot?.rates) })),
       subtotalCents: s.subtotalCents,
       discountCents: s.discountCents,
       taxCents: s.taxCents,
@@ -422,6 +501,8 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     };
     setDone(receipt);
     setPrinting({ receipt });
+    // A till set to print every receipt does, once React has drawn it.
+    if (till.autoPrint) setTimeout(() => window.print(), 80);
     setDialog(null);
     setLines([]);
     setTenders([]);
@@ -430,6 +511,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setSelected(null);
     setAgeOk(false);
     setReturning("off");
+    setNoTaxAll(false);
     setUnsaved(null);
     setSay(null);
     setSaleId(newRecordId());
@@ -489,11 +571,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     note(`Resumed${r.body.name ? ` ${r.body.name}'s sale` : ""}.`);
   }
 
-  async function openReceipts() {
-    const r = await api<{ rows: JournalRow[] }>(`/api/register/sales?date=${date}`);
-    if (!r.ok) return note(r.why, true);
-    setDialog({ kind: "receipts", rows: r.body.rows });
-  }
+  const openReceipts = () => setDialog({ kind: "receipts" });
 
   async function voidSale(row: JournalRow, pin?: string) {
     const r = await api<{ number: number }>(`/api/register/sales/${row.id}/void`, send("POST", { pin }));
@@ -507,8 +585,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       return close();
     }
     note(`Receipt ${row.number} voided.`);
-    void openReceipts();
+    setJournalStamp((n) => n + 1);
+    openReceipts();
   }
+
+  /** What each department is taxed as, for telling a line that had its tax
+      taken off from one that never had any. */
+  const deptClass = useMemo(() => new Map((boot?.departments ?? []).map((d) => [d.id, d.taxClass])), [boot]);
 
   /** Bring a past receipt back as a return: its lines, going the other way. */
   function returnReceipt(row: JournalRow) {
@@ -522,7 +605,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         upc: l.upc,
         qty: l.qty,
         unitCents: toCents(l.unitPrice),
-        taxClass: (l.taxClass as TaxClass) ?? "STANDARD",
+        // As its department taxes it, with the tax off if it was sold
+        // that way — so what goes back is what was paid, tax and all, and
+        // no tax is handed back that was never taken.
+        taxClass: (l.departmentId ? deptClass.get(l.departmentId) : null) ?? (l.taxClass as TaxClass) ?? "STANDARD",
+        noTax: taxWasWaived(l.taxClass, l.departmentId ? deptClass.get(l.departmentId) : null),
         negative: false,
         restricted: false,
         minAge: 0,
@@ -535,7 +622,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setLines((ls) => [...ls, ...back]);
     setDone(null);
     close();
-    note(`Receipt ${row.number} is on the sale as a return. Remove anything that isn't coming back.`);
+    note(`Receipt ${row.number}${row.date !== date ? ` of ${row.date}` : ""} is on the sale as a return. Remove anything that isn't coming back.`);
   }
 
   async function drawer(kind: "NO_SALE" | "DROP" | "PAY_OUT" | "PAY_IN", amountCents = 0, why = "") {
@@ -589,8 +676,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const paid = paidCents(tenders);
   const payout = totals.totalCents < 0;
   const tabs = ["Departments", ...[...new Set(boot.quick.map((q) => q.tab))]];
-  const gate = needsManager(lines);
+  const gate = needsManager(lines, boot.rates);
   const isOwner = boot.role === "OWNER";
+  /* What was taken off in tax: the sale priced with the tax left on, less
+     the sale as it stands. */
+  const waivedTax = lines.some((l) => l.noTax)
+    ? cartTotals(lines.map((l) => ({ ...l, noTax: false })), boot.rates, boot.inclusive).taxCents - totals.taxCents
+    : 0;
 
   return (
     <div className="reg" onClick={refocus}>
@@ -605,8 +697,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           21+ <strong>{bornOnOrBefore(today, 21)}</strong>
         </span>
         <span className="reg-who">{boot.cashier}</span>
-        <button className="reg-link" onClick={() => void openReceipts()}>
+        <button className="reg-link" onClick={openReceipts}>
           Receipts
+        </button>
+        <button className="reg-link" onClick={() => setDialog({ kind: "till" })}>
+          This till
         </button>
         <button className="reg-link" onClick={() => void openShift()}>
           End shift
@@ -632,7 +727,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               inputMode="none"
               autoComplete="off"
               aria-label="Barcode or item name"
-              placeholder="Scan, or type a name"
+              placeholder={till.hidePad ? "Scan, type a name, or type a price" : "Scan, or type a name"}
               onChange={(e) => {
                 setCode(e.target.value);
                 if (!e.target.value) setFound(null);
@@ -674,6 +769,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                   <span className="reg-qty">{l.qty}</span>
                   <span className="reg-what">
                     {l.refund && <b className="reg-tag">Return</b>}
+                    {waivesTax(l, boot.rates) && <b className="reg-tag reg-notax">No tax</b>}
                     {l.description}
                     {(l.qty !== 1 || lineDiscountCents(l) > 0) && (
                       <em>
@@ -718,6 +814,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               <span>{boot.inclusive ? "Tax (in the prices)" : "Tax"}</span>
               <span>{fmt(totals.taxCents)}</span>
             </div>
+            {/* Only on a sale. On a return of something sold without tax
+                there was none to give back, and nothing to say. */}
+            {waivedTax > 0 && (
+              <div className="reg-off">
+                <span>Tax taken off — exempt</span>
+                <span>−{fmt(waivedTax)}</span>
+              </div>
+            )}
             {paid > 0 && (
               <div>
                 <span>Paid</span>
@@ -748,7 +852,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               {returning !== "off" && <b className="reg-tag">Return</b>}
               {qty !== 1 && <em>{qty} ×</em>} {fmt(entryCents)}
             </span>
-            <span className="reg-entry-s">{say?.text ?? (tab === "Departments" ? "Price, then department" : "Tap what was sold")}</span>
+            <span className="reg-entry-s">
+              {say?.text ?? (tab === "Departments" ? "Price, then department" : "Tap what was sold")}
+              {say?.addCode && (
+                <button className="reg-link reg-addit" onClick={() => setDialog({ kind: "newitem", code: say.addCode ?? "" })}>
+                  Add it to the price book
+                </button>
+              )}
+            </span>
           </div>
 
           <div className="reg-depts">
@@ -770,15 +881,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             {boot.departments.length === 0 && <p className="reg-empty">No departments yet. Tick them in Setup › Departments.</p>}
           </div>
 
-          <div className="reg-pad">
-            {["7", "8", "9", "4", "5", "6", "1", "2", "3", "00", "0"].map((k) => (
-              <button key={k} className="reg-key" onClick={() => setEntry((e) => (e + k).replace(/^0+/, "").slice(0, 7))}>
-                {k}
+          <div className={`reg-pad${till.hidePad ? " reg-pad-slim" : ""}`}>
+            {/* A till with a keyboard takes its prices there, and the room
+                goes to the buttons above. The three keys that are not
+                digits stay: they have no key on a keyboard. */}
+            {!till.hidePad &&
+              ["7", "8", "9", "4", "5", "6", "1", "2", "3", "00", "0"].map((k) => (
+                <button key={k} className="reg-key" onClick={() => setEntry((e) => (e + k).replace(/^0+/, "").slice(0, 7))}>
+                  {k}
+                </button>
+              ))}
+            {!till.hidePad && (
+              <button className="reg-key" onClick={() => setEntry((e) => e.slice(0, -1))} aria-label="Delete the last digit">
+                ⌫
               </button>
-            ))}
-            <button className="reg-key" onClick={() => setEntry((e) => e.slice(0, -1))} aria-label="Delete the last digit">
-              ⌫
-            </button>
+            )}
             {/* Quantity the way a till takes it: 3, then ×, then the item. */}
             <button
               className="reg-key reg-soft"
@@ -832,6 +949,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <button className={`reg-fn${returning !== "off" ? " on warn" : ""}`} onClick={() => setDialog({ kind: "return" })}>
           {returning === "off" ? "Return" : returning === "next" ? "Returning next" : "Returning all"}
         </button>
+        {/* Not where the shelf price already has the tax in it: there is
+            no tax line to take off, and the server refuses it. */}
+        {!boot.inclusive && (
+          <button className={`reg-fn${noTaxAll || lines.some((l) => l.noTax) ? " on" : ""}`} onClick={() => setDialog({ kind: "notax" })}>
+            {noTaxAll ? "No tax ✓" : "No tax"}
+          </button>
+        )}
         <button className="reg-fn" onClick={() => void drawer("NO_SALE")}>
           No sale
         </button>
@@ -976,10 +1100,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             </button>
             <button
               className="reg-key"
-              onClick={() => {
-                close();
-                void openReceipts();
-              }}
+              onClick={openReceipts}
             >
               From a receipt
             </button>
@@ -1000,45 +1121,91 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       )}
 
       {dialog?.kind === "receipts" && (
-        <Modal title="Today's receipts" onClose={close} wide>
-          <ul className="reg-receipts">
-            {dialog.rows.length === 0 && <li className="reg-empty">Nothing rung yet today.</li>}
-            {dialog.rows.map((r) => (
-              <li key={r.id} className={r.status !== "DONE" ? "void" : ""}>
-                <span className="reg-rno">#{r.number}</span>
-                <span className="reg-rwhat">
-                  {r.lines.map((l) => `${l.refund ? "↩ " : ""}${l.qty !== 1 ? `${l.qty} × ` : ""}${l.description}`).join(", ")}
-                  <em>
-                    {timeOf(r.createdAt)} · {r.cashier} · {r.tenders.map((t) => t.kind).join(" + ") || "no tender"}
-                  </em>
-                </span>
-                <span className="reg-ramt">{fmt(toCents(r.total))}</span>
-                <span className="reg-racts">
-                  <button className="reg-key" onClick={() => print({ receipt: receiptOf(r) })}>
-                    Reprint
-                  </button>
-                  {r.status === "DONE" ? (
-                    <>
-                      <button className="reg-key" onClick={() => returnReceipt(r)}>
-                        Return
-                      </button>
-                      <button className="reg-key reg-warn" onClick={() => void voidSale(r)}>
-                        Void
-                      </button>
-                    </>
-                  ) : (
-                    <span className="reg-voided">void</span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
+        <Receipts
+          today={date}
+          query={journalQ}
+          stamp={journalStamp}
+          onQuery={setJournalQ}
+          onClose={close}
+          onPrint={(r) => print({ receipt: receiptOf(r, deptClass) })}
+          onReturn={returnReceipt}
+          onVoid={(r) => void voidSale(r)}
+        />
+      )}
+
+      {dialog?.kind === "notax" && (
+        <Modal title="No tax" onClose={close}>
+          <p>For a customer who does not pay sales tax — a church, a school, a reseller with a certificate. Keep a copy of the certificate with the day&apos;s paperwork.</p>
+          <div className="reg-choices">
+            <button
+              className="reg-key"
+              onClick={() => {
+                setNoTaxAll(true);
+                setLines((ls) => ls.map((l) => ({ ...l, noTax: true })));
+                close();
+                note("No tax on this sale. It goes back on for the next one.");
+              }}
+            >
+              This whole sale
+            </button>
+            {lines.some((l) => l.key === selected) && (
+              <button
+                className="reg-key"
+                onClick={() => {
+                  setLines((ls) => ls.map((l) => (l.key === selected ? { ...l, noTax: !l.noTax } : l)));
+                  close();
+                }}
+              >
+                {lines.find((l) => l.key === selected)?.noTax ? "Tax back on" : "No tax on"} {lines.find((l) => l.key === selected)?.description}
+              </button>
+            )}
+            {(noTaxAll || lines.some((l) => l.noTax)) && (
+              <button
+                className="reg-key reg-warn"
+                onClick={() => {
+                  setNoTaxAll(false);
+                  setLines((ls) => ls.map((l) => ({ ...l, noTax: false })));
+                  close();
+                  note("Tax is back on this sale.");
+                }}
+              >
+                Charge tax again
+              </button>
+            )}
+          </div>
+          {!lines.some((l) => l.key === selected) && lines.length > 0 && <p className="reg-fine">For one item only, tap its line first.</p>}
+          {!isOwner && <p className="reg-fine">Taking the tax off takes the manager PIN when the sale is finished.</p>}
         </Modal>
       )}
 
+      {dialog?.kind === "newitem" && (
+        <NewItem
+          code={dialog.code}
+          departments={boot.departments}
+          isOwner={isOwner}
+          startCents={entryCents}
+          onClose={close}
+          onAdded={(i) => {
+            close();
+            ringItem(i);
+            note(`${i.description} is in the price book now, and on the sale.`);
+          }}
+        />
+      )}
+
+      {dialog?.kind === "till" && <Till till={till} onChange={changeTill} rates={boot.rates} inclusive={boot.inclusive} isOwner={isOwner} onClose={close} />}
+
       {dialog?.kind === "pin" && (
         <Pin
-          title={dialog.why === "void" ? `Void receipt ${dialog.row?.number}` : dialog.why === "return" ? "A return takes a manager" : `More than ${CLERK_DISCOUNT_PCT}% off takes a manager`}
+          title={
+            dialog.why === "void"
+              ? `Void receipt ${dialog.row?.number}`
+              : dialog.why === "return"
+                ? "A return takes a manager"
+                : dialog.why === "notax"
+                  ? "Taking the tax off takes a manager"
+                  : `More than ${CLERK_DISCOUNT_PCT}% off takes a manager`
+          }
           onClose={close}
           onPin={(pin) => {
             if (dialog.why === "void" && dialog.row) return void voidSale(dialog.row, pin);
@@ -1515,6 +1682,7 @@ function EndShift({
             ["EBT", fmt(report.tenders.ebt)],
             ["Discounts", fmt(report.discountCents)],
             ["Returns", `${report.refunds} · ${fmt(report.refundCents)}`],
+            ["No tax", `${report.noTaxSales} · ${fmt(report.noTaxCents)}`],
             ["Voids", `${report.voids} · ${fmt(report.voidCents)}`],
             ["No sales", String(report.noSales)],
           ] as const
@@ -1646,6 +1814,280 @@ function EndShift({
   );
 }
 
+const JOURNAL_KINDS: [JournalQuery["kind"], string][] = [
+  ["all", "All"],
+  ["returns", "Returns"],
+  ["discounts", "Discounted"],
+  ["voids", "Voids"],
+];
+
+/**
+ * The journal: receipts for a day, or one found by its number.
+ *
+ * Any day, because that is how a return arrives — "I bought it Tuesday" —
+ * and because the three things an owner goes looking for afterwards are
+ * here as one tap each: what was returned, what was discounted, what was
+ * voided.
+ */
+function Receipts({
+  today,
+  query,
+  stamp,
+  onQuery,
+  onClose,
+  onPrint,
+  onReturn,
+  onVoid,
+}: {
+  today: string;
+  query: JournalQuery;
+  stamp: number;
+  onQuery: (q: JournalQuery) => void;
+  onClose: () => void;
+  onPrint: (r: JournalRow) => void;
+  onReturn: (r: JournalRow) => void;
+  onVoid: (r: JournalRow) => void;
+}) {
+  const [rows, setRows] = useState<JournalRow[] | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    void (async () => {
+      const params = new URLSearchParams({ date: query.date, kind: query.kind, number: query.number });
+      const r = await api<{ rows: JournalRow[] }>(`/api/register/sales?${params.toString()}`);
+      // An answer to a question that has since changed is not shown.
+      if (stale) return;
+      if (r.ok) {
+        setRows(r.body.rows);
+        setWhy(null);
+      } else setWhy(r.why);
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [query.date, query.kind, query.number, stamp]);
+
+  const title = query.date === today ? "Today's receipts" : query.date ? `Receipts for ${query.date}` : "Receipts, every day";
+  return (
+    <Modal title={title} onClose={onClose} wide>
+      <div className="reg-jfind">
+        <label>
+          <span>Day</span>
+          <input type="date" className="reg-text" value={query.date} max={today} onChange={(e) => onQuery({ ...query, date: e.target.value })} aria-label="Which day" />
+        </label>
+        <label>
+          <span>Receipt no.</span>
+          <input
+            className="reg-text"
+            inputMode="numeric"
+            value={query.number}
+            placeholder="any"
+            onChange={(e) => onQuery({ ...query, number: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+            aria-label="Receipt number"
+          />
+        </label>
+        {query.date !== today && (
+          <button className="reg-key" onClick={() => onQuery({ ...query, date: today })}>
+            Today
+          </button>
+        )}
+        {query.date !== "" && (
+          <button className="reg-key" onClick={() => onQuery({ ...query, date: "" })}>
+            Every day
+          </button>
+        )}
+      </div>
+      <div className="reg-tabs" role="tablist">
+        {JOURNAL_KINDS.map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={query.kind === k} className={`reg-tab${query.kind === k ? " on" : ""}`} onClick={() => onQuery({ ...query, kind: k })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {why && <p className="reg-bad">{why}</p>}
+      <ul className="reg-receipts">
+        {rows === null && !why && <li className="reg-empty">Looking…</li>}
+        {rows?.length === 0 && <li className="reg-empty">{query.kind === "all" && !query.number ? "Nothing was rung." : "No receipt like that."}</li>}
+        {rows?.map((r) => (
+          <li key={r.id} className={r.status !== "DONE" ? "void" : ""}>
+            <span className="reg-rno">#{r.number}</span>
+            <span className="reg-rwhat">
+              {r.lines.map((l) => `${l.refund ? "↩ " : ""}${l.qty !== 1 ? `${l.qty} × ` : ""}${l.description}`).join(", ")}
+              <em>
+                {query.date ? "" : `${r.date} · `}
+                {timeOf(r.createdAt)} · {r.cashier} · {r.tenders.map((t) => t.kind).join(" + ") || "no tender"}
+                {r.discount > 0 ? ` · ${fmt(toCents(r.discount))} off` : ""}
+              </em>
+            </span>
+            <span className="reg-ramt">{fmt(toCents(r.total))}</span>
+            <span className="reg-racts">
+              <button className="reg-key" onClick={() => onPrint(r)}>
+                Reprint
+              </button>
+              {r.status === "DONE" ? (
+                <>
+                  <button className="reg-key" onClick={() => onReturn(r)}>
+                    Return
+                  </button>
+                  <button className="reg-key reg-warn" onClick={() => onVoid(r)}>
+                    Void
+                  </button>
+                </>
+              ) : (
+                <span className="reg-voided">void</span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rows !== null && rows.length >= 200 && <p className="reg-fine">Showing the newest 200. Pick a day or a receipt number to narrow it.</p>}
+    </Modal>
+  );
+}
+
+/**
+ * Something the scanner did not know: give it a name, a price and a
+ * department, and it scans from now on. An owner's login or the manager
+ * PIN — checked on the server; the box here is only where it is typed.
+ */
+function NewItem({
+  code,
+  departments,
+  isOwner,
+  startCents,
+  onClose,
+  onAdded,
+}: {
+  code: string;
+  departments: Dept[];
+  isOwner: boolean;
+  startCents: number;
+  onClose: () => void;
+  onAdded: (i: Item) => void;
+}) {
+  const [name, setName] = useState("");
+  // A price already typed on the till is very likely this item's.
+  const [digits, setDigits] = useState(startCents > 0 ? String(startCents) : "");
+  const [departmentId, setDepartmentId] = useState("");
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  const cents = padCents(digits);
+  // A paidout is not something a product is filed under.
+  const sellable = departments.filter((d) => !d.negative);
+  const ready = name.trim() !== "" && cents > 0 && departmentId !== "" && (isOwner || pin !== "");
+
+  async function add() {
+    setBusy(true);
+    setWhy(null);
+    const r = await api<{ item: Item }>("/api/register/items/new", send("POST", { code, description: name.trim(), priceCents: cents, departmentId, ...(isOwner ? {} : { pin }) }));
+    setBusy(false);
+    if (!r.ok) return setWhy(r.why);
+    onAdded(r.body.item);
+  }
+
+  return (
+    <Modal title="Add to the price book" onClose={onClose}>
+      <p>
+        Barcode <strong>{code}</strong>. Once it is added it scans at this price on every till.
+      </p>
+      <input className="reg-text" autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="What is it? As it should print on a receipt" aria-label="Item name" />
+      <select className="reg-text" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} aria-label="Department">
+        <option value="">Which department?</option>
+        {sellable.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.code ? `${d.code} · ` : ""}
+            {d.name}
+          </option>
+        ))}
+      </select>
+      <MoneyPad digits={digits} onDigits={setDigits} />
+      {!isOwner && (
+        <input className="reg-pin" type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="Manager PIN" aria-label="Manager PIN" />
+      )}
+      {why && <p className="reg-bad">{why}</p>}
+      <div className="reg-cardacts">
+        <button className="reg-key reg-go" disabled={!ready || busy} onClick={() => void add()}>
+          {busy ? "Adding…" : `Add at ${fmt(cents)} and ring it`}
+        </button>
+        <button className="reg-key" onClick={onClose}>
+          Not now
+        </button>
+      </div>
+      {!isOwner && <p className="reg-fine">Adding to the price book takes the manager PIN. Without it, close this and ring the item under its department.</p>}
+    </Modal>
+  );
+}
+
+/**
+ * How this till is set up, and the tax it charges.
+ *
+ * The two switches are this device's own. The tax is the store's, shown
+ * because "what tax is this thing charging" gets asked at the counter —
+ * and changed in the back office, not here.
+ */
+function Till({
+  till,
+  onChange,
+  rates,
+  inclusive,
+  isOwner,
+  onClose,
+}: {
+  till: TillSettings;
+  onChange: (t: TillSettings) => void;
+  rates: Rates;
+  inclusive: boolean;
+  isOwner: boolean;
+  onClose: () => void;
+}) {
+  const pct = (n: number) => `${Number(n.toFixed(3))}%`;
+  return (
+    <Modal title="This till" onClose={onClose}>
+      <div className="reg-switches">
+        <button className={`reg-key reg-switch${till.autoPrint ? " on" : ""}`} role="switch" aria-checked={till.autoPrint} onClick={() => onChange({ ...till, autoPrint: !till.autoPrint })}>
+          <span>
+            Print every receipt
+            <em>{till.autoPrint ? "A receipt prints after each sale." : "A receipt prints only when Print receipt is pressed."}</em>
+          </span>
+          <b>{till.autoPrint ? "On" : "Off"}</b>
+        </button>
+        <button className={`reg-key reg-switch${!till.hidePad ? " on" : ""}`} role="switch" aria-checked={!till.hidePad} onClick={() => onChange({ ...till, hidePad: !till.hidePad })}>
+          <span>
+            Number pad on the screen
+            <em>{till.hidePad ? "Off: type a price on the keyboard and press Enter, then tap its department." : "Prices are tapped on the screen."}</em>
+          </span>
+          <b>{till.hidePad ? "Off" : "On"}</b>
+        </button>
+      </div>
+      <p className="reg-fine">These two are kept on this device only. Another till keeps its own.</p>
+
+      <h3>Sales tax</h3>
+      <table className="reg-table">
+        <tbody>
+          <tr>
+            <td>Standard — most things</td>
+            <td>{pct(rates.standard)}</td>
+          </tr>
+          <tr>
+            <td>Grocery food</td>
+            <td>{pct(rates.food)}</td>
+          </tr>
+          <tr>
+            <td>Fuel, lottery and exempt departments</td>
+            <td>none</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="reg-fine">
+        {inclusive ? "Shelf prices here already include the tax; it is reported, not added." : "Tax is added at the till, worked out once per sale."}{" "}
+        {isOwner ? "The rates, and what each department is taxed as, are set in the back office under Setup." : "The owner sets these in the back office."}
+      </p>
+    </Modal>
+  );
+}
+
 function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
   return (
     <div className="reg-receipt" aria-hidden="true">
@@ -1669,6 +2111,7 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
                 {l.qty !== 1 ? `${l.qty} × ` : ""}
                 {l.description}
                 {l.discountCents > 0 ? ` (${fmt(l.discountCents)} off)` : ""}
+                {l.noTax ? " (no tax)" : ""}
               </td>
               <td>{fmt(l.cents)}</td>
             </tr>
@@ -1687,6 +2130,12 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
             <td>Tax</td>
             <td>{fmt(r.taxCents)}</td>
           </tr>
+          {r.lines.some((l) => l.noTax) && (
+            <tr>
+              <td>Tax exempt sale</td>
+              <td />
+            </tr>
+          )}
           <tr className="sum">
             <td>Total</td>
             <td>{fmt(r.totalCents)}</td>
@@ -1732,6 +2181,7 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {row("Tax", fmt(r.taxCents))}
           {row("Discounts", fmt(r.discountCents))}
           {row("Returns", `${r.refunds} · ${fmt(r.refundCents)}`)}
+          {row("No tax", `${r.noTaxSales} · ${fmt(r.noTaxCents)}`)}
           {row("Voids", `${r.voids} · ${fmt(r.voidCents)}`)}
           {row("No sales", String(r.noSales))}
           {r.departments.map((d) => row(`${d.code ? d.code + " " : ""}${d.name}`, fmt(d.cents)))}

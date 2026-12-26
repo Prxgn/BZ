@@ -129,6 +129,19 @@ built). The PIN box in the UI is only how the answer gets typed. A discount
 sent by the browser is clamped to its line; the shift a sale belongs to is
 looked up from the cashier's own open `RegisterShift`, never sent.
 
+Tax taken off a sale for an exempt customer is the third thing that takes
+a manager. The till sends `noTax` on a line — a flag beside the
+department's class, never a class of its own — and `saveSale` keeps it
+only where it takes tax off. Nothing extra is stored: the line is saved as
+it was taxed (`EXEMPT`) and `taxWasWaived` tells it from lottery by what
+its department is taxed as. Refused where shelf prices include the tax.
+
+`/api/register/items/new` adds a barcode the price book did not have —
+an owner's login or the manager PIN, checked in `addItem` — and refuses
+one already on file, so it is not a second way to change a price. How a
+till is set up (print every receipt, number pad off) lives in that
+device's localStorage, not on the store.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

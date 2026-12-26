@@ -16,7 +16,10 @@ import {
   lineDiscountCents,
   needsManager,
   settle,
+  taxWasWaived,
+  taxedAs,
   tenderProblem,
+  waivesTax,
   toCents,
   toDollars,
   type CartLine,
@@ -196,11 +199,113 @@ export async function updateItem(storeId: string, itemId: string, change: { quic
   return shapeItem(fresh, dept);
 }
 
+export type AddItemResult =
+  | { ok: true; item: ReturnType<typeof shapeItem> }
+  | { ok: false; status: number; error: string; needsPin?: boolean };
+
+/**
+ * Put something the scanner did not know into the price book, from the
+ * till, so the next one scans.
+ *
+ * Without this a new product is rung by hand under its department for
+ * weeks, because the person who could add it is never at the counter when
+ * it is scanned. But a barcode and a price together are the shelf price
+ * from then on — a clerk who could add a carton at a dollar would have
+ * made every later scan of it ring a dollar. So it takes an owner's login
+ * or the manager PIN, checked here, and it never touches a barcode the
+ * price book already has: changing a price is updateItem's, and an
+ * owner's.
+ */
+export async function addItem(storeId: string, who: Who, body: Record<string, unknown> | null): Promise<AddItemResult> {
+  const bad = (error: string, status = 400): AddItemResult => ({ ok: false, status, error });
+  const code = String(body?.code ?? "").replace(/\s/g, "");
+  if (!gtin(code)) return bad("That isn't a barcode.");
+  const description = typeof body?.description === "string" ? body.description.trim().slice(0, 80) : "";
+  if (!description) return bad("Give it a name, the way it should print on a receipt.");
+  const cents = Math.round(Number(body?.priceCents));
+  if (!Number.isFinite(cents) || cents <= 0 || cents > MAX_UNIT_CENTS) return bad("Give it a price.");
+
+  // The department has to be this store's own, and one still in use.
+  const departmentId = typeof body?.departmentId === "string" ? body.departmentId : "";
+  const dept = departmentId ? await prisma.department.findFirst({ where: { id: departmentId, storeId, active: true } }) : null;
+  if (!dept) return bad("Pick the department it belongs to.", 404);
+
+  // Already there under any spelling of the barcode, switched off or not.
+  const key = gtin(code);
+  const mine = await prisma.item.findMany({ where: { storeId }, select: { upc: true, active: true } });
+  const there = mine.find((i) => gtin(i.upc) === key);
+  if (there) return bad(there.active ? "That barcode is already in the price book." : "That barcode is in the price book but switched off. Switch it back on in the back office.", 409);
+
+  if (who.role !== "OWNER") {
+    const pin = await checkManagerPin(storeId, body?.pin);
+    if (!pin.ok) return { ok: false, status: pin.status, error: `Adding to the price book takes a manager. ${pin.error}`, needsPin: true };
+  }
+
+  try {
+    const item = await prisma.$transaction(async (tx) => {
+      const made = await tx.item.create({
+        // Stored as scanned: what somebody reads back should be what the
+        // packet says. The canonical form is for matching only.
+        data: { storeId, upc: code, description, departmentId: dept.id, retailPrice: toDollars(cents) },
+        select: ITEM,
+      });
+      // The first price is a price change too: "since when has this been
+      // $3.99, and who said so" starts here.
+      await tx.priceChange.create({
+        data: { storeId, itemId: made.id, oldPrice: null, newPrice: toDollars(cents), reason: "register", effectiveOn: new Date().toISOString().slice(0, 10) },
+      });
+      return made;
+    });
+    return { ok: true, item: shapeItem(item, dept) };
+  } catch {
+    // Two tills adding the same barcode at once: the second loses on the
+    // store's own unique. It is in the price book now, which is the point.
+    return bad("That barcode was just added on another till. Scan it again.", 409);
+  }
+}
+
+/** Which receipts the journal is asking for. */
+export const JOURNAL_KINDS = ["all", "returns", "discounts", "voids"] as const;
+export type JournalKind = (typeof JOURNAL_KINDS)[number];
+
+/**
+ * Receipts, newest first: a day's, or one found by its number.
+ *
+ * Any day, not only today — "I bought this on Tuesday" is the usual way a
+ * return arrives. Always this store's, and never more than a screenful at
+ * a time; the filters are how a long day is searched, not scrolling.
+ */
+export async function journal(storeId: string, q: { date?: string | null; kind?: string | null; number?: string | null }) {
+  const date = typeof q.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(q.date) ? q.date : "";
+  const kind = JOURNAL_KINDS.find((k) => k === q.kind) ?? "all";
+  const n = Number.parseInt(String(q.number ?? ""), 10);
+  return prisma.registerSale.findMany({
+    where: {
+      storeId,
+      ...(date ? { date } : {}),
+      ...(Number.isInteger(n) && n > 0 ? { number: n } : {}),
+      ...(kind === "returns" ? { lines: { some: { refund: true } } } : {}),
+      ...(kind === "discounts" ? { discount: { gt: 0 } } : {}),
+      ...(kind === "voids" ? { status: "VOID" } : {}),
+    },
+    orderBy: [{ date: "desc" }, { number: "desc" }],
+    take: 200,
+    include: { lines: true, tenders: true },
+  });
+}
+
 export type SaleResult =
   | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; changeCents: number }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" };
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" };
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
+
+/** Why a sale stopped for a manager, said to the cashier. */
+const MANAGER_WHY = {
+  return: "A return takes a manager.",
+  discount: "That much off takes a manager.",
+  notax: "Taking the tax off takes a manager.",
+} as const;
 
 /**
  * Ring a sale.
@@ -271,6 +376,10 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
     const asked = Math.round(Number(l.discountCents ?? 0));
     const discountCents = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), grossCents({ qty, unitCents })) : 0;
 
+    // From the department, not from the browser: what it is taxed as and
+    // which way it goes are the store's settings, not the till's opinion.
+    const lineClass = ((dept ? asTaxClass(dept.taxClass) : null) ?? (item?.taxable === false ? "EXEMPT" : "STANDARD")) as TaxClass;
+
     lines.push({
       key: String(i),
       description: String(l.description ?? item?.description ?? dept?.name ?? "").slice(0, 80) || dept?.name || "Item",
@@ -279,15 +388,27 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
       upc: item?.upc ?? "",
       qty,
       unitCents,
-      // From the department, not from the browser: what it is taxed as and
-      // which way it goes are the store's settings, not the till's opinion.
-      taxClass: ((dept ? asTaxClass(dept.taxClass) : null) ?? (item?.taxable === false ? "EXEMPT" : "STANDARD")) as TaxClass,
+      taxClass: lineClass,
       negative: Boolean(dept?.negative),
       restricted: dept ? minAgeFor(dept.name) > 0 : false,
       discountCents,
       refund: l.refund === true,
+      /* The one thing about tax the till may say: "not on this sale". It
+         is a flag beside the department's class, not instead of it, and it
+         costs a manager below — so tobacco still cannot be rung as exempt
+         by editing the request. Kept only where it takes something off:
+         milk on a no-tax sale in a state that does not tax milk was not
+         waived, and must not be counted as if it had been. */
+      noTax: waivesTax({ taxClass: lineClass, noTax: l.noTax === true }, store.rates),
       minAge: dept ? minAgeFor(dept.name) : 0,
     });
+  }
+
+  /* Where the shelf price already has the tax in it, taking the tax off
+     would mean working a different price for one customer, and the line
+     would no longer be what the department sold. Not offered; refused. */
+  if (store.inclusive && lines.some((l) => l.noTax)) {
+    return refuse("This store's prices already include the tax, so it can't be taken off a sale here.");
   }
 
   // Taking tobacco BACK needs no ID. Selling it does.
@@ -299,13 +420,13 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
      Decided here from the lines as the server built them — the screen
      asking for a PIN is a courtesy; this is the lock. An owner's own login
      is a manager; anybody else brings the PIN. */
-  const gate = needsManager(lines);
+  const gate = needsManager(lines, store.rates);
   let approvedBy = "";
   if (gate) {
     if (who.role === "OWNER") approvedBy = who.cashier;
     else {
       const pin = await checkManagerPin(storeId, body?.pin);
-      if (!pin.ok) return { ok: false, status: pin.status, error: gate === "return" ? `A return takes a manager. ${pin.error}` : `That much off takes a manager. ${pin.error}`, needsPin: gate };
+      if (!pin.ok) return { ok: false, status: pin.status, error: `${MANAGER_WHY[gate]} ${pin.error}`, needsPin: gate };
       approvedBy = "manager PIN";
     }
   }
@@ -363,7 +484,9 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
               qty: l.qty,
               unitPrice: toDollars(l.unitCents),
               amount: toDollars(lineCents(l)),
-              taxClass: l.taxClass,
+              // What it WAS taxed as. A line rung without tax is stored
+              // exempt; its department still says what it would have been.
+              taxClass: taxedAs(l),
               discount: toDollars(lineDiscountCents(l)),
               refund: Boolean(l.refund),
             })),
@@ -452,6 +575,7 @@ export async function saveHold(storeId: string, who: Who, body: Record<string, u
       minAge: Number(l.minAge) || 0,
       discountCents: Math.max(0, Math.round(Number(l.discountCents ?? 0)) || 0),
       refund: l.refund === true,
+      noTax: l.noTax === true,
     }];
   });
   const existing = await prisma.registerHold.findUnique({ where: { id } });
@@ -484,6 +608,9 @@ export interface Summary {
   refunds: number;
   refundCents: number;
   discountCents: number;
+  /** Sales rung with the tax taken off, and what they came to. */
+  noTaxSales: number;
+  noTaxCents: number;
   subtotalCents: number;
   taxCents: number;
   totalCents: number;
@@ -496,9 +623,9 @@ export interface Summary {
 }
 export type DaySummary = Summary & { date: string };
 
-type SaleRow = { status: string; subtotal: number; tax: number; total: number; discount: number; lines: { departmentId: string | null; amount: number; refund: boolean }[]; tenders: { kind: string; amount: number }[] };
+type SaleRow = { status: string; subtotal: number; tax: number; total: number; discount: number; lines: { departmentId: string | null; amount: number; refund: boolean; taxClass: string }[]; tenders: { kind: string; amount: number }[] };
 type EventRow = { kind: string; amount: number; note: string; cashier: string; createdAt: Date };
-type DeptNamed = { id: string; name: string; code: string; sortOrder: number };
+type DeptNamed = { id: string; name: string; code: string; sortOrder: number; taxClass: string };
 
 /** The figures a register's own report prints. Voids are counted and kept
     out of every money figure. Used for a day and for a shift alike, so the
@@ -508,21 +635,31 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
   const voided = sales.filter((s) => s.status !== "DONE");
   const byDept = new Map<string, number>();
   const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0 };
+  const named = new Map(departments.map((d) => [d.id, d]));
   let refunds = 0;
   let refundCents = 0;
+  let noTaxSales = 0;
+  let noTaxCents = 0;
   for (const s of done) {
     let hadRefund = false;
+    let hadNoTax = false;
     for (const l of s.lines) {
       byDept.set(l.departmentId ?? "", (byDept.get(l.departmentId ?? "") ?? 0) + toCents(l.amount));
       if (l.refund) {
         hadRefund = true;
         refundCents += Math.abs(toCents(l.amount));
       }
+      // Counted where an owner reads it: tax taken off is tax the store
+      // answers for, and a till that waives it quietly is one to ask about.
+      if (taxWasWaived(l.taxClass, named.get(l.departmentId ?? "")?.taxClass)) {
+        hadNoTax = true;
+        noTaxCents += toCents(l.amount);
+      }
     }
     if (hadRefund) refunds++;
+    if (hadNoTax) noTaxSales++;
     for (const t of s.tenders) if (KINDS.includes(t.kind as TenderKind)) tenders[t.kind as TenderKind] += toCents(t.amount);
   }
-  const named = new Map(departments.map((d) => [d.id, d]));
   const sum = (kind: string) => events.filter((e) => e.kind === kind).reduce((t, e) => t + toCents(e.amount), 0);
   return {
     sales: done.length,
@@ -532,6 +669,8 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
     refunds,
     refundCents,
     discountCents: done.reduce((t, s) => t + toCents(s.discount), 0),
+    noTaxSales,
+    noTaxCents,
     subtotalCents: done.reduce((t, s) => t + toCents(s.subtotal), 0),
     taxCents: done.reduce((t, s) => t + toCents(s.tax), 0),
     totalCents: done.reduce((t, s) => t + toCents(s.total), 0),
