@@ -4996,6 +4996,19 @@ section("Sales tax");
   const wrong = noTax.filter((c) => STATE_TAX[c].stateRate !== 0);
   if (wrong.length === 0) ok("the five no-sales-tax states are still at 0%");
   else fail("no-tax states", `nonzero: ${wrong.join(", ")}`);
+
+  /* Grocery rates move more often than general ones, and two sat here out
+     of date: Mississippi cut groceries from 7% to 5% on 1 July 2025, and
+     Arkansas ended its 0.125% on 1 January 2026. A store there was being
+     told it owed tax it does not. */
+  eq("Mississippi taxes groceries at 5%, not the full 7%", [STATE_TAX.MS.stateRate, STATE_TAX.MS.groceryRate], [7, 5]);
+  eq("Arkansas no longer has a state tax on groceries", [STATE_TAX.AR.stateRate, STATE_TAX.AR.groceryRate], [6.5, 0]);
+  eq("so a Mississippi store's food is worked out at 5% plus its local rate", resolveRates({ taxState: "MS", stateRateOverride: null, localRate: 1, localFoodRate: null }).food, 6);
+  /* Florida's own rate is 6%. The 7% most stores there collect is the
+     county's surtax on top, which is the store's local rate — the table
+     must not swallow it, or a 6.5% county is over-collected. */
+  eq("Florida is 6% before the county's surtax, and 7% with a 1% county", [STATE_TAX.FL.stateRate, resolveRates({ taxState: "FL", stateRateOverride: null, localRate: 1, localFoodRate: null }).standard, resolveRates({ taxState: "FL", stateRateOverride: null, localRate: 0.5, localFoodRate: 0 }).standard], [6, 7, 6.5]);
+  eq("and Florida's note tells the owner where the other 1% goes", /county/i.test(STATE_TAX.FL.note ?? "") && /local rate/i.test(STATE_TAX.FL.note ?? ""), true);
 }
 
 {
