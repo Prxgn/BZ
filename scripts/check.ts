@@ -63,6 +63,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { departmentChange, marginChanged, marginPercent, marginShare, taxBadge, type DepartmentDraft } from "../lib/modules/departmentSetup";
 import {
+  PURCHASE_CASH_FOR_ALL_FROM, isSheetExtra, purchaseCashFor, purchaseCashFrom, purchasePayoutLine, withPurchaseCashFrom,
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
@@ -79,7 +80,7 @@ import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBo
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
-import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
+import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
@@ -10075,4 +10076,81 @@ section("Purchases: add a vendor in place");
   eq("the purchase form uses it, and hands it the way to fetch the list again", /<VendorPicker vendors=\{vendors\} value=\{vendorId\} onChange=\{\(id\) => set\(\{ vendorId: id \}\)\} reload=\{reloadVendors\}/.test(daily) && /const \{ rows: vendors, reload: reloadVendors \} = useCollection\("\/api\/setup\/vendors", onToast\);/.test(daily), true);
   /* The route is the shared one: every row it reads or writes is the signed-in store's. */
   eq("vendors are still the signed-in store's own", /model: "vendor"/.test(readFileSync(join(root, "app/api/setup/vendors/route.ts"), "utf8")) && /where: \{ storeId: session\.storeId/.test(readFileSync(join(root, "lib/modules/crud.ts"), "utf8")), true);
+}
+
+/* ---------------------------------------------------------
+   Purchases paid in cash, on the close-out.
+
+   A vendor paid out of the till is cash that left the drawer. It is written
+   down once, on the purchase, and the close-out reads it from there: typed
+   a second time it was a second figure that could disagree, and not typed
+   at all it left the day short by the invoice.
+
+   Three ways this goes wrong, each pinned below: counting a check as if it
+   had left the drawer, counting a store twice that keys its payouts by
+   hand, and moving a day that was closed before the app knew any of this.
+--------------------------------------------------------- */
+section("Daily: purchases paid in cash");
+
+{
+  eq("only the cash part of a day's purchases left the till", cashPaid([{ paidCash: 184.95, paidCheck: 1049.1 }, { paidCash: 0, paidCheck: 500, paidCard: 20, paidEft: 9 }, { paidCash: 15.05 }]), 200);
+  eq("and nothing that is not an amount is added", cashPaid([{ paidCash: -40 }, { paidCash: "abc" }, { paidCash: null }, {}, { paidCash: 0.1 }, { paidCash: 0.2 }]), 0.3);
+
+  const mk = (id: string, section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME", name: string, active = true) =>
+    ({ id, section, name, active, taxable: false }) as SheetLine & { name: string };
+  const sale = mk("s", "SALES", "Grocery");
+  const cash = mk("c", "MONEY_IN", "Cash");
+  const buy = mk("p", "PAYOUT", "Purchase Payout");
+  const exp = mk("e", "PAYOUT", "Expense Payout");
+
+  eq("the sheet's own line for it is the one under Paid out that says purchase", [
+    purchasePayoutLine([sale, cash, exp, buy])?.id,
+    purchasePayoutLine([mk("x", "PAYOUT", "Cash purchases")])?.id,
+    purchasePayoutLine([mk("x", "SALES", "Purchases"), mk("y", "MONEY_IN", "Purchase refund"), exp])?.id,
+    purchasePayoutLine([mk("x", "PAYOUT", "Purchase Payout", false)])?.id,
+  ], ["p", "x", undefined, undefined]);
+
+  /* The day: $1,000 sold, $815.05 in the drawer, $184.95 paid to a vendor
+     in cash. Balanced, once the vendor is counted. */
+  const typed = { s: 1000, c: 815.05 };
+  const without = daySheetTotals([sale, cash, buy, exp], typed);
+  const withIt = daySheetTotals([sale, cash, buy, exp], typed, { purchaseCash: { amount: 184.95, lineId: "p" } });
+  eq("without it the day reads short by the invoice", [without.paidOut, Math.round(without.gap * 100) / 100, without.purchaseCash], [0, -184.95, null]);
+  eq("counted, the cash is on the paid-out side and the day balances", [withIt.paidOut, withIt.bySection.PAYOUT, withIt.wentOut, withIt.balanced, withIt.purchaseCash], [184.95, 184.95, 1000, true, { amount: 184.95, added: 184.95, typed: false }]);
+
+  /* A store that has always keyed its payouts by hand. */
+  const keyed = daySheetTotals([sale, cash, buy, exp], { ...typed, p: 184.95 }, { purchaseCash: { amount: 184.95, lineId: "p" } });
+  eq("a figure typed on that line is used instead, never both", [keyed.paidOut, keyed.balanced, keyed.purchaseCash], [184.95, true, { amount: 184.95, added: 0, typed: true }]);
+  const differs = daySheetTotals([sale, cash, buy, exp], { ...typed, p: 40 }, { purchaseCash: { amount: 184.95, lineId: "p" } });
+  eq("even where the typed figure differs: somebody looked at it", [differs.paidOut, differs.purchaseCash?.added], [40, 0]);
+  const other = daySheetTotals([sale, cash, buy, exp], { ...typed, e: 30 }, { purchaseCash: { amount: 184.95, lineId: "p" } });
+  eq("a figure on another paid-out line does not switch it off", [Math.round(other.paidOut * 100) / 100, other.purchaseCash?.added], [214.95, 184.95]);
+  const noLine = daySheetTotals([sale, cash, exp], typed, { purchaseCash: { amount: 184.95 } });
+  eq("a sheet with no such line still paid the vendor", [noLine.paidOut, noLine.balanced], [184.95, true]);
+  const hidden = daySheetTotals([sale, cash, { ...buy, active: false }, exp], { ...typed, p: 999 }, { purchaseCash: { amount: 184.95, lineId: "p" } });
+  eq("an old figure on a line that was since removed does not hide it", [hidden.paidOut, hidden.purchaseCash?.typed], [184.95, false]);
+  eq("and it never touches what came in", [withIt.cameIn, withIt.sales, withIt.accountedFor], [without.cameIn, without.sales, without.accountedFor]);
+
+  /* Closed days must not move. */
+  eq("it is counted from a fixed day for a store that has said nothing", [purchaseCashFrom([]), purchaseCashFrom(["safe", "tax:2026-12-01"])], [PURCHASE_CASH_FOR_ALL_FROM, PURCHASE_CASH_FOR_ALL_FROM]);
+  eq("so a day before it is left exactly as it was", [purchaseCashFor([], "2026-12-26", 184.95, "p"), purchaseCashFor([], PURCHASE_CASH_FOR_ALL_FROM, 184.95, "p")], [null, { amount: 184.95, lineId: "p" }]);
+  eq("a store can say an earlier day, or never", [purchaseCashFrom(["buy:2026-12-20"]), purchaseCashFor(["buy:2026-12-20"], "2026-12-22", 50), purchaseCashFor(["buy:2026-12-20"], "2026-12-19", 50), purchaseCashFrom(["buy:off"]), purchaseCashFor(["buy:off"], "2027-06-01", 50)], ["2026-12-20", { amount: 50 }, null, null, null]);
+  eq("saying so replaces what was said before and leaves the rest alone", [withPurchaseCashFrom(["safe", "buy:2026-12-20", "tax:2026-12-01"], "2026-12-15"), withPurchaseCashFrom(["buy:2026-12-20"], null)], [["safe", "tax:2026-12-01", "buy:2026-12-15"], ["buy:off"]]);
+  eq("only a day or off can be stored for it", ["buy:2026-12-20", "buy:off", "buy:yesterday", "buy:", "buy:2026-12-20; drop", "tax:2026-12-01"].map(isSheetExtra), [true, true, false, false, false, true]);
+  eq("nothing bought in cash counts as nothing, not as a refusal", [purchaseCashFor(["buy:2026-12-20"], "2026-12-22", undefined), purchaseCashFor(["buy:2026-12-20"], "2026-12-22", -5), purchaseCashFor(["buy:2026-12-20"], "2026-12-22", NaN)], [{ amount: 0 }, { amount: 0 }, { amount: 0 }]);
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const route = read("app/api/daysheet/route.ts");
+  const month = read("app/api/reports/summary/route.ts");
+  const sheet = read("components/modules/DaySheet.tsx");
+  const daily = read("components/modules/DailyModule.tsx");
+  const setup = read("components/modules/DepartmentsPanel.tsx");
+  eq("the close-out reads this store's purchases for this day, and only their cash", /prisma\.purchase\.findMany\(\{ where: \{ storeId, date \}, select: \{ paidCash: true \} \}\)/.test(route) && /purchaseCash: cashPaid\(cashBought\)/.test(route), true);
+  eq("the screen counts it by the store's start day, against the sheet's own line", /purchaseCash: purchaseCashFor\(extras, date, cashBought, payoutLine\)/.test(sheet) && /const payoutLine = useMemo\(\(\) => purchasePayoutLine\(shown\)\?\.id, \[shown\]\);/.test(sheet), true);
+  /* Or a day reads one way on the close-out and another on the month. */
+  eq("and the month counts it the very same way", /purchaseCash: purchaseCashFor\(extras, date, cashBoughtByDate\.get\(date\), payoutLine\)/.test(month) && /const payoutLine = purchasePayoutLine\(sheetLines\)\?\.id;/.test(month) && /cashBoughtByDate\.set\(date, cashPaid\(purchases\.filter\(\(p\) => p\.date === date\)\)\)/.test(month), true);
+  eq("the line says where its figure came from, and shows it in the empty box", /bought!\.typed \? `Typed in\. Purchases has \$\{money\(bought!\.amount\)\} paid in cash` : "From Purchases, paid in cash"/.test(sheet) && /placeholder=\{standsIn\(l\) && !bought!\.typed \? bought!\.amount\.toFixed\(2\) : "0\.00"\}/.test(sheet), true);
+  eq("Purchases says on top how much of the day was cash", /const dayCash = useMemo\(\(\) => cashPaid\(rows\), \[rows\]\);/.test(daily) && /\{dayCash > 0 && <span className="head-cash">Cash: \{money\(dayCash\)\}<\/span>\}/.test(daily), true);
+  eq("Setup is where the start day is changed or the counting stopped", /onSave\(withPurchaseCashFrom\(extras, boughtDay\)\)/.test(setup) && /onSave\(withPurchaseCashFrom\(extras, null\)\)/.test(setup), true);
 }

@@ -6,7 +6,7 @@ import { DayPicker } from "./DayPicker";
 import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./common";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { DaySheet } from "./DaySheet";
-import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
+import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 import { RegisterFigures } from "./RegisterFigures";
@@ -340,6 +340,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
       ),
     [rows]
   );
+  const dayCash = useMemo(() => cashPaid(rows), [rows]);
 
   /* What this day's invoices have come to in each department, the one on
      screen included.
@@ -378,7 +379,13 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
         <div className="card-head">
           <h3>Purchases</h3>
           <span className="count-pill">{rows.length}</span>
-          <span className="head-total">{money(dayTotal)}</span>
+          {/* What left the till, beside what was bought: the cash is the
+              part the close-out counts as paid out, and the person closing
+              looks for it here before they look there. */}
+          <span className="head-total">
+            {dayCash > 0 && <span className="head-cash">Cash: {money(dayCash)}</span>}
+            {money(dayTotal)}
+          </span>
         </div>
         <div className="card-body tight">
           {loading ? (

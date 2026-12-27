@@ -352,6 +352,10 @@ main{
 .field-row:last-child{border-bottom:none;}
 .field-row label{font-size:13px;color:var(--ink);}
 .field-row .hint{display:block;font-size:11px;color:var(--ink-soft);margin-top:1px;}
+/* A figure this sheet did not ask for: it came from Purchases. The box
+   beside it shows the amount greyed, as a placeholder, because it is not
+   something anybody typed here. */
+.field-row .hint.cs-bought{color:var(--gold-ink);}
 .field-row input[type=number], .field-row input[type=text]{
   width:100px;
   text-align:right;
@@ -3820,6 +3824,10 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   margin-left:auto;font-family:var(--mono);font-variant-numeric:tabular-nums;
   font-size:14px;font-weight:800;color:var(--ink-strong);
 }
+/* The cash part of the day's purchases, set apart from the total it is a
+   part of: lighter, and in the colour the close-out uses for a figure that
+   came from somewhere else. */
+.card-head .head-total .head-cash{font-weight:700;color:var(--gold-ink);margin-right:14px;}
 /* The margin box. Narrower than cost and retail because it is two digits
    and a point, and right up against the per-cent sign it implies. */
 .dept-pctbox{text-align:right;}

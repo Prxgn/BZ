@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { refusal } from "@/lib/modules/refusal";
 import { isTooFarAhead } from "@/lib/lottery/dates";
+import { cashPaid } from "@/lib/modules/purchase";
 import { BILLS, COINS, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
 import { STATE_TAX, resolveRates, taxStateOr } from "@/lib/tax/rates";
@@ -80,7 +81,7 @@ async function openDay(request: Request, storeId: string) {
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store] = await Promise.all([
+  const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store, cashBought] = await Promise.all([
     sheetLinesFor(storeId),
     prisma.daySheetEntry.findMany({ where: { storeId, date } }),
     prisma.daySheet.findUnique({ where: { storeId_date: { storeId, date } } }),
@@ -105,6 +106,10 @@ async function openDay(request: Request, storeId: string) {
       where: { id: storeId },
       select: { sheetExtras: true, lotteryState: true, taxState: true, stateRateOverride: true, localRate: true, localFoodRate: true, taxIncludedInSales: true },
     }),
+    // What was paid to vendors out of the till today. Sourced, like the
+    // lottery: it was written down on the purchase, and a second box for it
+    // here is a second figure that can disagree with the first.
+    prisma.purchase.findMany({ where: { storeId, date }, select: { paidCash: true } }),
   ]);
   // A store nobody picked a tax state for is taxed where its lottery is, and
   // told so, rather than shown a tax line of nothing.
@@ -134,6 +139,7 @@ async function openDay(request: Request, storeId: string) {
       assumedState: store.taxState ? null : (STATE_TAX[taxState]?.name ?? null),
     },
     checks: checkDrawer(checkDays, date),
+    purchaseCash: cashPaid(cashBought),
     fuel,
     lottery: {
       instant: lotto?.instant ?? 0,

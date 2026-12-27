@@ -5,8 +5,10 @@ import {
   lotteryCountedHere,
   ownTaxLine,
   parseSheetExtras,
+  purchaseCashFrom,
   taxCountedFrom,
   withLotteryCounted,
+  withPurchaseCashFrom,
   withTaxFrom,
   type DaySheetSection,
 } from "@/lib/modules/daySheet";
@@ -269,6 +271,8 @@ function LineList({
 function SheetOptions({ extras, ownLine, onSave }: { extras: string[]; ownLine?: string; onSave: (next: string[]) => void }) {
   const from = taxCountedFrom(extras, Boolean(ownLine));
   const [day, setDay] = useState(from ?? todayStr());
+  const boughtFrom = purchaseCashFrom(extras);
+  const [boughtDay, setBoughtDay] = useState(boughtFrom ?? todayStr());
   const lotteryHere = lotteryCountedHere(extras);
 
   return (
@@ -302,6 +306,29 @@ function SheetOptions({ extras, ownLine, onSave }: { extras: string[]; ownLine?:
             </button>
             {from && (
               <button className="btn btn-sm btn-ghost" onClick={() => onSave(withTaxFrom(extras, null))}>
+                Stop counting
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* The same shape as sales tax, for the same reason: a day already
+            closed must not move because the app learned something new. */}
+        <div className="ds-option">
+          <strong>Purchases paid in cash</strong>
+          <p className="ds-lead">
+            {boughtFrom
+              ? `Counted as paid out on Daily from ${dayLabel(boughtFrom)} on.`
+              : "Not counted on Daily."}{" "}
+            Cash only, from Daily › Purchases. A figure typed on the Purchase Payout line is used instead.
+          </p>
+          <div className="ds-taxrow">
+            <input type="date" value={boughtDay} aria-label="Count cash purchases from this day" onChange={(e) => setBoughtDay(e.target.value)} />
+            <button className="btn btn-sm btn-gold" disabled={!boughtDay || boughtDay === boughtFrom} onClick={() => onSave(withPurchaseCashFrom(extras, boughtDay))}>
+              {boughtFrom ? "Change the start day" : "Count from this day"}
+            </button>
+            {boughtFrom && (
+              <button className="btn btn-sm btn-ghost" onClick={() => onSave(withPurchaseCashFrom(extras, null))}>
                 Stop counting
               </button>
             )}

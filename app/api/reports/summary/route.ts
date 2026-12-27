@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, lotteryCountedHere, ownTaxLine, parseSheetExtras, taxSetupFor } from "@/lib/modules/daySheet";
+import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, lotteryCountedHere, ownTaxLine, parseSheetExtras, purchaseCashFor, purchasePayoutLine, taxSetupFor } from "@/lib/modules/daySheet";
+import { cashPaid } from "@/lib/modules/purchase";
 import { sheetLinesFor } from "@/lib/modules/sheetLines";
 import { resolveRates, taxStateOr } from "@/lib/tax/rates";
 import { costPerGallonDelivered } from "@/lib/modules/fuel";
@@ -113,9 +114,16 @@ export async function GET(request: Request) {
   // A store that keeps its lottery money in a drawer of its own: the figure
   // is still the month's, but no day's over and short may include it.
   const lotteryHere = lotteryCountedHere(extras);
+  // Cash paid to vendors, by day: on the paid-out side of the day exactly
+  // as the close-out counts it, or a day would read one way there and
+  // another on the month.
+  const cashBoughtByDate = new Map<string, number>();
+  for (const date of new Set(purchases.map((p) => p.date))) cashBoughtByDate.set(date, cashPaid(purchases.filter((p) => p.date === date)));
+  const payoutLine = purchasePayoutLine(sheetLines)?.id;
   const sheetTotals = (date: string, amounts: Record<string, number>) =>
     daySheetTotals(sheetLines, amounts, {
       salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride, ownLine),
+      purchaseCash: purchaseCashFor(extras, date, cashBoughtByDate.get(date), payoutLine),
     });
   const sheetByDate = new Map(
     [...amountsByDate.entries()].map(([date, amounts]) => [
