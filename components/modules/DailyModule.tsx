@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isRouteDate, routeParam, writeRoute } from "@/lib/hashRoute";
 import { DayPicker } from "./DayPicker";
 import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./common";
@@ -11,6 +11,8 @@ import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 import { RegisterFigures } from "./RegisterFigures";
 import { VendorPicker } from "./VendorPicker";
+import { NO_DAYS, readDaysWith, type DayKind, type DaysWith } from "@/lib/modules/daysWith";
+import { addDays } from "@/lib/lottery/logic";
 
 const TABS = ["sale", "purchase", "expense", "fuel"] as const;
 
@@ -33,8 +35,43 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
   /** Bumped when the register's figures are brought onto the close-out. */
   const [filled, setFilled] = useState(0);
 
+  /* Which days on the strip have something on them, for the tab in view.
+     The window is the strip's own: a week back and two days on. */
+  const [daysWith, setDaysWith] = useState<DaysWith>(NO_DAYS);
+  const from = addDays(date, -7);
+  const to = addDays(date, 2);
+  /* Asked again whenever `look` is bumped. */
+  const [look, setLook] = useState(0);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/daily/days?from=${from}&to=${to}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        // A slower answer for a day already left must not repaint the strip.
+        if (live && body) setDaysWith(readDaysWith(body));
+      })
+      .catch(() => {
+        /* The shading is a hint. A strip that cannot fetch it is the strip
+           as it always was, and that is not worth a message. */
+      });
+    return () => {
+      live = false;
+    };
+  }, [from, to, look]);
+  /* Everything on Daily saves itself a moment after it is typed, and each
+     panel does that its own way. Rather than thread a callback through all
+     of them, the strip looks again once the typing has stopped and the
+     save has had time to land. */
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touched = useCallback(() => {
+    if (again.current) clearTimeout(again.current);
+    again.current = setTimeout(() => setLook((n) => n + 1), 2500);
+  }, []);
+  useEffect(() => () => void (again.current && clearTimeout(again.current)), []);
+  const shaded = useMemo(() => new Set(daysWith[tab as DayKind] ?? []), [daysWith, tab]);
+
   return (
-    <>
+    <div className="daily-watch" onChangeCapture={touched} onClickCapture={touched} onBlurCapture={touched}>
       <div className="module-toolbar">
         <div className="pill-tabs" style={{ marginBottom: 0 }}>
           {[
@@ -48,7 +85,7 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
             </button>
           ))}
         </div>
-        <DayPicker date={date} onChange={setDate} />
+        <DayPicker date={date} onChange={setDate} filled={shaded} />
       </div>
 
       {tab === "sale" && (
@@ -66,7 +103,7 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
         <ExpensePanel date={date} onToast={onToast} />
       )}
       {tab === "fuel" && <FuelDeliveryPanel date={date} onToast={onToast} />}
-    </>
+    </div>
   );
 }
 

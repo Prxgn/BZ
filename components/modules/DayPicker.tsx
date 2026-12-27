@@ -24,10 +24,14 @@ export function DayPicker({
   date,
   onChange,
   label = "Date",
+  filled,
 }: {
   date: string;
   onChange: (d: string) => void;
   label?: string;
+  /** The days that already have something recorded: drawn a shade darker,
+      so the day that was skipped is the one that stands out. */
+  filled?: ReadonlySet<string>;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const today = todayStr();
@@ -62,7 +66,11 @@ export function DayPicker({
             return (
               <button
                 key={d}
-                className={`dp-chip${d === date ? " on" : ""}${d === today ? " today" : ""}`}
+                className={`dp-chip${d === date ? " on" : ""}${d === today ? " today" : ""}${filled?.has(d) ? " has" : ""}`}
+                /* Said as well as shaded: a shade alone tells a screen
+                   reader, and anybody who cannot tell the two greys apart,
+                   nothing. */
+                title={filled ? (filled.has(d) ? "Something is recorded on this day" : "Nothing recorded on this day yet") : undefined}
                 onClick={() => onChange(d)}
               >
                 <span className="dp-dow">{DOW[t.getDay()]}</span>

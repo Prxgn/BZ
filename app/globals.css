@@ -1277,6 +1277,13 @@ table.data-table.searching .book-cell .book-line{flex-wrap:wrap;}
 /* Today is marked even when it is not the day being looked at — it is the
    one date on the strip that means something on its own. */
 .dp-chip.today .dp-num{color:var(--gold-ink);}
+/* Only there to hear that something on Daily was typed. It must not become
+   a box of its own: the toolbar and the panels lay out against the page. */
+.daily-watch{display:contents;}
+/* A day with something recorded on it. A shade darker than an empty one,
+   so the skipped day reads as the blank in the row. Before `.on`, which
+   must win: the day being looked at is dark whether or not it is filled. */
+.dp-chip.has{background:var(--paper-dim);border-color:var(--rule-strong);}
 .dp-chip.on{background:var(--green);border-color:var(--green);}
 .dp-chip.on .dp-dow{color:var(--gold-soft);opacity:.8;}
 .dp-chip.on .dp-num,.dp-chip.on.today .dp-num{color:#fff;}

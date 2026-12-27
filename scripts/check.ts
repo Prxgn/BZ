@@ -12,6 +12,7 @@ import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/ana
 import { SKIP_SECONDS, arrowSkip, seekTarget, type ArrowContext } from "../lib/demo/skip";
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
 import { MAX_VENDOR_NAME, cleanVendorName, vendorNamed } from "../lib/modules/vendors";
+import { MAX_DAY_WINDOW, dayWindow, daysOf, isIsoDay, readDaysWith } from "../lib/modules/daysWith";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
@@ -10153,4 +10154,48 @@ section("Daily: purchases paid in cash");
   eq("the line says where its figure came from, and shows it in the empty box", /bought!\.typed \? `Typed in\. Purchases has \$\{money\(bought!\.amount\)\} paid in cash` : "From Purchases, paid in cash"/.test(sheet) && /placeholder=\{standsIn\(l\) && !bought!\.typed \? bought!\.amount\.toFixed\(2\) : "0\.00"\}/.test(sheet), true);
   eq("Purchases says on top how much of the day was cash", /const dayCash = useMemo\(\(\) => cashPaid\(rows\), \[rows\]\);/.test(daily) && /\{dayCash > 0 && <span className="head-cash">Cash: \{money\(dayCash\)\}<\/span>\}/.test(daily), true);
   eq("Setup is where the start day is changed or the counting stopped", /onSave\(withPurchaseCashFrom\(extras, boughtDay\)\)/.test(setup) && /onSave\(withPurchaseCashFrom\(extras, null\)\)/.test(setup), true);
+}
+
+/* ---------------------------------------------------------
+   The strip of days shades the ones that have something on them.
+
+   Ten identical chips said nothing about which days were done, and
+   catching up on a week meant opening each one to find the gap. The
+   shading is only dates, but the route that answers it is still a read
+   of a store's records: it names the store, and it does not answer for
+   a year at a time.
+--------------------------------------------------------- */
+section("Daily: days with something on them are shaded");
+
+{
+  eq("a day is a real calendar day, written one way", ["2026-12-26", "2024-02-29", "2026-02-29", "2026-02-30", "2026-13-01", "26-12-2026", "2026-12-26T00:00", "", null, 20261226].map(isIsoDay), [true, true, false, false, false, false, false, false, false, false]);
+  eq("a window is two real days in order", [dayWindow("2026-12-19", "2026-12-28"), dayWindow("2026-12-26", "2026-12-26"), dayWindow("2026-12-28", "2026-12-19"), dayWindow("2026-12-19", null), dayWindow("x", "2026-12-19")], [{ from: "2026-12-19", to: "2026-12-28" }, { from: "2026-12-26", to: "2026-12-26" }, null, null, null]);
+  /* One request must not be a way to read a store's whole history. */
+  eq("and no wider than two months", [dayWindow("2026-11-01", "2027-01-01") !== null, dayWindow("2026-10-31", "2027-01-01"), dayWindow("2020-01-01", "2026-12-26"), MAX_DAY_WINDOW], [true, null, null, 62]);
+  eq("each day is listed once, in order, across tables", daysOf([{ date: "2026-12-24" }, { date: "2026-12-22" }], [{ date: "2026-12-24" }, { date: "2026-12-20" }], []), ["2026-12-20", "2026-12-22", "2026-12-24"]);
+  eq("an answer is trusted no further than its shape", [readDaysWith({ sale: ["2026-12-24", "junk", 7], purchase: "2026-12-24", fuel: ["2026-12-01"] }), readDaysWith(null), readDaysWith("nope")], [{ sale: ["2026-12-24"], purchase: [], expense: [], fuel: ["2026-12-01"] }, { sale: [], purchase: [], expense: [], fuel: [] }, { sale: [], purchase: [], expense: [], fuel: [] }]);
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const route = read("app/api/daily/days/route.ts");
+  const picker = read("components/modules/DayPicker.tsx");
+  const daily = read("components/modules/DailyModule.tsx");
+  const css = read("app/globals.css");
+  const asks = route.match(/prisma\.\w+\.findMany\(\{ where: \{[^\n]*/g) ?? [];
+  eq("the route reads five tables", asks.length, 5);
+  eq("and every one of them names the signed-in store and the window", asks.filter((q) => /where: \{ storeId, date[,} ]/.test(q)).length, 5);
+  eq("the store is the session's, and nobody signed out is answered", /const storeId = session\.storeId;/.test(route) && /if \(!session\) return response;/.test(route) && !/searchParams\.get\("store/.test(route), true);
+  eq("a window that is not one is refused before anything is read", route.indexOf("if (!window) return NextResponse.json(") > 0 && route.indexOf("if (!window) return NextResponse.json(") < route.indexOf("prisma."), true);
+  /* A box somebody cleared is a zero, and a day of zeros has not been done. */
+  eq("a close-out counts once a figure is on it, not for a cleared box", /daySheetEntry\.findMany\(\{ where: \{ storeId, date, amount: \{ not: 0 \} \}/.test(route), true);
+  eq("it only ever answers with dates", (route.match(/select: \{ date: true \}/g) ?? []).length === 1 && !/include:/.test(route), true);
+  eq("a filled day is marked on the strip, and said as well as shaded", /\$\{filled\?\.has\(d\) \? " has" : ""\}/.test(picker) && /title=\{filled \? \(filled\.has\(d\) \? "Something is recorded on this day" : "Nothing recorded on this day yet"\) : undefined\}/.test(picker), true);
+  /* The day being looked at is dark whether or not it is filled. */
+  eq("the shade never hides which day is open", css.indexOf(".dp-chip.has{") > 0 && css.indexOf(".dp-chip.has{") < css.indexOf(".dp-chip.on{"), true);
+  eq("Daily shades by the tab in view", /const shaded = useMemo\(\(\) => new Set\(daysWith\[tab as DayKind\] \?\? \[\]\), \[daysWith, tab\]\);/.test(daily) && /<DayPicker date=\{date\} onChange=\{setDate\} filled=\{shaded\} \/>/.test(daily), true);
+  eq("asks for the strip's own window", /const from = addDays\(date, -7\);\s*const to = addDays\(date, 2\);/.test(daily) && /fetch\(`\/api\/daily\/days\?from=\$\{from\}&to=\$\{to\}`\)/.test(daily), true);
+  eq("and looks again once something on Daily has been typed and saved", /onChangeCapture=\{touched\} onClickCapture=\{touched\} onBlurCapture=\{touched\}/.test(daily) && /again\.current = setTimeout\(\(\) => setLook\(\(n\) => n \+ 1\), 2500\);/.test(daily) && /\}, \[from, to, look\]\);/.test(daily), true);
+  /* A slower answer for a day already left must not repaint the strip. */
+  eq("an answer that arrives late is dropped", /if \(live && body\) setDaysWith\(readDaysWith\(body\)\);/.test(daily) && /return \(\) => \{\s*live = false;\s*\};/.test(daily), true);
+  eq("the wrapper that listens is not a box of its own", /\.daily-watch\{display:contents;\}/.test(css), true);
 }
