@@ -1652,6 +1652,11 @@ table.data-table td.quiet{color:transparent;}
   grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
 }
 .field-grid .form-field{margin:0;}
+/* Adding a vendor in place: the name takes the room the list had, with its
+   two buttons beside it, and wraps under on a phone rather than pushing the
+   form sideways. */
+.vendor-add{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.vendor-add input{flex:1 1 140px;min-width:0;}
 .form-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}
 .form-field label{font-size:12px;font-weight:600;color:var(--ink);}
 /* Every other .hint in the app sits on its own line under its label.

@@ -11,6 +11,7 @@ import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
 import { SKIP_SECONDS, arrowSkip, seekTarget, type ArrowContext } from "../lib/demo/skip";
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
+import { MAX_VENDOR_NAME, cleanVendorName, vendorNamed } from "../lib/modules/vendors";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
@@ -10037,4 +10038,41 @@ section("The register: no tax, a new item, the journal, this till");
   /* A dialog squeezes its children before it scrolls. In the add-item
      form, which is long, the name box was drawn at half its height. */
   eq("a box that is typed into is not squeezed by a long dialog", /\.reg-card > \.reg-text,\.reg-card > \.reg-pin\{flex:none;\}/.test(css), true);
+}
+
+/* ---------------------------------------------------------
+   Adding a vendor from the purchase being typed.
+
+   The vendor list lives in Setup, and the moment a vendor is missing is
+   the moment somebody is halfway through that vendor's invoice. The box
+   that adds one in place must not make twins of a name already there, and
+   must leave the new vendor picked on the form it was added from.
+--------------------------------------------------------- */
+section("Purchases: add a vendor in place");
+
+{
+  eq("a typed name is stored without its ends or runs of spaces", [cleanVendorName("  Core-Mark   Midwest "), cleanVendorName("\tPepsi\n"), cleanVendorName("   "), cleanVendorName(null), cleanVendorName(42)], ["Core-Mark Midwest", "Pepsi", "", "", ""]);
+  /* A scanner types into whatever box has focus. */
+  eq("and is never longer than a label", cleanVendorName("x".repeat(500)).length, MAX_VENDOR_NAME);
+
+  const list = [{ id: "a", name: "Core-Mark" }, { id: "b", name: "Pepsi  Bottling" }, { id: "c", name: "" }, { id: "d" }];
+  eq("a name already on the list is found however it is typed", ["core-mark", "  CORE-MARK ", "pepsi bottling", "Pepsi   Bottling"].map((n) => vendorNamed(list, n)?.id), ["a", "a", "b", "b"]);
+  eq("a new name is not", ["Core Mark", "Coke", "Core-Mark 2"].map((n) => vendorNamed(list, n)), [null, null, null]);
+  /* Or an empty box would "find" the vendor somebody saved with no name. */
+  eq("and nothing typed matches nothing", ["", "   "].map((n) => vendorNamed(list, n)), [null, null]);
+
+  const root = findRoot();
+  const picker = readFileSync(join(root, "components/modules/VendorPicker.tsx"), "utf8");
+  const daily = readFileSync(join(root, "components/modules/DailyModule.tsx"), "utf8");
+  const add = picker.slice(picker.indexOf("const add = async"), picker.indexOf("if (adding)"));
+  eq("the list ends with a way to add one", /<option value=\{ADD\}>\+ Add a vendor…<\/option>/.test(picker) && /e\.target\.value === ADD \? setAdding\(true\) : onChange\(e\.target\.value\)/.test(picker), true);
+  eq("a name already there is picked, and nothing is written", add.indexOf("vendorNamed(vendors, clean)") > 0 && add.indexOf("vendorNamed(vendors, clean)") < add.indexOf("fetch(") && /if \(have\) \{\s*onChange\(String\(have\.id\)\);/.test(add), true);
+  eq("nothing typed, or a second press while it saves, adds nothing", /if \(!clean \|\| busy\) return;/.test(add) && /disabled=\{!clean \|\| busy\}/.test(picker), true);
+  eq("it is saved where Setup saves vendors, by name", /fetch\("\/api\/setup\/vendors", \{ method: "POST"/.test(add) && /body: JSON\.stringify\(\{ name: clean, active: true \}\)/.test(add), true);
+  /* A pick the list does not hold yet shows as blank. */
+  eq("the new vendor is picked only once the list holds it", add.indexOf("await reload();") > 0 && add.indexOf("await reload();") < add.indexOf("onChange(body.row.id)"), true);
+  eq("a save that failed picks nothing and says so", /if \(!res\.ok \|\| !body\?\.row\?\.id\) return onToast\(/.test(add) && /catch \{\s*onToast\(/.test(add), true);
+  eq("the purchase form uses it, and hands it the way to fetch the list again", /<VendorPicker vendors=\{vendors\} value=\{vendorId\} onChange=\{\(id\) => set\(\{ vendorId: id \}\)\} reload=\{reloadVendors\}/.test(daily) && /const \{ rows: vendors, reload: reloadVendors \} = useCollection\("\/api\/setup\/vendors", onToast\);/.test(daily), true);
+  /* The route is the shared one: every row it reads or writes is the signed-in store's. */
+  eq("vendors are still the signed-in store's own", /model: "vendor"/.test(readFileSync(join(root, "app/api/setup/vendors/route.ts"), "utf8")) && /where: \{ storeId: session\.storeId/.test(readFileSync(join(root, "lib/modules/crud.ts"), "utf8")), true);
 }

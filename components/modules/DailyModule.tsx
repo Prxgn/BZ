@@ -10,6 +10,7 @@ import { marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } fr
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 import { RegisterFigures } from "./RegisterFigures";
+import { VendorPicker } from "./VendorPicker";
 
 const TABS = ["sale", "purchase", "expense", "fuel"] as const;
 
@@ -203,7 +204,7 @@ function purchaseForm(r: Row): PurchaseForm {
 
 function Purchases({ date, onToast }: { date: string; onToast: (m: string) => void }) {
   const { rows, loading, remove, reload } = useCollection(`/api/daily/purchases?date=${date}`, onToast);
-  const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
+  const { rows: vendors, reload: reloadVendors } = useCollection("/api/setup/vendors", onToast);
   const { rows: allDepartments } = useCollection("/api/setup/departments", onToast);
   /* The same order as the close-out and Setup, which is the register's own.
      An invoice is coded against the chart the terminal report prints, and
@@ -422,14 +423,7 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
           <div className="field-grid">
             <div className="form-field">
               <label>Vendor</label>
-              <select value={vendorId} onChange={(e) => set({ vendorId: e.target.value })}>
-                <option value="">—</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {String(v.name)}
-                  </option>
-                ))}
-              </select>
+              <VendorPicker vendors={vendors} value={vendorId} onChange={(id) => set({ vendorId: id })} reload={reloadVendors} onToast={onToast} />
             </div>
             <div className="form-field">
               <label>Invoice #</label>
