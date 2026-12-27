@@ -34,7 +34,7 @@ import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
-import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { TOP_ITEMS, addDay, compareReports, daysIn, pctChange, previousRange, rangeProblem, safeZone, shapeReport, yearBefore, type ReportInput } from "../lib/register/reportShape";
 import { MAX_LEVELS, MAX_LEVEL_CENTS, MAX_LEVEL_ITEMS, atLevel, levelCents, levelCentsOf, levelItemProblem, levelNameOf, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "../lib/register/levels";
 import { MAX_TAG_CENTS, NO_TAGS, feeProblem, linkProblem, tagAlongCents, tagCentsOf, tagName, withTagAlongs, type TagCandidate, type TagItem, type TagLine, type TagLinks } from "../lib/register/tagalong";
 import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
@@ -11127,4 +11127,52 @@ section("The register: price levels in the sales report");
   eq("what the level took off is shelf less sold, times how many", /SUM\(l\."qty" \* \(l\."shelfPrice" - l\."unitPrice"\)\)/.test(q), true);
   eq("the answer reaches the report", /\n    levels,\n  \}\);/.test(report), true);
   eq("the section is drawn only where there is something in it", /\{r\.levels\.length > 0 && \(\s*<section className="reg-repcard reg-replevels">/.test(screen), true);
+}
+
+/* ---------------------------------------------------------
+   The register: one stretch of days beside another.
+
+   "Is December better than last December" is the question a report is
+   opened for. The danger in answering it is a confident wrong figure: a
+   percentage measured from nothing, or a nought for something that sold.
+--------------------------------------------------------- */
+section("The register: comparing two periods");
+
+{
+  eq("a year ago is the same days, a year back", [yearBefore("2026-12-01", "2026-12-26"), yearBefore("2027-01-01", "2027-01-01")], [{ from: "2025-12-01", to: "2025-12-26" }, { from: "2026-01-01", to: "2026-01-01" }]);
+  /* 2028 is a leap year and 2027 is not. Left alone, JavaScript reads 29 February 2027 as 1 March. */
+  eq("29 February has no day a year back, so it is the 28th", [yearBefore("2028-02-29", "2028-02-29"), yearBefore("2028-02-01", "2028-02-29").to, yearBefore("2029-02-28", "2029-02-28").to], [{ from: "2027-02-28", to: "2027-02-28" }, "2027-02-28", "2028-02-28"]);
+  eq("a change is in percent, to one decimal", [pctChange(150, 100), pctChange(50, 100), pctChange(100, 300), pctChange(0, 100)], [50, -50, -66.7, -100]);
+  eq("and against nothing there is none", [pctChange(100, 0), pctChange(0, 0), pctChange(100, -5)], [null, null, null]);
+
+  const base = { inclusive: false, cashiers: [], hours: [], refundsByCashier: [], tenders: [], events: [], previous: { count: 0, subtotal: 0 } };
+  const names = [{ id: "s", name: "Soda", code: "6" }, { id: "m", name: "Milk", code: "3" }, { id: "c", name: "Candy", code: "7" }];
+  const done = (date: string, count: number, subtotal: number, discount = 0, dealDiscount = 0) => ({ date, status: "DONE", count, subtotal, tax: 0, total: subtotal, discount, dealDiscount });
+  const now = shapeReport({
+    ...base, from: "2026-12-01", to: "2026-12-02", days: [done("2026-12-01", 3, 30, 1, 0.5), done("2026-12-02", 1, 10)], deptNames: names,
+    departments: [{ departmentId: "s", amount: 25 }, { departmentId: "m", amount: 15 }],
+    items: [{ itemId: "a", description: "Cola", refund: false, qty: 6, amount: 40 }],
+  });
+  const then = shapeReport({
+    ...base, from: "2025-12-01", to: "2025-12-02", days: [done("2025-12-01", 2, 20)], deptNames: names,
+    departments: [{ departmentId: "s", amount: 12.5 }, { departmentId: "c", amount: 7.5 }],
+    items: [{ itemId: "a", description: "Cola", refund: false, qty: 3, amount: 20 }],
+  });
+  const both = compareReports(now, then);
+  eq("the totals are side by side, with the change",
+     both.totals.map((t) => [t.label, t.now, t.then, t.money, t.changePct]),
+     [["Sales before tax", 4000, 2000, true, 100], ["Customers", 4, 2, false, 100], ["Average sale", 1000, 1000, true, 0], ["Items sold", 6, 3, false, 100], ["Deals and discounts", 150, 0, true, null], ["Returns", 0, 0, true, null]]);
+  eq("a department that sold in only one of the two is still a row",
+     both.departments.map((d) => [d.label, d.now, d.then, d.changePct]),
+     [["Soda", 2500, 1250, 100], ["Milk", 1500, 0, null], ["Candy", 0, 750, -100]]);
+  eq("where prices include the tax the first row says so", compareReports({ ...now, inclusive: true }, then).totals[0].label, "Sales");
+  /* Each report's items are its own best sellers, not everything that sold. */
+  eq("items are not compared: a best-seller list is not everything that sold", Object.keys(both).sort(), ["departments", "totals"]);
+  eq("nothing against nothing is rows of noughts, not an error", compareReports(shapeReport({ ...base, from: "2026-12-01", to: "2026-12-01", days: [], departments: [], deptNames: [], items: [] }), shapeReport({ ...base, from: "2025-12-01", to: "2025-12-01", days: [], departments: [], deptNames: [], items: [] })).totals.map((t) => t.changePct), [null, null, null, null, null, null]);
+
+  const screen = readFileSync(join(findRoot(), "components/register/SalesReports.tsx"), "utf8");
+  eq("the days compared with are as many as the report's own", /\{ from: otherFrom, to: addDay\(otherFrom, span - 1\) \}/.test(screen) && /previousRange\(range\.from, range\.to\)/.test(screen) && /yearBefore\(range\.from, range\.to\)/.test(screen), true);
+  eq("a second report is asked for only when a comparison is", /problem \|\| against === "off"\s*\? null/.test(screen) && /if \(!vFrom \|\| !vTo\) return;/.test(screen), true);
+  eq("and is shown only for the days it is said to be for", /other && versus && other\.from === versus\.from && other\.to === versus\.to \? other : null/.test(screen), true);
+  eq("the same route answers both, so the owner is asked for on both", (screen.match(/\/api\/register\/report\?/g) ?? []).length, 1);
 }

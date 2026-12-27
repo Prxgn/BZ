@@ -4560,6 +4560,11 @@ select.reg-text{appearance:auto;}
 .reg-reptiles .big i.up{color:#7fdcaa;}
 .reg-reptiles .big i.down{color:var(--r-neg);}
 .reg-repcard{background:var(--r-panel);border:1px solid var(--r-line);border-radius:12px;padding:12px 14px;min-width:0;}
+/* Compare with: the choices, a day to pick, and two columns of figures. */
+.reg-repvs .reg-repranges{margin:6px 0 8px;}
+.reg-repvsday{display:flex;flex-direction:column;gap:4px;max-width:260px;margin-bottom:8px;font-size:13px;color:var(--r-soft);}
+/* On paper: the figures if there are any, never the buttons. */
+@media print{.reg-repvs .reg-repranges,.reg-repvsday,.reg-repvs.off{display:none;}}
 .reg-repcard h3{margin:0 0 8px;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--r-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
 .reg-reprank{display:flex;gap:6px;}
 .reg-reprank .reg-tab{min-height:40px;padding:0 12px;font-size:12.5px;text-transform:none;letter-spacing:0;}

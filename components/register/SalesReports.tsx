@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { todayStr } from "@/lib/lottery/logic";
 import { fmt } from "@/lib/register/cart";
-import { MAX_REPORT_DAYS, addDay, daysIn, rangeProblem, type SalesReport } from "@/lib/register/reportShape";
+import { MAX_REPORT_DAYS, addDay, compareReports, daysIn, previousRange, rangeProblem, yearBefore, type SalesReport } from "@/lib/register/reportShape";
 import { DayBars } from "../modules/charts";
 
 // What the register sold, for an owner.
@@ -47,6 +47,25 @@ const longDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("en-
 const hourLabel = (h: number) => (h === 0 ? "12a" : h < 12 ? `${h}a` : h === 12 ? "12p" : `${h - 12}p`);
 const dollars = (n: number) => fmt(Math.round(n));
 
+/** What a report can be put beside. "other" is the same number of days
+    starting on a day the owner picks. */
+type Against = "off" | "before" | "year" | "other";
+const AGAINST: [Against, string][] = [
+  ["off", "Nothing"],
+  ["before", "The days before"],
+  ["year", "A year ago"],
+  ["other", "Other days"],
+];
+
+/** One report for a range of days, or why not. */
+async function fetchReport(from: string, to: string): Promise<{ report: SalesReport | null; error: string | null }> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const res = await fetch(`/api/register/report?from=${from}&to=${to}&tz=${encodeURIComponent(tz)}`).catch(() => null);
+  const body = res ? ((await res.json().catch(() => null)) as { report?: SalesReport; error?: string } | null) : null;
+  if (!res || !res.ok || !body?.report) return { report: null, error: body?.error ?? (res ? "That report didn't open." : "No connection.") };
+  return { report: body.report, error: null };
+}
+
 export function SalesReports({ storeName, onClose }: { storeName: string; onClose: () => void }) {
   const today = todayStr();
   const [preset, setPreset] = useState<Preset>("today");
@@ -55,6 +74,23 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
   const [why, setWhy] = useState<string | null>(null);
   const [rank, setRank] = useState<"cents" | "qty">("cents");
   const problem = rangeProblem(range.from, range.to);
+  const [against, setAgainst] = useState<Against>("off");
+  const [otherFrom, setOtherFrom] = useState("");
+  const [other, setOther] = useState<SalesReport | null>(null);
+  const [otherWhy, setOtherWhy] = useState<string | null>(null);
+  /* The days being compared with: always as many as the report's own, so
+     a percentage is days against the same count of days. */
+  const span = problem ? 0 : daysIn(range.from, range.to);
+  const versus =
+    problem || against === "off"
+      ? null
+      : against === "before"
+        ? previousRange(range.from, range.to)
+        : against === "year"
+          ? yearBefore(range.from, range.to)
+          : rangeProblem(otherFrom, otherFrom)
+            ? null
+            : { from: otherFrom, to: addDay(otherFrom, span - 1) };
 
   /* One request per range. An answer to a range that has since been
      changed is dropped — on a slow line "Last month" can arrive after
@@ -63,21 +99,34 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
     if (problem) return;
     let stale = false;
     void (async () => {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const res = await fetch(`/api/register/report?from=${range.from}&to=${range.to}&tz=${encodeURIComponent(tz)}`).catch(() => null);
-      const body = res ? ((await res.json().catch(() => null)) as { report?: SalesReport; error?: string } | null) : null;
+      const got = await fetchReport(range.from, range.to);
       if (stale) return;
-      if (!res || !res.ok || !body?.report) {
-        setReport(null);
-        return setWhy(body?.error ?? (res ? "That report didn't open." : "No connection."));
-      }
-      setWhy(null);
-      setReport(body.report);
+      setWhy(got.error);
+      setReport(got.report);
     })();
     return () => {
       stale = true;
     };
   }, [range.from, range.to, problem]);
+
+  /* The second report, only when one is asked for: it is the same
+     questions over again, and most looks at today's sales want no
+     comparison. Dropped the same way if the days change under it. */
+  const vFrom = versus?.from ?? "";
+  const vTo = versus?.to ?? "";
+  useEffect(() => {
+    if (!vFrom || !vTo) return;
+    let stale = false;
+    void (async () => {
+      const got = await fetchReport(vFrom, vTo);
+      if (stale) return;
+      setOtherWhy(got.error);
+      setOther(got.report);
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [vFrom, vTo]);
 
   const pick = (p: Preset) => {
     setPreset(p);
@@ -86,6 +135,12 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
   // The report on screen belongs to the range asked for, or it is not shown.
   const r = report && report.from === range.from && report.to === range.to && !problem ? report : null;
   const t = r?.totals;
+  // And the one beside it belongs to the days it is said to be for.
+  const o = other && versus && other.from === versus.from && other.to === versus.to ? other : null;
+  const compared = r && o ? compareReports(r, o) : null;
+  const span2 = (from: string, to: string) => (from === to ? longDay(from) : `${longDay(from)} – ${longDay(to)}`);
+  const figure = (n: number, money: boolean) => (money ? fmt(n) : String(Math.round(n * 100) / 100));
+  const change = (p: number | null) => (p === null ? "—" : `${p >= 0 ? "+" : "−"}${Math.abs(p)}%`);
   const items = r ? [...r.items].sort((a, b) => (rank === "cents" ? b.cents - a.cents : b.qty - a.qty) || a.description.localeCompare(b.description)).slice(0, 25) : [];
   const busiest = r ? r.byHour.reduce((best, h) => (h.cents > best.cents ? h : best), r.byHour[0]) : null;
   // Only the hours the store was actually ringing, with one either side.
@@ -166,6 +221,75 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
                 </span>
               ))}
             </div>
+
+            <section className={`reg-repcard reg-repvs${compared ? "" : " off"}`}>
+              <h3>Compare with</h3>
+              <div className="reg-tabs reg-repranges">
+                {AGAINST.map(([a, label]) => (
+                  <button key={a} className={`reg-tab${against === a ? " on" : ""}`} onClick={() => setAgainst(a)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {against === "other" && (
+                <label className="reg-repvsday">
+                  <span>{r.days === 1 ? "Which day" : `${r.days} days starting`}</span>
+                  <input className="reg-text" type="date" aria-label="Compare with the days starting" value={otherFrom} max={today} onChange={(e) => setOtherFrom(e.target.value)} />
+                </label>
+              )}
+              {against !== "off" &&
+                (!versus ? (
+                  <p className="reg-fine">Pick the day to compare with.</p>
+                ) : otherWhy && !o ? (
+                  <p className="reg-bad">{otherWhy}</p>
+                ) : !compared ? (
+                  <p className="reg-fine">Adding it up…</p>
+                ) : (
+                  <>
+                    <p className="reg-fine">
+                      {span2(r.from, r.to)} against {span2(versus.from, versus.to)}.
+                    </p>
+                    <div className="reg-repscroll">
+                      <table className="reg-table reg-reptable reg-repwho">
+                        <thead>
+                          <tr>
+                            <th />
+                            <th>These days</th>
+                            <th>Those days</th>
+                            <th>Change</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {compared.totals.map((c) => (
+                            <tr key={c.label}>
+                              <td>{c.label}</td>
+                              <td>{figure(c.now, c.money)}</td>
+                              <td>{figure(c.then, c.money)}</td>
+                              <td>{change(c.changePct)}</td>
+                            </tr>
+                          ))}
+                          {compared.departments.length > 0 && (
+                            <tr className="sum">
+                              <td>By department</td>
+                              <td />
+                              <td />
+                              <td />
+                            </tr>
+                          )}
+                          {compared.departments.map((c) => (
+                            <tr key={`d:${c.label}`}>
+                              <td>{c.label}</td>
+                              <td>{figure(c.now, c.money)}</td>
+                              <td>{figure(c.then, c.money)}</td>
+                              <td>{change(c.changePct)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ))}
+            </section>
 
             {r.days > 1 && (
               <section className="reg-repcard">
