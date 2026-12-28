@@ -52,6 +52,31 @@ export function previousRange(from: string, to: string): { from: string; to: str
   return { from: addDay(from, -n), to: addDay(from, -1) };
 }
 
+/** The same days a year earlier: this December against last December.
+    29 February has no day a year back, so it becomes the 28th — a day
+    short on one side rather than a range that runs into March. */
+export function yearBefore(from: string, to: string): { from: string; to: string } {
+  const back = (d: string) => {
+    const day = `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`;
+    return isDay(day) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day ? day : addDay(`${day.slice(0, 8)}01`, 27);
+  };
+  return { from: back(from), to: back(to) };
+}
+
+/** Whether two stretches of days are not all in one year. "Dec 26 against
+    Dec 26" is what a year-ago comparison read as without it: the same
+    words for two different days, a year apart. */
+export function acrossYears(a: { from: string; to: string }, b: { from: string; to: string }): boolean {
+  return new Set([a.from, a.to, b.from, b.to].map((d) => d.slice(0, 4))).size > 1;
+}
+
+/** How far one figure is from another, in percent to one decimal. Against
+    nothing there is no percentage: "up 100%" from zero is a number that
+    means nothing and reads like good news. */
+export function pctChange(now: number, then: number): number | null {
+  return then > 0 ? Math.round(((now - then) / then) * 1000) / 10 : null;
+}
+
 /** The viewer's time zone, if it is one. Sales are stamped in UTC and
     filed under the till's own day; "busiest hour" needs the hour on the
     wall, and the app keeps no zone for a store — so the browser says where
@@ -262,7 +287,7 @@ export function shapeReport(input: ReportInput): SalesReport {
       salesCents: beforeCents,
       // Against nothing there is no percentage; "up 100%" from zero is
       // a number that means nothing and reads like good news.
-      changePct: beforeCents > 0 ? Math.round(((salesCents - beforeCents) / beforeCents) * 1000) / 10 : null,
+      changePct: pctChange(salesCents, beforeCents),
     },
     byDay,
     byHour,
@@ -272,4 +297,50 @@ export function shapeReport(input: ReportInput): SalesReport {
     tenders,
     levels,
   };
+}
+
+/** One figure in two stretches of days. `money` says whether it is cents
+    or a count; `changePct` is null when there is nothing to measure from. */
+export interface ComparedRow {
+  label: string;
+  now: number;
+  then: number;
+  money: boolean;
+  changePct: number | null;
+}
+
+/**
+ * Two reports side by side: this month against last, this December
+ * against the one before.
+ *
+ * Only what both reports carry **whole** is compared — the totals and the
+ * departments. The items are each report's own best sellers, so one that
+ * sold in both but made only one list would read as having sold nothing in
+ * the other; a wrong nought is worse than no column.
+ *
+ * A department is the same department by its code and name. One that sold
+ * in only one of the two is still a row, with nothing on the other side.
+ */
+export function compareReports(now: SalesReport, then: SalesReport): { totals: ComparedRow[]; departments: ComparedRow[] } {
+  const row = (label: string, a: number, b: number, money: boolean): ComparedRow => ({ label, now: a, then: b, money, changePct: pctChange(a, b) });
+  const totals = [
+    row(now.inclusive ? "Sales" : "Sales before tax", now.totals.salesCents, then.totals.salesCents, true),
+    row("Customers", now.totals.sales, then.totals.sales, false),
+    row("Average sale", now.totals.averageCents, then.totals.averageCents, true),
+    row("Items sold", now.totals.units, then.totals.units, false),
+    row("Deals and discounts", now.totals.dealCents + now.totals.discountCents, then.totals.dealCents + then.totals.discountCents, true),
+    row("Returns", now.totals.refundCents, then.totals.refundCents, true),
+  ];
+  const key = (d: { name: string; code: string }) => `${d.code}\u0000${d.name}`;
+  const depts = new Map<string, { label: string; now: number; then: number }>();
+  for (const d of now.departments) depts.set(key(d), { label: d.name, now: d.cents, then: 0 });
+  for (const d of then.departments) {
+    const have = depts.get(key(d));
+    if (have) have.then += d.cents;
+    else depts.set(key(d), { label: d.name, now: 0, then: d.cents });
+  }
+  const departments = [...depts.values()]
+    .sort((a, b) => b.now - a.now || b.then - a.then || a.label.localeCompare(b.label))
+    .map((d) => row(d.label, d.now, d.then, true));
+  return { totals, departments };
 }
