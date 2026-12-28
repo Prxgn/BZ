@@ -10458,6 +10458,9 @@ section("Daily: purchases paid in cash");
   /* Closed days must not move. */
   eq("it is counted from a fixed day for a store that has said nothing", [purchaseCashFrom([]), purchaseCashFrom(["safe", "tax:2026-12-01"])], [PURCHASE_CASH_FOR_ALL_FROM, PURCHASE_CASH_FOR_ALL_FROM]);
   eq("so a day before it is left exactly as it was", [purchaseCashFor([], "2026-12-26", 184.95, "p"), purchaseCashFor([], PURCHASE_CASH_FOR_ALL_FROM, 184.95, "p")], [null, { amount: 184.95, lineId: "p" }]);
+  /* The day it went out. Set a day early, it would have reached back into
+     a day the stores had already closed. */
+  eq("and that day is the day it was published, not one before", [PURCHASE_CASH_FOR_ALL_FROM, purchaseCashFor([], "2026-12-27", 184.95, "p")], ["2026-12-28", null]);
   eq("a store can say an earlier day, or never", [purchaseCashFrom(["buy:2026-12-20"]), purchaseCashFor(["buy:2026-12-20"], "2026-12-22", 50), purchaseCashFor(["buy:2026-12-20"], "2026-12-19", 50), purchaseCashFrom(["buy:off"]), purchaseCashFor(["buy:off"], "2027-06-01", 50)], ["2026-12-20", { amount: 50 }, null, null, null]);
   eq("saying so replaces what was said before and leaves the rest alone", [withPurchaseCashFrom(["safe", "buy:2026-12-20", "tax:2026-12-01"], "2026-12-15"), withPurchaseCashFrom(["buy:2026-12-20"], null)], [["safe", "tax:2026-12-01", "buy:2026-12-15"], ["buy:off"]]);
   eq("only a day or off can be stored for it", ["buy:2026-12-20", "buy:off", "buy:yesterday", "buy:", "buy:2026-12-20; drop", "tax:2026-12-01"].map(isSheetExtra), [true, true, false, false, false, true]);

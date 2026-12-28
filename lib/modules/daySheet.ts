@@ -202,7 +202,7 @@ export function purchasePayoutLine<T extends { id: string; section: DaySheetSect
  * balanced, or did not, without this, and must not move because the app
  * changed. A store that wants earlier days counted says from which one.
  */
-export const PURCHASE_CASH_FOR_ALL_FROM = "2026-12-27";
+export const PURCHASE_CASH_FOR_ALL_FROM = "2026-12-28";
 
 /** The day a store's cash purchases are counted from, or null if never. */
 export function purchaseCashFrom(extras: string[]): string | null {
