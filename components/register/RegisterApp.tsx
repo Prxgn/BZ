@@ -6,16 +6,19 @@ import Link from "next/link";
 import { newRecordId } from "@/lib/recordId";
 import { todayStr } from "@/lib/lottery/logic";
 import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
+import { applyDeals, type Deal } from "@/lib/register/deals";
+import { Deals } from "./Deals";
 import {
   CLERK_DISCOUNT_PCT,
+  afterDealCents,
   ageOn,
   bornOnOrBefore,
   cartTotals,
   discountable,
   dueCents,
   fmt,
-  grossCents,
   lineCents,
+  lineDealCents,
   lineDiscountCents,
   needsManager,
   padCents,
@@ -85,6 +88,8 @@ interface Boot {
   shift: { id: string; openingCents: number; openedAt: string } | null;
   cashier: string;
   role: "OWNER" | "CLERK";
+  /** The deals switched on, for pricing the sale as it is rung. */
+  deals: Deal[];
 }
 
 type Line = CartLine & { minAge: number };
@@ -94,9 +99,11 @@ interface Receipt {
   date: string;
   at: string;
   cashier: string;
-  lines: { description: string; qty: number; cents: number; discountCents: number; noTax?: boolean }[];
+  lines: { description: string; qty: number; cents: number; discountCents: number; dealCents: number; dealName: string; noTax?: boolean }[];
   subtotalCents: number;
   discountCents: number;
+  /** What deals took off. Shown with discounts as "You saved". */
+  dealCents: number;
   taxCents: number;
   totalCents: number;
   tenders: { kind: string; cents: number }[];
@@ -112,10 +119,11 @@ interface JournalRow {
   tax: number;
   total: number;
   discount: number;
+  dealDiscount: number;
   status: string;
   cashier: string;
   createdAt: string;
-  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string }[];
+  lines: { description: string; qty: number; unitPrice: number; amount: number; discount: number; dealDiscount: number; dealName: string; refund: boolean; departmentId: string | null; itemId: string | null; upc: string; taxClass: string }[];
   tenders: { kind: string; amount: number; tendered: number }[];
 }
 
@@ -128,6 +136,7 @@ interface ShiftReport {
   refunds: number;
   refundCents: number;
   discountCents: number;
+  dealCents: number;
   noTaxSales: number;
   noTaxCents: number;
   subtotalCents: number;
@@ -157,6 +166,7 @@ type Dialog =
   | { kind: "notax" }
   | { kind: "newitem"; code: string }
   | { kind: "till" }
+  | { kind: "deals" }
   | { kind: "pin"; why: "return" | "discount" | "notax" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
@@ -221,10 +231,13 @@ function receiptOf(r: JournalRow, deptClass: Map<string, TaxClass>): Receipt {
       qty: l.qty,
       cents: toCents(l.amount),
       discountCents: toCents(l.discount),
+      dealCents: toCents(l.dealDiscount),
+      dealName: l.dealName,
       noTax: taxWasWaived(l.taxClass, l.departmentId ? deptClass.get(l.departmentId) : null),
     })),
     subtotalCents: toCents(r.subtotal),
     discountCents: toCents(r.discount),
+    dealCents: toCents(r.dealDiscount),
     taxCents: toCents(r.tax),
     totalCents: total,
     tenders: r.tenders.map((t) => ({ kind: t.kind, cents: toCents(t.tendered) })),
@@ -237,7 +250,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [bootWhy, setBootWhy] = useState<string | null>(null);
 
-  const [lines, setLines] = useState<Line[]>([]);
+  /** What has been rung, as rung. `lines`, below, is this priced against
+      the store's deals — and is what everything else reads. */
+  const [rung, setLines] = useState<Line[]>([]);
   const [tenders, setTenders] = useState<Tender[]>([]);
   /** Digits on the pad, as typed: "125" is $1.25. */
   const [entry, setEntry] = useState("");
@@ -273,6 +288,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
+
+  /* The sale, with the store's deals worked in. Derived on every change
+     rather than stored, so a deal cannot be left on a line whose quantity
+     has since dropped below what earns it. The server does the same sum
+     with its own copy of the deals and stores that. */
+  const deals = boot?.deals;
+  const lines = useMemo(() => applyDeals(rung, deals ?? [], date), [rung, deals, date]);
 
   /* The scan box keeps the focus, so a scanner — a keyboard that types a
      barcode and presses Enter — always lands in it. Found by id rather
@@ -443,7 +465,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   async function complete(paid: Tender[], pin?: string) {
     setBusy(true);
-    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; changeCents: number } }>(
+    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number } }>(
       "/api/register/sales",
       send("POST", {
         id: saleId,
@@ -461,10 +483,24 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           noTax: Boolean(l.noTax),
         })),
         tenders: paid,
+        // What this till believes the sale comes to, so a deal that
+        // changed under it is caught before the money is in the drawer.
+        expectCents: totals.totalCents,
       })
     );
     setBusy(false);
     if (!r.ok) {
+      /* The store's deals (or its tax) are not what this till was
+         pricing with. Fetch them again — the total on screen corrects
+         itself — and take nothing: what was tendered was for the old
+         total. Same sale id, so nothing is rung twice. */
+      if (r.body?.repriced) {
+        await loadBoot();
+        setTenders([]);
+        setUnsaved(null);
+        setDialog(null);
+        return note(r.why, true);
+      }
       // A return or a deep discount: the server wants a manager.
       const gate = r.body?.needsPin as "return" | "discount" | "notax" | null | undefined;
       // 403 is "that PIN is not right" (or none was given yet): ask for it.
@@ -491,9 +527,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       date,
       at: new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
       cashier: boot?.cashier ?? "",
-      lines: lines.map((l) => ({ description: l.description, qty: l.qty, cents: lineCents(l), discountCents: lineDiscountCents(l), noTax: waivesTax(l, boot?.rates) })),
+      lines: lines.map((l) => ({ description: l.description, qty: l.qty, cents: lineCents(l), discountCents: lineDiscountCents(l), dealCents: lineDealCents(l), dealName: l.dealName ?? "", noTax: waivesTax(l, boot?.rates) })),
       subtotalCents: s.subtotalCents,
       discountCents: s.discountCents,
+      dealCents: s.dealCents ?? 0,
       taxCents: s.taxCents,
       totalCents: s.totalCents,
       tenders: paid.map((t) => ({ kind: t.kind, cents: t.cents })),
@@ -614,8 +651,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         restricted: false,
         minAge: 0,
         // What was paid for it, not its shelf price: a discounted item is
-        // refunded at what the customer actually handed over.
-        discountCents: toCents(l.discount),
+        // refunded at what the customer actually handed over. What a deal
+        // took off counts the same — half of a "2 for $5" comes back at
+        // what it cost in the deal, not at the shelf price.
+        discountCents: toCents(l.discount) + toCents(l.dealDiscount),
         refund: true,
       }));
     if (back.length === 0) return note("Nothing on that receipt can be returned.", true);
@@ -700,6 +739,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <button className="reg-link" onClick={openReceipts}>
           Receipts
         </button>
+        {/* The owner's alone, and locked again at the route: a deal is a price. */}
+        {isOwner && (
+          <button className="reg-link" onClick={() => setDialog({ kind: "deals" })}>
+            Deals
+          </button>
+        )}
         <button className="reg-link" onClick={() => setDialog({ kind: "till" })}>
           This till
         </button>
@@ -777,6 +822,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                         {lineDiscountCents(l) > 0 ? `${l.qty !== 1 ? " · " : ""}${fmt(lineDiscountCents(l))} off` : ""}
                       </em>
                     )}
+                    {lineDealCents(l) > 0 && (
+                      <em className="reg-deal">
+                        {l.dealName} · −{fmt(lineDealCents(l))}
+                      </em>
+                    )}
                   </span>
                   <span className={`reg-amt${lineCents(l) < 0 ? " neg" : ""}`}>{fmt(lineCents(l))}</span>
                   {selected === l.key && (
@@ -802,8 +852,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               <span>
                 {itemCount} item{itemCount === 1 ? "" : "s"} · Subtotal
               </span>
-              <span>{fmt(totals.subtotalCents + totals.discountCents)}</span>
+              <span>{fmt(totals.subtotalCents + totals.discountCents + totals.dealCents)}</span>
             </div>
+            {totals.dealCents > 0 && (
+              <div className="reg-off">
+                <span>Deals</span>
+                <span>−{fmt(totals.dealCents)}</span>
+              </div>
+            )}
             {totals.discountCents > 0 && (
               <div className="reg-off">
                 <span>Discount</span>
@@ -1193,6 +1249,16 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         />
       )}
 
+      {dialog?.kind === "deals" && (
+        <Deals
+          onClose={() => {
+            // The till prices with the deals it was given at the start;
+            // after the owner has changed them, fetch them again.
+            close();
+            void loadBoot();
+          }}
+        />
+      )}
       {dialog?.kind === "till" && <Till till={till} onChange={changeTill} rates={boot.rates} inclusive={boot.inclusive} isOwner={isOwner} onClose={close} />}
 
       {dialog?.kind === "pin" && (
@@ -1469,17 +1535,17 @@ function Discount({
   const one = lines.find((l) => l.key === selected && discountable(l)) ?? null;
   const [scope, setScope] = useState<"sale" | "line">(one ? "line" : "sale");
   const [digits, setDigits] = useState("");
-  const base = lines.filter(discountable).reduce((s, l) => s + grossCents(l), 0);
+  const base = lines.filter(discountable).reduce((s, l) => s + afterDealCents(l), 0);
 
   const pct = (p: number) => {
     if (scope === "line" && one) {
-      const off = Math.round((grossCents(one) * p) / 100);
+      const off = Math.round((afterDealCents(one) * p) / 100);
       return onApply(lines.map((l) => (l.key === one.key ? { ...l, discountCents: off } : l)));
     }
     onApply(percentOff(lines, p));
   };
   const amount = (cents: number) => {
-    if (scope === "line" && one) return onApply(lines.map((l) => (l.key === one.key ? { ...l, discountCents: Math.min(cents, grossCents(one)) } : l)));
+    if (scope === "line" && one) return onApply(lines.map((l) => (l.key === one.key ? { ...l, discountCents: Math.min(cents, afterDealCents(one)) } : l)));
     onApply(spreadDiscount(lines, cents));
   };
   const clear = () => onApply(lines.map((l) => (scope === "line" && one ? (l.key === one.key ? { ...l, discountCents: undefined } : l) : { ...l, discountCents: undefined })));
@@ -1491,7 +1557,7 @@ function Discount({
           Whole sale · {fmt(base)}
         </button>
         <button className={`reg-tab${scope === "line" ? " on" : ""}`} disabled={!one} onClick={() => setScope("line")}>
-          {one ? `${one.description} · ${fmt(grossCents(one))}` : "Tap a line first for one item"}
+          {one ? `${one.description} · ${fmt(afterDealCents(one))}` : "Tap a line first for one item"}
         </button>
       </div>
       {/* The ones given every day, one tap each. */}
@@ -1681,6 +1747,7 @@ function EndShift({
             ["Card", fmt(report.tenders.card)],
             ["EBT", fmt(report.tenders.ebt)],
             ["Discounts", fmt(report.discountCents)],
+            ["Deals", fmt(report.dealCents)],
             ["Returns", `${report.refunds} · ${fmt(report.refundCents)}`],
             ["No tax", `${report.noTaxSales} · ${fmt(report.noTaxCents)}`],
             ["Voids", `${report.voids} · ${fmt(report.voidCents)}`],
@@ -2110,6 +2177,7 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
               <td>
                 {l.qty !== 1 ? `${l.qty} × ` : ""}
                 {l.description}
+                {l.dealCents > 0 ? ` (${l.dealName || "deal"} −${fmt(l.dealCents)})` : ""}
                 {l.discountCents > 0 ? ` (${fmt(l.discountCents)} off)` : ""}
                 {l.noTax ? " (no tax)" : ""}
               </td>
@@ -2120,10 +2188,10 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
             <td>Subtotal</td>
             <td>{fmt(r.subtotalCents)}</td>
           </tr>
-          {r.discountCents > 0 && (
+          {r.discountCents + r.dealCents > 0 && (
             <tr>
               <td>You saved</td>
-              <td>{fmt(r.discountCents)}</td>
+              <td>{fmt(r.discountCents + r.dealCents)}</td>
             </tr>
           )}
           <tr>
@@ -2180,6 +2248,7 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {row("Rang", fmt(r.totalCents), true)}
           {row("Tax", fmt(r.taxCents))}
           {row("Discounts", fmt(r.discountCents))}
+          {row("Deals", fmt(r.dealCents))}
           {row("Returns", `${r.refunds} · ${fmt(r.refundCents)}`)}
           {row("No tax", `${r.noTaxSales} · ${fmt(r.noTaxCents)}`)}
           {row("Voids", `${r.voids} · ${fmt(r.voidCents)}`)}

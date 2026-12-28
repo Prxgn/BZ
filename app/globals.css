@@ -4498,6 +4498,20 @@ select.reg-text{appearance:auto;}
    what is in it before it scrolls: the name box in a long form came out
    half its height. Things that are typed into keep theirs. */
 .reg-card > .reg-text,.reg-card > .reg-pin{flex:none;}
+/* Deals. What a deal took off a line reads as a saving, like the
+   discount row in the totals, not as small print. */
+.reg-what em.reg-deal{color:#7fdcaa;}
+.reg-deals li{grid-template-columns:minmax(0,1fr) auto auto;}
+.reg-deals li.off .reg-rwhat{opacity:.55;}
+.reg-dealsw{min-width:58px;}
+.reg-dealsw.on{border-color:var(--r-go);color:#7fdcaa;}
+.reg-dealfind li,.reg-dealitems li{grid-template-columns:minmax(0,1fr) auto;}
+/* Lists inside a form that is itself a scrolling column: each keeps a
+   height of its own, or the column squeezes them to nothing. */
+.reg-dealfind,.reg-dealitems{flex:none;max-height:210px;border:1px solid var(--r-line);border-radius:10px;padding:0 10px;}
+.reg-dealfind li:last-child,.reg-dealitems li:last-child{border-bottom:0;}
+.reg-dealsays{font-size:15.5px !important;font-weight:700;}
+.reg-newdeal{flex:none;min-height:52px;}
 
 /* A phone or a small tablet held upright: the sale on top, kept short, the
    keys underneath. */
