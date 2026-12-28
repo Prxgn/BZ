@@ -34,7 +34,7 @@ import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
-import { TOP_ITEMS, addDay, compareReports, daysIn, pctChange, previousRange, rangeProblem, safeZone, shapeReport, yearBefore, type ReportInput } from "../lib/register/reportShape";
+import { TOP_ITEMS, addDay, acrossYears, compareReports, daysIn, pctChange, previousRange, rangeProblem, safeZone, shapeReport, yearBefore, type ReportInput } from "../lib/register/reportShape";
 import { MAX_LEVELS, MAX_LEVEL_CENTS, MAX_LEVEL_ITEMS, atLevel, levelCents, levelCentsOf, levelItemProblem, levelNameOf, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "../lib/register/levels";
 import { MAX_TAG_CENTS, NO_TAGS, feeProblem, linkProblem, tagAlongCents, tagCentsOf, tagName, withTagAlongs, type TagCandidate, type TagItem, type TagLine, type TagLinks } from "../lib/register/tagalong";
 import { LOAD_KINDS, MAX_CARD_CENTS, MAX_LOAD_CENTS, MIN_LOAD_CENTS, cardCode, cardTail, giftBalanceCents, giftCentsOf, giftHistory, loadProblem, redeemProblem, unloadProblem } from "../lib/register/giftcards";
@@ -11175,4 +11175,17 @@ section("The register: comparing two periods");
   eq("a second report is asked for only when a comparison is", /problem \|\| against === "off"\s*\? null/.test(screen) && /if \(!vFrom \|\| !vTo\) return;/.test(screen), true);
   eq("and is shown only for the days it is said to be for", /other && versus && other\.from === versus\.from && other\.to === versus\.to \? other : null/.test(screen), true);
   eq("the same route answers both, so the owner is asked for on both", (screen.match(/\/api\/register\/report\?/g) ?? []).length, 1);
+  /* Two departments can share a name: the register's number is what tells
+     them apart, and folding them together would report one department
+     that sold what two did. */
+  {
+    const twin = (cents: number, code: string) => ({ ...now, departments: [{ name: "Grocery", code, cents }] });
+    eq("two departments with one name and different numbers stay two rows", compareReports(twin(500, "1"), twin(300, "2")).departments.map((d) => [d.label, d.now, d.then]), [["Grocery", 500, 0], ["Grocery", 0, 300]]);
+    eq("and the same department on both sides is one", compareReports(twin(500, "1"), twin(300, "1")).departments.map((d) => [d.label, d.now, d.then]), [["Grocery", 500, 300]]);
+  }
+  /* A printed report is read by somebody with no buttons to press. */
+  eq("printed, the choosers are left off, and so is a comparison nobody asked for", /@media print\{\.reg-repvs \.reg-repranges,\.reg-repvsday,\.reg-repvs\.off\{display:none;\}\}/.test(readFileSync(join(findRoot(), "app/globals.css"), "utf8")), true);
+  /* "Dec 26 against Dec 26" is what a year ago read as. */
+  eq("two stretches in different years are told apart by the year", [acrossYears({ from: "2026-12-26", to: "2026-12-26" }, { from: "2025-12-26", to: "2025-12-26" }), acrossYears({ from: "2026-12-20", to: "2026-12-26" }, { from: "2026-12-13", to: "2026-12-19" }), acrossYears({ from: "2026-12-28", to: "2027-01-03" }, { from: "2026-12-21", to: "2026-12-27" })], [true, false, true]);
+  eq("and the screen says the year on both sides only then", /\{span2\(r\.from, r\.to, acrossYears\(r, versus\)\)\} against \{span2\(versus\.from, versus\.to, acrossYears\(r, versus\)\)\}\./.test(readFileSync(join(findRoot(), "components/register/SalesReports.tsx"), "utf8")) && /const day = \(d: string\) => \(year \? `\$\{longDay\(d\)\}, \$\{d\.slice\(0, 4\)\}` : longDay\(d\)\);/.test(readFileSync(join(findRoot(), "components/register/SalesReports.tsx"), "utf8")), true);
 }

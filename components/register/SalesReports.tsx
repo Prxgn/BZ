@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { todayStr } from "@/lib/lottery/logic";
 import { fmt } from "@/lib/register/cart";
-import { MAX_REPORT_DAYS, addDay, compareReports, daysIn, previousRange, rangeProblem, yearBefore, type SalesReport } from "@/lib/register/reportShape";
+import { MAX_REPORT_DAYS, addDay, acrossYears, compareReports, daysIn, previousRange, rangeProblem, yearBefore, type SalesReport } from "@/lib/register/reportShape";
 import { DayBars } from "../modules/charts";
 
 // What the register sold, for an owner.
@@ -138,7 +138,11 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
   // And the one beside it belongs to the days it is said to be for.
   const o = other && versus && other.from === versus.from && other.to === versus.to ? other : null;
   const compared = r && o ? compareReports(r, o) : null;
-  const span2 = (from: string, to: string) => (from === to ? longDay(from) : `${longDay(from)} – ${longDay(to)}`);
+  // The year is said only when the two sides are not in the same one.
+  const span2 = (from: string, to: string, year = false) => {
+    const day = (d: string) => (year ? `${longDay(d)}, ${d.slice(0, 4)}` : longDay(d));
+    return from === to ? day(from) : `${day(from)} – ${day(to)}`;
+  };
   const figure = (n: number, money: boolean) => (money ? fmt(n) : String(Math.round(n * 100) / 100));
   const change = (p: number | null) => (p === null ? "—" : `${p >= 0 ? "+" : "−"}${Math.abs(p)}%`);
   const items = r ? [...r.items].sort((a, b) => (rank === "cents" ? b.cents - a.cents : b.qty - a.qty) || a.description.localeCompare(b.description)).slice(0, 25) : [];
@@ -247,7 +251,7 @@ export function SalesReports({ storeName, onClose }: { storeName: string; onClos
                 ) : (
                   <>
                     <p className="reg-fine">
-                      {span2(r.from, r.to)} against {span2(versus.from, versus.to)}.
+                      {span2(r.from, r.to, acrossYears(r, versus))} against {span2(versus.from, versus.to, acrossYears(r, versus))}.
                     </p>
                     <div className="reg-repscroll">
                       <table className="reg-table reg-reptable reg-repwho">

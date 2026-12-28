@@ -63,6 +63,13 @@ export function yearBefore(from: string, to: string): { from: string; to: string
   return { from: back(from), to: back(to) };
 }
 
+/** Whether two stretches of days are not all in one year. "Dec 26 against
+    Dec 26" is what a year-ago comparison read as without it: the same
+    words for two different days, a year apart. */
+export function acrossYears(a: { from: string; to: string }, b: { from: string; to: string }): boolean {
+  return new Set([a.from, a.to, b.from, b.to].map((d) => d.slice(0, 4))).size > 1;
+}
+
 /** How far one figure is from another, in percent to one decimal. Against
     nothing there is no percentage: "up 100%" from zero is a number that
     means nothing and reads like good news. */
