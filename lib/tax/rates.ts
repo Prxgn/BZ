@@ -46,19 +46,24 @@ export interface StateTax {
   note?: string;
 }
 
-// State general rates in effect for 2025–2026. Verified against each state's
-// published rate; see `note` where a state is mid-change or unusual.
+// State general rates, last checked against published rates in December
+// 2026: no state changed its general rate during 2026. See `note` where a
+// state is mid-change or unusual.
+//
+// The grocery rates move more often than the general ones, and are the ones
+// to re-check first: Mississippi's and Arkansas's both changed after this
+// table was first written and sat here wrong.
 export const STATE_TAX: Record<string, StateTax> = {
   AL: { name: "Alabama", stateRate: 4.0, groceryRate: 2.0, note: "Grocery rate stepped down to 2% in Sept 2025." },
   AK: { name: "Alaska", stateRate: 0.0, groceryRate: 0.0, note: "No state sales tax, but many boroughs levy their own — set your local rate." },
   AZ: { name: "Arizona", stateRate: 5.6, groceryRate: 0.0 },
-  AR: { name: "Arkansas", stateRate: 6.5, groceryRate: 0.125, note: "Groceries carry a reduced 0.125% state rate." },
+  AR: { name: "Arkansas", stateRate: 6.5, groceryRate: 0.0, note: "The 0.125% state grocery tax ended Jan 1, 2026; county and city tax on groceries still applies." },
   CA: { name: "California", stateRate: 7.25, groceryRate: 0.0, note: "Hot prepared food is taxable even though groceries are exempt." },
   CO: { name: "Colorado", stateRate: 2.9, groceryRate: 0.0, note: "Home-rule cities administer their own tax — local rate matters a lot here." },
   CT: { name: "Connecticut", stateRate: 6.35, groceryRate: 0.0, note: "Prepared meals carry an extra 1% surcharge (7.35% total)." },
   DE: { name: "Delaware", stateRate: 0.0, groceryRate: 0.0, note: "No sales tax. Gross receipts tax applies to the business instead." },
-  DC: { name: "District of Columbia", stateRate: 6.0, groceryRate: 0.0, note: "Soft drinks and prepared food are taxed at 8%+." },
-  FL: { name: "Florida", stateRate: 6.0, groceryRate: 0.0, note: "Counties add a discretionary surtax, often capped per transaction." },
+  DC: { name: "District of Columbia", stateRate: 6.0, groceryRate: 0.0, note: "Prepared food is taxed at a higher rate. The general rate is scheduled to rise to 7% on Oct 1, 2027 — confirm with OTR." },
+  FL: { name: "Florida", stateRate: 6.0, groceryRate: 0.0, note: "The state rate is 6%. Most counties add a surtax of 0.5% to 1.5% on top, so many stores collect 7% in all — enter your county's surtax as the local rate. Grocery food is exempt from the surtax too, so set the local rate on grocery food to 0." },
   GA: { name: "Georgia", stateRate: 4.0, groceryRate: 0.0, note: "Groceries are exempt from the state rate but local tax still applies." },
   HI: { name: "Hawaii", stateRate: 4.0, groceryRate: 4.0, note: "General excise tax, not a sales tax — it applies to groceries too." },
   ID: { name: "Idaho", stateRate: 6.0, groceryRate: 6.0, note: "Groceries are taxed; residents claim a credit on their return instead." },
@@ -73,7 +78,7 @@ export const STATE_TAX: Record<string, StateTax> = {
   MA: { name: "Massachusetts", stateRate: 6.25, groceryRate: 0.0 },
   MI: { name: "Michigan", stateRate: 6.0, groceryRate: 0.0 },
   MN: { name: "Minnesota", stateRate: 6.875, groceryRate: 0.0, note: "Candy and soft drinks are taxable despite the grocery exemption." },
-  MS: { name: "Mississippi", stateRate: 7.0, groceryRate: 7.0, note: "Groceries are taxed at the full state rate." },
+  MS: { name: "Mississippi", stateRate: 7.0, groceryRate: 5.0, note: "Groceries dropped from 7% to 5% on July 1, 2025. Hot deli food and alcohol stay at 7%." },
   MO: { name: "Missouri", stateRate: 4.225, groceryRate: 1.225, note: "Groceries carry a reduced 1.225% state rate." },
   MT: { name: "Montana", stateRate: 0.0, groceryRate: 0.0, note: "No general sales tax." },
   NE: { name: "Nebraska", stateRate: 5.5, groceryRate: 0.0 },
@@ -87,7 +92,7 @@ export const STATE_TAX: Record<string, StateTax> = {
   OH: { name: "Ohio", stateRate: 5.75, groceryRate: 0.0, note: "Food consumed off-premises is exempt; eat-in is taxable." },
   OK: { name: "Oklahoma", stateRate: 4.5, groceryRate: 0.0, note: "State grocery tax was removed in Aug 2024; local tax still applies." },
   OR: { name: "Oregon", stateRate: 0.0, groceryRate: 0.0, note: "No sales tax." },
-  PA: { name: "Pennsylvania", stateRate: 6.0, groceryRate: 0.0, note: "Allegheny County adds 1%, Philadelphia 2%." },
+  PA: { name: "Pennsylvania", stateRate: 6.0, groceryRate: 0.0, note: "Allegheny County adds 1%, Philadelphia 2%. Grocery food is exempt from both, so there set the local rate on grocery food to 0." },
   RI: { name: "Rhode Island", stateRate: 7.0, groceryRate: 0.0 },
   SC: { name: "South Carolina", stateRate: 6.0, groceryRate: 0.0, note: "Groceries exempt from state tax; local option taxes may apply." },
   SD: { name: "South Dakota", stateRate: 4.2, groceryRate: 4.2, note: "Rate is 4.2% through mid-2027, then reverts to 4.5%. Groceries are taxed." },
