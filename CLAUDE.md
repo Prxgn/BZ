@@ -142,6 +142,28 @@ one already on file, so it is not a second way to change a price. How a
 till is set up (print every receipt, number pad off) lives in that
 device's localStorage, not on the store.
 
+**Deals** ("2 for $5", "buy 2 get 1 free") are the owner's prices, not
+discounts. `lib/register/deals.ts` (pure, like the cart) works them out
+from what is on the sale; `applyDeals` rewrites `dealCents` on every line
+each time, so a figure sent by a browser counts for nothing. `saveSale`
+prices with the store's own deals and the sale's own day, and stores what
+a deal took off in `dealDiscount`, apart from `discount` — a deal never
+counts toward what a clerk may give. The till sends `expectCents`; if a
+deal changed under it the sale is refused (`repriced`) rather than stored
+at a total nobody was charged. `/api/register/deals` asks for the owner
+on every verb, and one item cannot be on two running deals.
+
+**Sales reports** (`Reports`, owner only) read a range of days from the
+sales already on file: nothing is stored. `lib/register/report.ts` asks
+the database — every question a GROUP BY that names the store, so a
+quarter of a busy till comes back as a few rows — and
+`lib/register/reportShape.ts` (pure, like the cart) turns the answers into
+what is read: voids counted but in no money figure, returns taken back
+out of what sold, every day of the range present. The route asks for the
+owner itself; a clerk sees their own shift report and no more. The hour a
+sale was rung is worked out in the viewer's time zone, which goes through
+`safeZone` before it is anywhere near a query.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

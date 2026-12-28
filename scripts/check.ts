@@ -36,7 +36,9 @@ import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
-import { CLERK_DISCOUNT_PCT, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
+import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
+import { TOP_ITEMS, addDay, daysIn, previousRange, rangeProblem, safeZone, shapeReport, type ReportInput } from "../lib/register/reportShape";
+import { CLERK_DISCOUNT_PCT, afterDealCents, lineDealCents, ageOn, bornOnOrBefore, cartTotals, changeCents, dueCents, expectedDrawerCents, fmt, lineCents, lineDiscountCents, needsManager, padCents, parseBirthDate, percentOff, quickCash, settle, spreadDiscount, taxWasWaived, taxedAs, tenderProblem, toCents, toDollars, waivesTax, type CartLine } from "../lib/register/cart";
 import { APPLY_COMMAND, missingMigrations, readinessMessage } from "../lib/db/ready";
 import { clerkMayEditTask, taskScope, threadScope } from "../lib/inbox/access";
 import { decodeFile, safeDisposition, MAX_FILE_BYTES } from "../lib/inbox/files";
@@ -9680,7 +9682,7 @@ section("The register");
   eq("tax inside the price is backed out for the report", inc.taxCents, 60);
   eq("and not charged a second time", inc.totalCents, 1060);
   eq("a refund takes its tax back with it", cartTotals([L({ unitCents: 1000 }), L({ unitCents: 400, negative: true })], PA, false).taxCents, 36);
-  eq("an empty sale comes to nothing", cartTotals([], PA, false), { subtotalCents: 0, taxCents: 0, totalCents: 0, discountCents: 0 });
+  eq("an empty sale comes to nothing", cartTotals([], PA, false), { subtotalCents: 0, taxCents: 0, totalCents: 0, discountCents: 0, dealCents: 0 });
 
   /* Paying. */
   eq("twenty for $12.40 is $7.60 change", changeCents(1240, [{ kind: "cash", cents: 2000 }]), 760);
@@ -9785,7 +9787,7 @@ section("The register");
   /* A return is the line going the other way, at what was PAID for it —
      a thing bought at 20% off is not refunded at full price. */
   eq("a return gives back what was paid, discount and all", lineCents(L({ unitCents: 1000, discountCents: 200, refund: true })), -800);
-  eq("and takes its tax back with it", cartTotals([L({ unitCents: 1000, refund: true })], PA, false), { subtotalCents: -1000, taxCents: -60, totalCents: -1060, discountCents: 0 });
+  eq("and takes its tax back with it", cartTotals([L({ unitCents: 1000, refund: true })], PA, false), { subtotalCents: -1000, taxCents: -60, totalCents: -1060, discountCents: 0, dealCents: 0 });
   eq("an even exchange comes to nothing", cartTotals([L({ unitCents: 1000 }), L({ unitCents: 1000, refund: true })], PA, false).totalCents, 0);
 
   /* An amount off the whole sale is shared out so the shares add up to
@@ -9925,7 +9927,7 @@ section("The register: no tax, a new item, the journal, this till");
 
   /* ---- No tax: a customer who is exempt. ---- */
 
-  eq("a line rung without tax is not taxed", cartTotals([L({ noTax: true })], PA, false), { subtotalCents: 1000, taxCents: 0, totalCents: 1000, discountCents: 0 });
+  eq("a line rung without tax is not taxed", cartTotals([L({ noTax: true })], PA, false), { subtotalCents: 1000, taxCents: 0, totalCents: 1000, discountCents: 0, dealCents: 0 });
   eq("and the line beside it still is", cartTotals([L({ noTax: true }), L({ unitCents: 500 })], PA, false).taxCents, 30);
   eq("its price does not move, only its tax", lineCents(L({ noTax: true })), 1000);
   eq("it is taxed as exempt, whatever its department says", [taxedAs(L({ noTax: true })), taxedAs(L())], ["EXEMPT", "STANDARD"]);
@@ -10040,6 +10042,327 @@ section("The register: no tax, a new item, the journal, this till");
   /* A dialog squeezes its children before it scrolls. In the add-item
      form, which is long, the name box was drawn at half its height. */
   eq("a box that is typed into is not squeezed by a long dialog", /\.reg-card > \.reg-text,\.reg-card > \.reg-pin\{flex:none;\}/.test(css), true);
+}
+
+section("The register: deals");
+
+{
+  const L = (over: Partial<CartLine> = {}): CartLine => ({
+    key: "k", description: "x", departmentId: "d", itemId: null, upc: "", qty: 1, unitCents: 1000,
+    taxClass: "STANDARD", negative: false, restricted: false, ...over,
+  });
+  /** One thing from the price book: its id is its name here. */
+  const I = (id: string, cents: number, over: Partial<CartLine> = {}): CartLine => L({ key: id + cents + (over.key ?? ""), itemId: id, unitCents: cents, ...over });
+  const PA = { standard: 6, food: 0 };
+  const D = (over: Partial<Deal> = {}): Deal => ({
+    id: "deal", name: "", kind: "PRICE", buyQty: 2, priceCents: 500, getQty: 1, percentOff: 100, startDate: "", endDate: "", itemIds: ["a", "b"], ...over,
+  });
+  const DAY = "2026-12-26";
+  const off = (lines: CartLine[], deals: Deal[], day = DAY) => applyDeals(lines, deals, day).map((l) => l.dealCents ?? 0);
+  const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
+
+  /* ---- "2 for $5": so many for a price. ---- */
+
+  eq("two at $3 on a 2-for-$5 lose a dollar between them", sum(off([I("a", 300, { qty: 2 })], [D()])), 100);
+  eq("and the sale comes to the deal's price", cartTotals(applyDeals([I("a", 300, { qty: 2 })], [D()], DAY), PA, false), { subtotalCents: 500, taxCents: 30, totalCents: 530, discountCents: 0, dealCents: 100 });
+  eq("one alone is at its shelf price", off([I("a", 300)], [D()]), [0]);
+  eq("three is one pair and one at shelf price", sum(off([I("a", 300, { qty: 3 })], [D()])), 100);
+  eq("four is two pairs", sum(off([I("a", 300, { qty: 4 })], [D()])), 200);
+  eq("two different things on the deal make a pair", sum(off([I("a", 300), I("b", 259)], [D()])), 59);
+  /* Shared by price, in whole cents that add up to exactly the saving. */
+  const mixed = off([I("a", 399), I("b", 329)], [D({ priceCents: 600 })]);
+  eq("what comes off is shared over the pair by price, to the cent", [sum(mixed), mixed[0] > mixed[1], mixed.every(Number.isInteger)], [128, true, true]);
+  eq("the dearest make up the pairs", sum(off([I("b", 329, { qty: 3 }), I("a", 399)], [D({ priceCents: 600 })])), 128 + 58);
+  /* A deal never raises a price. Two $2 drinks on a "2 for $5" stay $4. */
+  eq("a pair that already costs less than the deal is left alone", off([I("a", 200, { qty: 2 })], [D()]), [0]);
+  eq("and one such pair does not spoil a dearer one", sum(off([I("a", 400, { qty: 2 }), I("b", 200, { qty: 2 })], [D()])), 300);
+  eq("something not on the deal is not touched", off([I("a", 300), I("zzz", 300)], [D()]), [0, 0]);
+  eq("a line with no item is not on any deal", off([L({ qty: 2, unitCents: 300 })], [D()]), [0]);
+  eq("the deal's name goes on the line", applyDeals([I("a", 300, { qty: 2 })], [D()], DAY)[0].dealName, "2 for $5.00");
+  eq("or the owner's name for it", applyDeals([I("a", 300, { qty: 2 })], [D({ name: "Soda special" })], DAY)[0].dealName, "Soda special");
+
+  /* ---- What a deal is never on. ---- */
+
+  eq("a return is not given a deal", off([I("a", 300, { qty: 2, refund: true })], [D()]), [0]);
+  eq("nor a paidout", off([I("a", 300, { qty: 2, negative: true })], [D()]), [0]);
+  eq("nor something sold by weight", off([I("a", 300, { qty: 2.5 })], [D()]), [0]);
+  eq("a return beside a sale does not count toward the sale's pair", off([I("a", 300), I("a", 300, { refund: true, key: "r" })], [D()]), [0, 0]);
+  /* The figure is written afresh every time. Whatever a line arrived
+     carrying — from a browser, or from before a quantity dropped — is
+     gone. This is what stops a deal being typed into a request. */
+  eq("a deal figure a line arrives with counts for nothing", applyDeals([I("a", 300, { dealCents: 299, dealName: "free" })], [D()], DAY).map((l) => [l.dealCents, l.dealName]), [[undefined, undefined]]);
+  eq("nor with no deals at all", applyDeals([I("a", 300, { qty: 2, dealCents: 600 })], [], DAY)[0].dealCents, undefined);
+  eq("lineDealCents is never more than the line", lineDealCents(I("a", 300, { dealCents: 999 })), 300);
+  eq("and never on a return, whatever it carries", lineDealCents(I("a", 300, { dealCents: 100, refund: true })), 0);
+
+  /* ---- When it runs. ---- */
+
+  const dated = D({ startDate: "2026-12-20", endDate: "2026-12-26" });
+  eq("not before its first day", off([I("a", 300, { qty: 2 })], [dated], "2026-12-19"), [0]);
+  eq("on its first day", sum(off([I("a", 300, { qty: 2 })], [dated], "2026-12-20")), 100);
+  eq("on its last day", sum(off([I("a", 300, { qty: 2 })], [dated], "2026-12-26")), 100);
+  eq("not the day after", off([I("a", 300, { qty: 2 })], [dated], "2026-12-27"), [0]);
+  eq("no dates is until it is switched off", dealRunsOn(D(), "2031-01-01"), true);
+
+  /* ---- "Buy 2 get 1 free": buy some, get some. ---- */
+
+  const bogo = D({ kind: "FREE", buyQty: 1, getQty: 1, percentOff: 100 });
+  eq("buy one get one free: the second is free", sum(off([I("a", 300, { qty: 2 })], [bogo])), 300);
+  eq("one alone gets nothing", off([I("a", 300)], [bogo]), [0]);
+  eq("three is one free, not two", sum(off([I("a", 300, { qty: 3 })], [bogo])), 300);
+  eq("the cheaper one is the free one", off([I("a", 500), I("b", 300)], [bogo]), [0, 300]);
+  eq("with four, the two cheapest come off", sum(off([I("a", 500, { qty: 2 }), I("b", 300, { qty: 2 })], [bogo])), 600);
+  eq("buy two get one free takes three to earn", [sum(off([I("a", 400, { qty: 2 })], [D({ kind: "FREE", buyQty: 2 })])), sum(off([I("a", 400, { qty: 3 })], [D({ kind: "FREE", buyQty: 2 })]))], [0, 400]);
+  eq("half off is half off", sum(off([I("a", 399, { qty: 2 })], [D({ kind: "FREE", buyQty: 1, percentOff: 50 })])), 200);
+
+  /* ---- With the rest of the till. ---- */
+
+  /* Tax is on what was paid. Two things taxed differently each lose
+     their own share, so the tax is right for both. */
+  const twoClasses = applyDeals([I("a", 300), I("b", 300, { taxClass: "FOOD" })], [D()], DAY);
+  eq("a deal comes off the tax too, class by class", cartTotals(twoClasses, PA, false), { subtotalCents: 500, taxCents: 15, totalCents: 515, discountCents: 0, dealCents: 100 });
+  /* A deal is the owner's price. It is not a discount the cashier gave,
+     so it is not counted against what a clerk may give — and the limit
+     is a share of the price after it. */
+  const dealt = applyDeals([I("a", 1000, { qty: 2 })], [D({ priceCents: 1000 })], DAY);
+  eq("a deal, however deep, needs no manager", needsManager(dealt, PA), null);
+  eq("a clerk's limit is a share of the price after the deal", [needsManager(dealt.map((l) => ({ ...l, discountCents: 200 })), PA), needsManager(dealt.map((l) => ({ ...l, discountCents: 201 })), PA)], [null, "discount"]);
+  eq("a discount is held to what is left after the deal", [lineDiscountCents({ ...dealt[0], discountCents: 5000 }), lineCents({ ...dealt[0], discountCents: 5000 })], [1000, 0]);
+  eq("ten percent off a sale is ten percent of the deal price", cartTotals(percentOff(dealt, 10), PA, false).discountCents, 100);
+  eq("an amount off the sale is shared over what is left", sum(spreadDiscount(dealt, 300).map((l) => lineDiscountCents(l))), 300);
+  eq("afterDealCents is the shelf price less the deal", afterDealCents(dealt[0]), 1000);
+  /* A return carries a "discount" so that what goes back is what was
+     paid. That is not a discount given, and counting it as one put every
+     returned deal on the cashier's discount total. */
+  eq("what a return carries is not a discount given", cartTotals([L({ refund: true, discountCents: 100 })], PA, false), { subtotalCents: -900, taxCents: -54, totalCents: -954, discountCents: 0, dealCents: 0 });
+  /* One thing, one deal. The server refuses a second running deal on an
+     item; if two got through anyway, the first decides and the line is
+     not discounted twice. */
+  eq("a line is priced by one deal only", sum(off([I("a", 300, { qty: 2 })], [D(), D({ id: "second", priceCents: 400 })])), 100);
+  eq("a deal that cannot be right is skipped, not run", [off([I("a", 300, { qty: 2 })], [D({ buyQty: 0 })]), off([I("a", 300, { qty: 2 })], [D({ priceCents: 0 })])], [[0], [0]]);
+
+  /* ---- What may be saved. ---- */
+
+  eq("a deal in the words on a shelf tag", [dealLabel(D()), dealLabel(bogo), dealLabel(D({ kind: "FREE", buyQty: 2, percentOff: 50 }))], ["2 for $5.00", "Buy 1 get 1 free", "Buy 2 get 1 50% off"]);
+  eq("a good deal has no problem", [dealProblem(D()), dealProblem(bogo)], [null, null]);
+  /* "24 for a cent" and "for nothing" are the same giveaway. */
+  eq("a deal priced at nothing is refused", dealProblem(D({ priceCents: 0 })) !== null, true);
+  eq("so is one on nothing", dealProblem(D({ itemIds: [] })) !== null, true);
+  eq("so is half a thing", dealProblem(D({ buyQty: 1.5 })) !== null, true);
+  eq("so is more than a case", dealProblem(D({ buyQty: 25 })) !== null, true);
+  eq("so is more than free", dealProblem(D({ kind: "FREE", percentOff: 101 })) !== null, true);
+  eq("so is one that ends before it starts", dealProblem(D({ startDate: "2027-02-01", endDate: "2027-01-01" })) !== null, true);
+  eq("so is a day that is not a day", dealProblem(D({ startDate: "tomorrow" })) !== null, true);
+
+  /* ---- The server prices it; the till is only shown it. ---- */
+
+  const srv = readFileSync(join(findRoot(), "lib/register/server.ts"), "utf8");
+  const admin = readFileSync(join(findRoot(), "lib/register/dealAdmin.ts"), "utf8");
+  const pure = readFileSync(join(findRoot(), "lib/register/deals.ts"), "utf8");
+  const route = readFileSync(join(findRoot(), "app/api/register/deals/route.ts"), "utf8");
+  const salesRoute = readFileSync(join(findRoot(), "app/api/register/sales/route.ts"), "utf8");
+  const reg = readFileSync(join(findRoot(), "components/register/RegisterApp.tsx"), "utf8");
+  const screen = readFileSync(join(findRoot(), "components/register/Deals.tsx"), "utf8");
+  const css = readFileSync(join(findRoot(), "app/globals.css"), "utf8");
+  const sale = srv.slice(srv.indexOf("export async function saveSale"), srv.indexOf("export async function logEvent"));
+  const built = sale.slice(sale.indexOf("const rung:"), sale.indexOf("const lines = applyDeals"));
+
+  eq("a sale is priced with the store's own deals, on the sale's own day", /const lines = applyDeals\(rung, deals, date\);/.test(sale) && /dealsFor\(storeId\)/.test(sale), true);
+  /* Nothing about a deal is read from the request while the lines are
+     built; the only deal figures are the ones applyDeals writes. */
+  eq("nothing about a deal is read from the browser", built.length > 500 && !/deal/i.test(built.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), true);
+  eq("deals are worked in before the manager lock is decided", sale.indexOf("const lines = applyDeals") > 0 && sale.indexOf("const lines = applyDeals") < sale.indexOf("const gate = needsManager(lines, store.rates);"), true);
+  eq("what a deal took off is stored apart from what a cashier gave",
+     /dealDiscount: toDollars\(totals\.dealCents\)/.test(sale) && /dealDiscount: toDollars\(lineDealCents\(l\)\)/.test(sale) && /discount: toDollars\(lineDiscountCents\(l\)\)/.test(sale), true);
+  /* A till holding yesterday's deals has just taken the wrong money.
+     Said before anything is stored, while the customer is at the counter. */
+  const priceCheck = sale.indexOf('typeof body?.expectCents === "number" && Math.round(body.expectCents) !== totals.totalCents');
+  eq("a till that charged a different total is told, and nothing is stored", priceCheck > 0 && priceCheck < sale.indexOf("prisma.$transaction") && /repriced: true/.test(sale), true);
+  eq("the route passes that on to the till", /repriced: result\.repriced \?\? false/.test(salesRoute), true);
+  eq("the shift report counts deals on their own line", /dealCents: done\.reduce\(\(t, s\) => t \+ toCents\(s\.dealDiscount\), 0\)/.test(srv), true);
+  eq("the till is given only the deals switched on", /where: \{ storeId, active: true \}/.test(admin) && /dealsFor\(storeId\),/.test(srv.slice(srv.indexOf("export async function bootFor"), srv.indexOf("export async function lookupItem"))), true);
+
+  /* Everything under /api/register/ is reachable by a clerk, so the lock
+     has to be inside. A clerk who can make "24 for $0.01" has the shelf. */
+  eq("a clerk can reach the deals route, which is why it locks itself", canAccess("CLERK", "/api/register/deals", "POST"), true);
+  const verbs = route.match(/export async function (GET|POST|DELETE|PUT|PATCH)\b/g) ?? [];
+  eq("every verb on it asks for the owner", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [3, 3, false]);
+  eq("a deal named by the request has to be this store's", /prisma\.deal\.findFirst\(\{ where: \{ id, storeId \} \}\)/.test(admin) && /prisma\.deal\.deleteMany\(\{ where: \{ id, storeId \} \}\)/.test(admin), true);
+  eq("so does every item put on one", /prisma\.item\.count\(\{ where: \{ storeId, id: \{ in: itemIds \} \} \}\)/.test(admin) && /if \(mine !== itemIds\.length\) return bad\(/.test(admin), true);
+  eq("the server uses the form's own rules", /const why = dealProblem\(draft\);\s*if \(why\) return bad\(why\);/.test(admin) && /dealProblem\(f\)/.test(screen), true);
+  eq("one item is not put on two running deals", /if \(active\) \{\s*const taken = await clash\(storeId, id, itemIds, draft\);\s*if \(taken\) return bad\(taken, 409\);/.test(admin) && /if \(active\) \{\s*const taken = await clash\(storeId, deal\.id/.test(admin), true);
+  eq("the arithmetic reaches no database", /from "\.\/cart"/.test(pure) && !/prisma|node:|dealAdmin|\.\/server/.test(pure), true);
+  eq("nor does the owner's screen", !/dealAdmin|lib\/prisma|register\/server/.test(screen), true);
+
+  /* ---- The screen. ---- */
+
+  eq("the sale on screen is priced with the same code, afresh on every change", /const lines = useMemo\(\(\) => applyDeals\(rung, deals \?\? \[\], date\), \[rung, deals, date\]\);/.test(reg), true);
+  eq("the till says what it believes the sale comes to", /expectCents: totals\.totalCents,/.test(reg), true);
+  eq("told the price changed, it fetches the deals again and keeps no tender", /if \(r\.body\?\.repriced\) \{\s*await loadBoot\(\);\s*setTenders\(\[\]\);/.test(reg), true);
+  eq("Deals is offered to an owner only", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setDialog\(\{ kind: "deals" \}\)\}>/.test(reg), true);
+  eq("after the owner changes a deal the till fetches them again", /<Deals\s*onClose=\{\(\) => \{[\s\S]{0,260}void loadBoot\(\);/.test(reg), true);
+  /* Half of a "2 for $5" comes back at what it cost in the deal. */
+  eq("a return gives back what was paid in the deal, not the shelf price", /discountCents: toCents\(l\.discount\) \+ toCents\(l\.dealDiscount\),/.test(reg), true);
+  eq("the receipt says what the deal saved", /l\.dealCents > 0 \? ` \(\$\{l\.dealName \|\| "deal"\} −\$\{fmt\(l\.dealCents\)\}\)`/.test(reg) && /fmt\(r\.discountCents \+ r\.dealCents\)/.test(reg), true);
+  eq("deleting a deal asks first", /sure \? \(/.test(screen) && /Yes, delete it/.test(screen), true);
+  eq("lists inside the deal form keep a height of their own", /\.reg-dealfind,\.reg-dealitems\{flex:none;/.test(css), true);
+
+  /* ---- The migration. ---- */
+
+  const sql = readFileSync(join(findRoot(), "prisma/migrations/20261226180000_register_deals/migration.sql"), "utf8");
+  eq("the deals migration can be run twice",
+     /CREATE TABLE IF NOT EXISTS "Deal"/.test(sql) && /CREATE TABLE IF NOT EXISTS "DealItem"/.test(sql) &&
+     (sql.match(/ADD COLUMN IF NOT EXISTS/g) ?? []).length === 3 && !/ADD COLUMN "/.test(sql) && !/CREATE (UNIQUE )?INDEX "/.test(sql) &&
+     (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint/g) ?? []).length === 3, true);
+  eq("a sale already on file had no deal", (sql.match(/"dealDiscount" DOUBLE PRECISION NOT NULL DEFAULT 0/g) ?? []).length === 2 && /"dealName" TEXT NOT NULL DEFAULT ''/.test(sql), true);
+}
+
+/* ---------------------------------------------------------
+   The register: sales reports.
+
+   An owner's reading of what the till sold over a range of days. Nothing
+   is stored and nothing is typed, so what can go wrong is what it SAYS:
+   a void counted as money, a return counted as a sale, a closed day
+   missing from the week, one store reading another's till, a cashier
+   reading everybody's.
+--------------------------------------------------------- */
+section("The register: sales reports");
+
+{
+  const G = (over: Partial<{ status: string; count: number; subtotal: number; tax: number; total: number; discount: number; dealDiscount: number }> = {}) => ({
+    status: "DONE", count: 1, subtotal: 0, tax: 0, total: 0, discount: 0, dealDiscount: 0, ...over,
+  });
+  const IN = (over: Partial<ReportInput> = {}): ReportInput => ({
+    from: "2026-12-20", to: "2026-12-26", inclusive: false,
+    days: [], cashiers: [], hours: [], departments: [], deptNames: [], items: [], refundsByCashier: [], tenders: [], events: [],
+    previous: { count: 0, subtotal: 0 }, ...over,
+  });
+
+  /* ---- Which days. ---- */
+
+  eq("a report needs both days", [rangeProblem(null, "2026-12-26"), rangeProblem("2026-12-26", ""), rangeProblem("yesterday", "2026-12-26")].every((w) => typeof w === "string"), true);
+  eq("and they have to be in order", typeof rangeProblem("2026-12-26", "2026-12-25"), "string");
+  eq("one day is a range", rangeProblem("2026-12-26", "2026-12-26"), null);
+  eq("a quarter is the most one report covers", [rangeProblem("2026-09-26", "2026-12-26"), typeof rangeProblem("2026-09-25", "2026-12-26")], [null, "string"]);
+  eq("days are counted with both ends", [daysIn("2026-12-26", "2026-12-26"), daysIn("2026-12-20", "2026-12-26"), daysIn("2026-12-01", "2027-01-01")], [1, 7, 32]);
+  /* The night the clocks change is still one day on the calendar. */
+  eq("a day on is a day on, across a month, a year and a clock change", [addDay("2026-12-31", 1), addDay("2026-03-01", -1), addDay("2026-03-07", 1), addDay("2026-03-08", 1), addDay("2026-11-01", 1)], ["2027-01-01", "2026-02-28", "2026-03-08", "2026-03-09", "2026-11-02"]);
+  eq("it is compared with the same number of days just before", [previousRange("2026-12-20", "2026-12-26"), previousRange("2026-12-26", "2026-12-26")], [{ from: "2026-12-13", to: "2026-12-19" }, { from: "2026-12-25", to: "2026-12-25" }]);
+  eq("a time zone that is not one never reaches the query", [safeZone("America/Chicago"), safeZone("UTC'; DROP TABLE x; --"), safeZone("Mars/Olympus"), safeZone(null), safeZone("")], ["America/Chicago", "America/New_York", "America/New_York", "America/New_York", "America/New_York"]);
+
+  /* ---- What it says. ---- */
+
+  const week = shapeReport(IN({
+    days: [
+      { date: "2026-12-20", ...G({ count: 3, subtotal: 30, tax: 1.8, total: 31.8, discount: 1, dealDiscount: 0.5 }) },
+      { date: "2026-12-20", ...G({ status: "VOID", count: 2, subtotal: 100, tax: 6, total: 106 }) },
+      { date: "2026-12-23", ...G({ count: 1, subtotal: 10.1, tax: 0.61, total: 10.71 }) },
+    ],
+    cashiers: [
+      { cashier: "Sam", ...G({ count: 3, subtotal: 30, discount: 1 }) },
+      { cashier: "Sam", ...G({ status: "VOID", count: 2, total: 106 }) },
+      { cashier: "Dana", ...G({ count: 1, subtotal: 10.1 }) },
+    ],
+    hours: [{ hour: 7, count: 3, subtotal: 30 }, { hour: 19, count: 1, subtotal: 10.1 }],
+    departments: [{ departmentId: "d1", amount: 55.1 }, { departmentId: "d2", amount: -15 }, { departmentId: null, amount: 0 }],
+    deptNames: [{ id: "d1", name: "Grocery", code: "1" }, { id: "d2", name: "Lottery Paidout", code: "5" }],
+    items: [
+      { itemId: "pepsi", description: "Pepsi", refund: false, qty: 3, amount: 7.47 },
+      { itemId: "pepsi", description: "Pepsi", refund: true, qty: 1, amount: -2.49 },
+      { itemId: null, description: "Grocery", refund: false, qty: 2, amount: 50.12 },
+      { itemId: null, description: "Lottery Paidout", refund: false, qty: 4, amount: -15 },
+    ],
+    refundsByCashier: [{ cashier: "Sam", sales: 1, amount: 2.49 }],
+    tenders: [{ kind: "cash", amount: 30.01 }, { kind: "card", amount: 12.5 }, { kind: "bitcoin", amount: 999 }],
+    events: [{ cashier: "Dana", kind: "NO_SALE", count: 4, amount: 0 }, { cashier: "Sam", kind: "DROP", count: 2, amount: 300 }, { cashier: "Sam", kind: "PAY_OUT", count: 1, amount: 35.5 }],
+    previous: { count: 9, subtotal: 32.08 },
+  }));
+  const T = week.totals;
+
+  /* A voided sale is counted, and is in no money figure: not the sales,
+     not the tax, not the average. $100 of voids on a $40 week would
+     otherwise read as a $140 week. */
+  eq("a voided sale is counted and is in no money figure", [T.sales, T.salesCents, T.taxCents, T.rangCents, T.voids, T.voidCents], [4, 4010, 241, 4251, 2, 10600]);
+  eq("the average sale is over the sales that stood", T.averageCents, 1003);
+  eq("deals and discounts are told apart", [T.dealCents, T.discountCents], [50, 100]);
+  /* A closed Sunday is part of the week. */
+  eq("every day asked for is there, in order, sold or not", [week.days, week.byDay.map((d) => d.date.slice(8)).join(" "), week.byDay.map((d) => d.cents)], [7, "20 21 22 23 24 25 26", [3000, 0, 0, 1010, 0, 0, 0]]);
+  eq("the days add up to the sales", week.byDay.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("every hour of the clock is there", [week.byHour.length, week.byHour[7], week.byHour[19], week.byHour[3]], [24, { hour: 7, sales: 3, cents: 3000 }, { hour: 19, sales: 1, cents: 1010 }, { hour: 3, sales: 0, cents: 0 }]);
+  /* Three sold and one brought back is two sold. */
+  const pepsi = week.items.find((i) => i.key === "pepsi");
+  eq("a return comes back out of what sold", [pepsi?.qty, pepsi?.cents], [2, 498]);
+  eq("something rung under a department key says so", week.items.find((i) => i.description === "Grocery"), { key: "dept:Grocery", description: "Grocery", byDepartment: true, qty: 2, cents: 5012 });
+  /* A lottery prize handed over is not a best seller. */
+  eq("money paid out is not among what sold", [week.items.some((i) => /Paidout/.test(i.description)), T.units], [false, 4]);
+  eq("but it is in the departments, where it nets", week.departments, [{ name: "Grocery", code: "1", cents: 5510 }, { name: "Lottery Paidout", code: "5", cents: -1500 }]);
+  eq("the departments add up to the sales", week.departments.reduce((n, d) => n + d.cents, 0), T.salesCents);
+  eq("each cashier's sales, returns, voids and drawer openings are their own", week.cashiers, [
+    { cashier: "Sam", sales: 3, salesCents: 3000, discountCents: 100, refunds: 1, refundCents: 249, voids: 2, voidCents: 10600, noSales: 0 },
+    { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
+  ]);
+  eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0 });
+  eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
+  /* "Up 100%" from nothing reads like good news and means nothing. */
+  eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
+  eq("a worse stretch is a fall", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }], previous: { count: 3, subtotal: 80 } })).previous.changePct, -37.5);
+  const empty = shapeReport(IN());
+  eq("a range with nothing rung is all noughts, not an error", [empty.totals.sales, empty.totals.salesCents, empty.totals.averageCents, empty.byDay.length, empty.items, empty.cashiers, empty.departments], [0, 0, 0, 7, [], [], []]);
+  /* The best by money and the best by how many are both carried: a
+     store's top seller by count is rarely in its top by dollars. */
+  const many = shapeReport(IN({ items: [
+    ...Array.from({ length: TOP_ITEMS + 10 }, (_, i) => ({ itemId: `big${i}`, description: `Big ${i}`, refund: false, qty: 1, amount: 100 + i })),
+    { itemId: "gum", description: "Gum", refund: false, qty: 500, amount: 5 },
+  ] }));
+  eq("the best by how many is there even when it is not among the best by money", [many.items.some((i) => i.key === "gum"), many.items.length <= TOP_ITEMS * 2, many.totals.units], [true, true, TOP_ITEMS + 10 + 500]);
+
+  /* ---- Who may read it, and whose it is. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/report/route.ts"), "utf8");
+  const queries = readFileSync(join(root, "lib/register/report.ts"), "utf8");
+  const shape = readFileSync(join(root, "lib/register/reportShape.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/SalesReports.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+
+  /* Everything under /api/register/ is reachable by a clerk. What every
+     cashier rang, voided and gave away is the owner's to read. */
+  eq("the report asks for the owner", [/const \{ session, response \} = await requireOwner\(request\);/.test(route), /requireSession/.test(route)], [true, false]);
+  eq("the range is checked before anything is asked of the database", /const why = rangeProblem\(from, to\);\s*if \(why\) return NextResponse\.json\(\{ error: why \}, \{ status: 400 \}\);\s*return NextResponse\.json\(\{ report: await salesReport\(session\.storeId,/.test(route), true);
+  eq("the time zone goes through the guard", /safeZone\(params\.get\("tz"\)\)/.test(route), true);
+  /* Each question names the store: the typed ones in their `where`, the
+     written-out ones in their WHERE. */
+  const asked = queries.split(/(?=prisma\.\w+\.(?:groupBy|findMany|aggregate|findUniqueOrThrow)\(\{)/).slice(1);
+  eq("every question it asks names the store", [asked.length >= 8, asked.filter((q) => !/^where: (\{ (id: )?storeId\b|ofSale\b)/.test(q.match(/where: [^\n]{0,24}/)?.[0] ?? "")).map((q) => q.slice(0, 40))], [true, []]);
+  eq("a line or a tender is the store's own, of the store's own sale", /const ofSale = \{ storeId, sale: \{ storeId, date: days, status: "DONE" \} \};/.test(queries), true);
+  const raw = queries.split("$queryRaw").slice(1).map((q) => q.slice(0, q.indexOf("`,")));
+  eq("the questions written out by hand name it too", [raw.length, raw.every((q) => /"storeId" = \$\{storeId\}/.test(q)), /s\."storeId" = \$\{storeId\} AND l\."storeId" = \$\{storeId\}/.test(queries)], [2, true, true]);
+  eq("and are never built from text", [/\$queryRawUnsafe|\$executeRaw|Prisma\.raw|Prisma\.sql/.test(queries), /\$queryRaw</.test(queries)], [false, true]);
+  eq("a voided sale's hour is not a busy hour", raw.every((q) => /"status" = 'DONE'/.test(q)), true);
+  /* A quarter of a busy till is tens of thousands of sales. */
+  eq("the database does the adding up", /registerSale\.findMany|registerSaleLine\.findMany|registerTender\.findMany|registerEvent\.findMany/.test(queries), false);
+  eq("the report's arithmetic reaches no database", [/from "\.\/cart"/.test(shape), /prisma|node:|\.\/server|\.\/report"/.test(shape)], [true, false]);
+  eq("nor does its screen", /lib\/prisma|register\/server|register\/report"|dealAdmin/.test(screen), false);
+
+  /* ---- The screen. ---- */
+
+  eq("Reports is offered to an owner only, on the till", /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setOffice\("reports"\)\}>/.test(reg), true);
+  eq("and opens for an owner only", /if \(office === "reports" && boot\.role === "OWNER"\) \{/.test(reg), true);
+  /* An owner reading last week's sales at home has no drawer to count. */
+  const beforeShift = reg.indexOf('if (office === "reports" && boot.role === "OWNER")');
+  eq("it opens without a shift being started", beforeShift > 0 && beforeShift < reg.indexOf("if (!boot.shift) {"), true);
+  eq("a clerk starting a shift is offered neither reports nor deals", /office=\{boot\.role === "OWNER" \? setOffice : null\}/.test(reg) && /\{office && \(/.test(reg) && /office === "deals" && boot\.role === "OWNER" \?/.test(reg), true);
+  /* On a slow line "Last month" can arrive after "Today" was tapped. */
+  eq("an answer to a range since changed is dropped", /if \(stale\) return;/.test(screen) && /return \(\) => \{\s*stale = true;\s*\};/.test(screen), true);
+  eq("and a report is shown only under the days it is for", /report && report\.from === range\.from && report\.to === range\.to && !problem \? report : null/.test(screen), true);
+  eq("the screen uses the server's own rule for a range", /const problem = rangeProblem\(range\.from, range\.to\);/.test(screen) && /if \(problem\) return;/.test(screen), true);
+  eq("it changes nothing: it only ever reads", /method:|"POST"|"DELETE"|"PUT"/.test(screen), false);
+  /* Seven columns do not fit a phone: the table scrolls, the page does not. */
+  eq("the cashier table scrolls inside its own card", /\.reg-repscroll\{[^}]*overflow-x:auto/.test(css) && /<div className="reg-repscroll">\s*<table className="[^"]*reg-repwho/.test(screen), true);
+  eq("the report can be read and copied, unlike the till", /\.reg-rep\{[^}]*user-select:text/.test(css), true);
+  eq("printed, the buttons are left off and the report is not hidden", /@media print\{\s*\.reg\.reg-rep > \*\{display:block !important;\}/.test(css) && /\.reg-rep \.reg-repranges,[^{]*\{display:none !important;\}/.test(css), true);
 }
 
 /* ---------------------------------------------------------
