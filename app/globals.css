@@ -4696,6 +4696,34 @@ select.reg-text{appearance:auto;}
 .reg-tagdept{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;max-width:640px;}
 .reg-tagon{max-height:none;}
 @media (max-width:520px){.reg-tagdept{grid-template-columns:minmax(0,1fr);}}
+/* Stock on hand. */
+.reg-stocksum{margin:0 0 8px;}
+.reg-stockonly{margin:0 0 8px;}
+.reg-stockfind{margin:0 0 10px;max-width:420px;}
+.reg-stock .reg-acct.low{border-color:var(--r-gold);}
+.reg-stock .reg-acct.neg{border-color:var(--r-warn);}
+.reg-lowtag{margin-left:8px;padding:1px 7px;border-radius:999px;background:var(--r-gold);color:var(--r-gold-ink);font-style:normal;font-size:11.5px;font-weight:800;vertical-align:2px;}
+.reg-countbox{display:none;}
+.reg-stocknum{margin:2px 0 6px;font-size:17px;color:var(--r-soft);}
+.reg-stocknum strong{font-family:var(--mono);font-size:44px;line-height:1.05;color:var(--r-ink);margin-right:8px;}
+.reg-stocknum.low strong{color:var(--r-gold);}
+.reg-stocknum.neg strong{color:var(--r-neg);}
+.reg-stockacts{flex-wrap:wrap;margin-top:10px;}
+.reg-stockacts .reg-key.on{background:var(--r-gold);color:var(--r-gold-ink);}
+.reg-stockpast{max-height:none;}
+.reg-receipts.reg-stockpast li{grid-template-columns:minmax(0,1fr);}
+.reg-stockstop{margin:4px 0 24px;}
+.reg-stock .reg-levelset select.reg-text{width:100%;}
+/* Printed, the list is a count sheet: each item, what the books say, and
+   a box to write what was found. Nothing to press is on it. */
+@media print{
+  .reg-stock .reg-stocknew,.reg-stock .reg-stockonly,.reg-stock .reg-stockfind{display:none !important;}
+  .reg-stock .reg-acct{grid-template-columns:1fr 34mm;border:0;border-bottom:1px solid #bbb;border-radius:0;min-height:0;padding:5px 0;background:none;color:#000;break-inside:avoid;}
+  .reg-stock .reg-acct.low,.reg-stock .reg-acct.neg{border-color:#bbb;}
+  .reg-stock .reg-acct span{color:#444;}
+  .reg-stock .reg-countbox{display:block;grid-column:2;grid-row:1 / span 2;height:9mm;border:1px solid #000;}
+  .reg-lowtag{background:none;color:#000;border:1px solid #000;}
+}
 .reg-clockdec{font-style:normal;font-family:var(--mono);color:var(--r-soft);}
 .reg-clockover{font-style:normal;color:var(--r-neg);}
 .reg-clocktable{min-width:520px;}

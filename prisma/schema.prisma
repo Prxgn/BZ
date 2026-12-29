@@ -191,6 +191,8 @@ model Store {
   giftCards GiftCard[]
   priceLevels PriceLevel[]
   levelPrices ItemLevelPrice[]
+  stockItems  StockItem[]
+  stockMoves  StockMove[]
   giftCardEntries GiftCardEntry[]
 }
 
@@ -1097,6 +1099,9 @@ model Item {
   carriedBy  Item[]  @relation("TagAlong")
   /// What it costs on the store's other price lists, if anything.
   levelPrices ItemLevelPrice[]
+  /// Its count, if the store keeps count of it. No row: not counted.
+  stock      StockItem[]
+  stockMoves StockMove[]
 
   @@unique([storeId, upc])
   @@index([storeId, departmentId])
@@ -1690,6 +1695,53 @@ model ItemLevelPrice {
   @@index([storeId, itemId])
 }
 
+/// An item the store keeps count of. What is on the shelf is never stored:
+/// it is the last count, plus what came in and less what went out since
+/// (StockMove), less what the register has sold since (RegisterSaleLine).
+/// So a sale writes nothing here, and a voided sale puts its items back
+/// without anything having to remember to.
+model StockItem {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  itemId  String
+  item    Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  /// How many were there at the last count, and when that was. Everything
+  /// before `countedAt` is history; everything after it is arithmetic.
+  counted   Float    @default(0)
+  countedAt DateTime @default(now())
+  countedBy String   @default("")
+  /// Running low at or below this many. Null: never flagged.
+  lowAt     Float?
+
+  @@unique([storeId, itemId])
+}
+
+/// One thing that happened to an item's stock other than a sale: a
+/// delivery put away (IN), stock written off (OUT), or a count (COUNT,
+/// which moves nothing — it is the record of what the count found and
+/// what the books said just before, so a shortage can be seen later).
+model StockMove {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  itemId  String
+  item    Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  kind   String
+  /// IN: how many came in. OUT: how many went, as a positive number.
+  /// COUNT: how many were counted.
+  qty    Float  @default(0)
+  /// COUNT only: what the books said was there before the count.
+  was    Float?
+  reason String @default("")
+  by     String @default("")
+  createdAt DateTime @default(now())
+
+  @@index([storeId, itemId, createdAt])
+}
+
 model RegisterSale {
   id      String @id
   storeId String
@@ -1775,6 +1827,8 @@ model RegisterSaleLine {
 
   @@index([saleId])
   @@index([storeId, departmentId])
+  /// What has sold of one item since it was counted (stock on hand).
+  @@index([storeId, itemId])
 }
 
 model RegisterTender {

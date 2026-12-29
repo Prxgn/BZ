@@ -33,6 +33,7 @@ import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, 
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
+import { MAX_STOCK_ITEMS, MAX_STOCK_QTY, OUT_REASONS, STOCK_HISTORY, countGap, daysLeft, entryText, isLow, lowAtOf, onHand, qtyOf, qtyText, reasonOf, sortStock, stockItemProblem, stockValue, stockValueText } from "../lib/register/stock";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
@@ -11419,4 +11420,135 @@ section("Daily: days with something on them are shaded");
   /* A slower answer for a day already left must not repaint the strip. */
   eq("an answer that arrives late is dropped", /if \(live && body\) setDaysWith\(readDaysWith\(body\)\);/.test(daily) && /return \(\) => \{\s*live = false;\s*\};/.test(daily), true);
   eq("the wrapper that listens is not a box of its own", /\.daily-watch\{display:contents;\}/.test(css), true);
+}
+
+/* ---------------------------------------------------------
+   The register: stock on hand.
+
+   How many of an item the store has. It is never stored: it is the last
+   count, plus deliveries, less write-offs, less what the register has
+   sold since — so ringing a sale writes nothing to stock, and a void
+   puts the items back by itself. A count is what a shortage is measured
+   against, so only the owner writes one.
+--------------------------------------------------------- */
+section("The register: stock on hand");
+
+{
+  /* ---- The arithmetic. ---- */
+
+  eq("a quantity is read the way it is typed", [qtyOf("12"), qtyOf("12.5"), qtyOf("1,200"), qtyOf(7), qtyOf("0"), qtyOf("-1"), qtyOf("ten"), qtyOf(""), qtyOf("12.555"), qtyOf(String(MAX_STOCK_QTY)), qtyOf(String(MAX_STOCK_QTY + 1)), qtyOf(null)], [12, 12.5, 1200, 7, 0, null, null, null, null, MAX_STOCK_QTY, null, null]);
+  /* An empty shelf is a fair count; "0 came in" is a slip of the finger. */
+  eq("nothing can be counted, but nothing cannot be moved", [qtyOf("0"), qtyOf("0", true), qtyOf("0.5", true)], [0, null, 0.5]);
+  eq("low at is a quantity, or blank for never", [lowAtOf(""), lowAtOf("  "), lowAtOf(null), lowAtOf(undefined), lowAtOf("6"), lowAtOf("0"), lowAtOf("x"), lowAtOf("-2")], [{ ok: true, lowAt: null }, { ok: true, lowAt: null }, { ok: true, lowAt: null }, { ok: true, lowAt: null }, { ok: true, lowAt: 6 }, { ok: true, lowAt: 0 }, { ok: false }, { ok: false }]);
+  eq("a write-off has a reason, and the usual one if none is given", [reasonOf(""), reasonOf(undefined), reasonOf("  Out   of date "), reasonOf("x".repeat(200)).length, OUT_REASONS[0]], ["Damaged", "Damaged", "Out of date", 60, "Damaged"]);
+
+  eq("what is on the shelf is the count, plus what moved, less what sold", [onHand(24, 10, 5), onHand(24, -2, 0), onHand(0.1, 0.2, 0), onHand(27, 0, 1)], [29, 22, 0.3, 26]);
+  /* Hidden at zero, a wrong count would look like an empty shelf. */
+  eq("more rung than counted goes below nothing, and is shown as it is", onHand(0, 0, 2), -2);
+  eq("low is at or below the owner's number, and never without one", [isLow(6, 6), isLow(7, 6), isLow(0, null), isLow(-2, 0), isLow(0, 0)], [true, false, false, true, true]);
+  eq("days left is the shelf over the week's rate, or nothing where that says nothing", [daysLeft(38, 30), daysLeft(4, 25), daysLeft(2, 25), daysLeft(10, 0), daysLeft(0, 5), daysLeft(-2, 5), daysLeft(7, 7)], [8, 1, 0, null, null, null, 7]);
+  eq("a count's gap is what was found less what the books said", [countGap(38, 40), countGap(40, 38), countGap(5, 5), countGap(0.3, 0.1)], [-2, 2, 0, 0.2]);
+  eq("a quantity is whole where it is whole", [qtyText(12), qtyText(12.5), qtyText(12.25), qtyText(-2), qtyText(0)], ["12", "12.5", "12.25", "-2", "0"]);
+
+  const rows = [
+    { description: "Zebra gum", have: 50, lowAt: null },
+    { description: "Coke", have: 38, lowAt: 40 },
+    { description: "Milk", have: 4, lowAt: 6 },
+    { description: "Apple", have: 9, lowAt: 2 },
+  ];
+  eq("the list is what is running low first, emptiest first, then by name", sortStock(rows).map((r) => r.description), ["Milk", "Coke", "Apple", "Zebra gum"]);
+  eq("and sorting leaves the list it was given alone", rows.map((r) => r.description), ["Zebra gum", "Coke", "Milk", "Apple"]);
+
+  const shelf = [{ have: 38, costCents: 110 }, { have: -2, costCents: 500 }, { have: 4, costCents: 0 }, { have: 0, costCents: 0 }];
+  /* A wrong count must not make the shelf look cheaper than it is. */
+  eq("the shelf's worth counts what is there at cost, and nothing for less than none", stockValue(shelf), { cents: 4180, noCost: 1 });
+  eq("it says how many it could not price, so the total is not read as the whole shelf", stockValueText(shelf, fmt), "$41.80 on the shelf at cost, not counting 1 with no cost in the price book");
+  eq("and says nothing at all where no cost is on file", [stockValueText([{ have: 4, costCents: 0 }], fmt), stockValueText([], fmt), stockValueText([{ have: 2, costCents: 250 }], fmt)], ["", "", "$5.00 on the shelf at cost"]);
+
+  eq("what can be counted is a thing on a shelf", [stockItemProblem({ active: true, isTag: false, negative: false }), Boolean(stockItemProblem({ active: false, isTag: false, negative: false })), Boolean(stockItemProblem({ active: true, isTag: true, negative: false })), Boolean(stockItemProblem({ active: true, isTag: false, negative: true }))], [null, true, true, true]);
+  eq("a past entry reads in words", [entryText({ kind: "IN", qty: 12, was: null, reason: "" }), entryText({ kind: "OUT", qty: 2, was: null, reason: "Out of date" }), entryText({ kind: "COUNT", qty: 30, was: null, reason: "" }), entryText({ kind: "COUNT", qty: 38, was: 40, reason: "" }), entryText({ kind: "COUNT", qty: 41, was: 40, reason: "" }), entryText({ kind: "COUNT", qty: 40, was: 40, reason: "" })], ["12 came in", "2 taken off · Out of date", "Counted 30 · first count", "Counted 38 · 2 short of the 40 the books said", "Counted 41 · 1 more than the 40 the books said", "Counted 40 · as the books said"]);
+  eq("the list is one screen and an item's past a short one", [MAX_STOCK_ITEMS <= 2000, STOCK_HISTORY <= 50], [true, true]);
+
+  /* ---- The server. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/stock/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/stockAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/stock.ts"), "utf8");
+  const server = readFileSync(join(root, "lib/register/server.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/Stock.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+  const schema = readFileSync(join(root, "prisma/schema.prisma"), "utf8");
+  const sql = readFileSync(join(root, "prisma/migrations/20261229150000_register_stock/migration.sql"), "utf8");
+  const fn = (src: string, name: string) => {
+    const from = src.search(new RegExp(`(export )?async function ${name}\\(`));
+    const next = src.indexOf("\n}\n", from);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  /* Whoever can write a count can make a missing carton disappear from the books. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("reading stock, counting it and moving it ask for the owner on every verb", [verbs.length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [4, 4, false]);
+
+  /* The promise the whole design rests on: the sale path is untouched. */
+  eq("ringing a sale writes nothing to stock", /stockItem|stockMove|stockAdmin/i.test(server), false);
+
+  const since = fn(admin, "sinceCount");
+  eq("what sold since is asked of this store's counts, and of this store's sales", (since.match(/WHERE k\."storeId" = \$\{storeId\}/g) ?? []).length === 2 && /JOIN "RegisterSaleLine" l ON l\."storeId" = k\."storeId" AND l\."itemId" = k\."itemId"/.test(since) && /JOIN "RegisterSale" s ON s\."id" = l\."saleId" AND s\."storeId" = k\."storeId"/.test(since), true);
+  eq("each item's sales count from that item's own count", /s\."createdAt" > k\."countedAt"/.test(since) && /m\."createdAt" > k\."countedAt"/.test(since), true);
+  eq("a voided sale never happened", /s\."status" = 'DONE'/.test(since), true);
+  eq("a return puts its item back", /SUM\(CASE WHEN l\."refund" THEN -l\."qty" ELSE l\."qty" END\)/.test(since), true);
+  /* A deposit rides on an item; it is not one. */
+  eq("a tag-along line is a charge, not stock", /l\."tagAlong" = false/.test(since), true);
+  eq("a delivery adds, a write-off takes away, and a count's own record moves nothing", /SUM\(CASE WHEN m\."kind" = 'IN' THEN m\."qty" WHEN m\."kind" = 'OUT' THEN -m\."qty" ELSE 0 END\)/.test(since) && /JOIN "StockMove" m ON m\."storeId" = k\."storeId" AND m\."itemId" = k\."itemId"/.test(since), true);
+  eq("the store is handed to the database as a value, never pasted into the question", /\$queryRawUnsafe|\$executeRaw/.test(admin), false);
+
+  const list = fn(admin, "stock");
+  eq("the list is this store's counts, with the sum the screen shows", /prisma\.stockItem\.findMany\(\{ where: \{ storeId \},/.test(list) && /have: onHand\(k\.counted, since\.moved\.get\(k\.itemId\) \?\? 0, since\.sold\.get\(k\.itemId\) \?\? 0\),/.test(list), true);
+  eq("the week's sales are this store's, rung and not voided, returns and charges left out", /where: \{ storeId, itemId: \{ not: null \}, refund: false, tagAlong: false, sale: \{ storeId, status: "DONE", createdAt: \{ gte: new Date\(Date\.now\(\) - WEEK_MS\) \} \} \},/.test(list), true);
+
+  const count = fn(admin, "countStock");
+  eq("an item that is counted has to be this store's", /prisma\.item\.findFirst\(\{ where: \{ id: itemId, storeId \}, include: \{ department: true \} \}\)/.test(count) && /if \(!item\) return bad\("[^"]+", 404\);/.test(count), true);
+  eq("the count has to be a quantity", /const qty = qtyOf\(body\?\.qty\);\s*if \(qty === null\) return bad\(/.test(count), true);
+  eq("what may be counted is decided by the rule the screen reads", /const why = stockItemProblem\(\{ active: item\.active, isTag: carried > 0 \|\| item\.upc\.startsWith\(TAG_CODE\), negative: Boolean\(item\.department\?\.negative\) \}\);\s*if \(why\) return bad\(why, 409\);/.test(count), true);
+  eq("a store keeps count of so many items and no more", /if \(count >= MAX_STOCK_ITEMS\) return bad\(/.test(count), true);
+  eq("the count is written under the store's own key", /where: \{ storeId_itemId: \{ storeId, itemId: item\.id \} \},/.test(count) && /create: \{ storeId, itemId: item\.id, counted: qty, countedAt: now,/.test(count), true);
+  /* The difference is the shortage, and this row is the only place it shows. */
+  eq("a count leaves behind what the books said just before, written with it or not at all", /await prisma\.\$transaction\(\[\s*prisma\.stockItem\.upsert\(/.test(count) && /prisma\.stockMove\.create\(\{ data: \{ storeId, itemId: item\.id, kind: "COUNT", qty, was, by: who, createdAt: now \} \}\),\s*\]\);/.test(count) && /was = \(await stock\(storeId\)\)\.find\(\(r\) => r\.itemId === item\.id\)\?\.have \?\? null;/.test(count), true);
+  eq("a count changes when an item is low only if it says so", /const low = body && "lowAt" in body \? lowAtOf\(body\.lowAt\) : null;/.test(count) && /update: \{ counted: qty, countedAt: now, countedBy: who, \.\.\.\(low\?\.ok \? \{ lowAt: low\.lowAt \} : \{\}\) \},/.test(count), true);
+
+  const move = fn(admin, "moveStock");
+  eq("stock is moved only on an item this store already counts", /prisma\.stockItem\.findFirst\(\{ where: \{ storeId, itemId \}, select: \{ itemId: true \} \}\)/.test(move) && /if \(!kept\) return bad\("[^"]+", 404\);/.test(move), true);
+  eq("a move is in or out, of more than nothing", /const kind = body\?\.move === "in" \? "IN" : body\?\.move === "out" \? "OUT" : null;\s*if \(!kind\) return bad\(/.test(move) && /const qty = qtyOf\(body\?\.qty, true\);\s*if \(qty === null\) return bad\(/.test(move), true);
+  eq("a write-off carries its reason and a delivery none", /data: \{ storeId, itemId: kept\.itemId, kind, qty, reason: kind === "OUT" \? reasonOf\(body\?\.reason\) : "", by: by\.slice\(0, 80\) \}/.test(move), true);
+  eq("saying when an item is low touches this store's count only", /prisma\.stockItem\.updateMany\(\{ where: \{ storeId, itemId \}, data: \{ lowAt: low\.lowAt \} \}\)/.test(fn(admin, "setStockLow")) && /if \(done\.count === 0\) return bad\("[^"]+", 404\);/.test(fn(admin, "setStockLow")), true);
+  eq("stopping touches this store's count only", /prisma\.stockItem\.deleteMany\(\{ where: \{ storeId, itemId \} \}\)/.test(fn(admin, "stopStock")), true);
+  /* Counted again later, the old entries are still there to read. */
+  eq("and leaves the item's past where it is", /stockMove\.(deleteMany|delete|updateMany|update)\(/.test(admin), false);
+  eq("an item's past is asked for only once it is known to be this store's", /prisma\.stockItem\.findFirst\(\{ where: \{ storeId, itemId \}, select: \{ id: true \} \}\)/.test(fn(admin, "stockHistory")) && /prisma\.stockMove\.findMany\(\{ where: \{ storeId, itemId \}, orderBy: \{ createdAt: "desc" \}, take: STOCK_HISTORY \}\)/.test(fn(admin, "stockHistory")), true);
+  const asks = [...admin.matchAll(/prisma\.(item|stockItem|stockMove|registerSaleLine)\.(findFirst|findMany|updateMany|deleteMany|count|groupBy|create|upsert)\(\{(?=([^\n]{0,160}\n?[^\n]{0,120}\n?[^\n]{0,120}))/g)].map((m) => m[0] + m[3]);
+  eq("every question stock asks names the store", [asks.length >= 12, asks.filter((q) => !/storeId/.test(q)).map((q) => q.slice(0, 60))], [true, []]);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|stockAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|stockAdmin|lib\/auth|node:/.test(screen), false);
+
+  /* ---- The till and the screen. ---- */
+
+  eq("the stock screen is the owner's", /if \(office === "stock" && boot\.role === "OWNER"\) \{/.test(reg) && /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setOffice\("stock"\)\}>/.test(reg), true);
+  /* Started a second time, an item's count would be replaced without the shortage being said. */
+  eq("an item already counted is opened, not started again", /if \(have\.has\(item\.id\)\) return onOpen\(item\.id\);/.test(screen), true);
+  eq("counting again says what the books expected, short or over", /The books said \$\{qtyText\(r\.body\.was \?\? 0\)\}: \$\{qtyText\(-gap\)\} short\./.test(screen) && /more than expected\./.test(screen), true);
+  eq("stopping asks twice", /\{sure \? \(/.test(screen) && /Yes, stop counting it/.test(screen), true);
+  eq("the screen's buttons are shut until the number is one the server would take", /const okQty = doing === "low" \? lowAtOf\(qty\)\.ok : qtyOf\(qty, doing === "in" \|\| doing === "out"\) !== null;/.test(screen) && /disabled=\{n === null \|\| !low\.ok\}/.test(screen), true);
+  /* A count sheet is read by somebody with a pen and no buttons. */
+  eq("printed, the list is a count sheet with a box to write in", /\.reg-countbox\{display:none;\}/.test(css) && /\.reg-stock \.reg-countbox\{display:block;[^}]*border:1px solid #000;\}/.test(css) && /\.reg-stock \.reg-stocknew,\.reg-stock \.reg-stockonly,\.reg-stock \.reg-stockfind\{display:none !important;\}/.test(css), true);
+
+  /* ---- The migration. ---- */
+
+  eq("the stock migration can be run twice", [(sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length, /CREATE TABLE "/.test(sql), (sql.match(/CREATE (UNIQUE )?INDEX IF NOT EXISTS/g) ?? []).length, /CREATE (UNIQUE )?INDEX "/.test(sql), (sql.match(/IF NOT EXISTS \(SELECT 1 FROM pg_constraint WHERE conname = '/g) ?? []).length, (sql.match(/ADD CONSTRAINT/g) ?? []).length], [2, false, 3, false, 4, 4]);
+  eq("it changes nothing that is on file", /DROP |ALTER COLUMN|ADD COLUMN|DELETE FROM|UPDATE "/.test(sql), false);
+  eq("an item has one count in a store", /UNIQUE INDEX IF NOT EXISTS "StockItem_storeId_itemId_key" ON "StockItem"\("storeId", "itemId"\)/.test(sql) && /@@unique\(\[storeId, itemId\]\)/.test(schema.slice(schema.indexOf("model StockItem {"), schema.indexOf("model StockMove {"))), true);
+  eq("what sold of an item can be found without reading every line", /INDEX IF NOT EXISTS "RegisterSaleLine_storeId_itemId_idx" ON "RegisterSaleLine"\("storeId", "itemId"\)/.test(sql) && /@@index\(\[storeId, itemId\]\)/.test(schema.slice(schema.indexOf("model RegisterSaleLine {"), schema.indexOf("model RegisterTender {"))), true);
+  eq("removing an item or a store takes its stock with it", (sql.match(/REFERENCES "(Item|Store)"\("id"\) ON DELETE CASCADE/g) ?? []).length, 4);
+  eq("the app waits for it", EXPECTED_MIGRATIONS.includes("20261229150000_register_stock"), true);
 }
