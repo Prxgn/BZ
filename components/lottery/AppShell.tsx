@@ -172,8 +172,9 @@ export function AppShell({
      the invoice is recorded by whoever took the delivery and the price is
      set by whoever looks at the app next. */
   const [priceCount, setPriceCount] = useState(0);
-  /* One store is trying the scanning screen; the rest keep the one they
-     had, and are not asked a question about prices they cannot answer. */
+  /* Every store has the scanning screen now. Asked rather than assumed:
+     lib/invoices/pilot.ts can put the stores back on the screen they had,
+     and one on that screen is not asked about prices it cannot answer. */
   const scanning = invoiceScanningOn(initialData.storeName);
   const refreshInbox = useCallback(async () => {
     try {

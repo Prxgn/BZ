@@ -26,7 +26,7 @@ import { correctionProblem, planCorrection } from "../lib/lottery/correctGame";
 import { ApiError, worthRetrying } from "../lib/lottery/client";
 import { sqlStatements } from "../lib/db/statements";
 import { departmentFor } from "../lib/invoices/scan/departments";
-import { invoiceScanningOn } from "../lib/invoices/pilot";
+import { EVERY_STORE, invoiceScanningOn } from "../lib/invoices/pilot";
 import { assemble, buildResult, pictureKind, type ReadLine, type ScannedItem, type ScannedPage } from "../lib/invoices/scan/reader";
 import { costEach, costMove, departmentCosts, learnedCase, openPriceUpdates, type ChangeRow, type KnownItem } from "../lib/invoices/receiving";
 import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, type Draft } from "../lib/invoices/draft";
@@ -9559,14 +9559,20 @@ section("Scanning invoices");
 
   /* The trial. One deployment serves every store, so which store sees the
      new screen is asked on the screen, by name. */
-  eq("the store trying it is found however its name is typed",
-     ["Star Food Mart", "Starfoodmart", "STAR FOOD MART #2", " star-food mart "].map(invoiceScanningOn), [true, true, true, true]);
+  /* The owner asked for it in every store. */
+  eq("every store has the scanning screen, however it is named and even with no name",
+     [EVERY_STORE, ...["Star Food Mart", "Punxstore", "One Stop", "Altoona 7th Street", "Sandbox", "", null, undefined].map((n) => invoiceScanningOn(n))],
+     [true, true, true, true, true, true, true, true, true]);
+  /* The way back, kept until the new screen has settled: one line, and
+     every store but the first is on the screen it knew. */
+  eq("switched back, the store that tried it is still found however its name is typed",
+     ["Star Food Mart", "Starfoodmart", "STAR FOOD MART #2", " star-food mart "].map((n) => invoiceScanningOn(n, false)), [true, true, true, true]);
   eq("and no other store is, nor one with no name",
-     ["Punxstore", "One Stop", "Altoona 7th Street", "Sandbox", "Food Mart", "North Star Food Mart", "", null, undefined].map(invoiceScanningOn),
+     ["Punxstore", "One Stop", "Altoona 7th Street", "Sandbox", "Food Mart", "North Star Food Mart", "", null, undefined].map((n) => invoiceScanningOn(n, false)),
      [false, false, false, false, false, false, false, false, false]);
   const shell = readFileSync(join(findRoot(), "components/lottery/AppShell.tsx"), "utf8");
   const picked = shell.slice(shell.indexOf('case "invoices":'), shell.indexOf('case "bank":'));
-  eq("every other store is given the Invoices screen it already had",
+  eq("the screen still asks which Invoices a store gets, so the way back works",
      [/const scanning = invoiceScanningOn\(initialData\.storeName\);/.test(shell),
       /return scanning\s*\? <ScanningInvoices [^>]*\/>\s*: <InvoiceModule onToast=\{showToast\} \/>;/.test(picked),
       /import \{ JobberModule, InvoiceModule \} from "\.\.\/modules\/JobberModule";/.test(shell),

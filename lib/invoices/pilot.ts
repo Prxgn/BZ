@@ -12,14 +12,24 @@
    break a store. The routes behind the new screen answer any owner, which
    is safe: each one only ever touches the signed-in store.
 
-   When the trial is over this file goes, and so does the old screen. */
+   The trial is over: the owner has asked for it in every store, so
+   EVERY_STORE is on and the list below is no longer consulted. The list,
+   this file and the old screen are kept for now on purpose. If the new
+   screen misbehaves at some counter, turning EVERY_STORE off puts every
+   store but the first back on the screen it knew, in one line and with
+   no database update. They go together once it has run everywhere for a
+   while. */
+
+/** Every store has the scanning screen. Off: only the stores in TRYING. */
+export const EVERY_STORE = true;
 
 const TRYING = ["starfoodmart"];
 
 /** "Star Food Mart", "STARFOODMART #2" and "Starfoodmart" are one store. */
 const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function invoiceScanningOn(storeName: string | null | undefined): boolean {
+export function invoiceScanningOn(storeName: string | null | undefined, everyStore: boolean = EVERY_STORE): boolean {
+  if (everyStore) return true;
   const name = plain(storeName ?? "");
   return name.length > 0 && TRYING.some((t) => name.startsWith(t));
 }

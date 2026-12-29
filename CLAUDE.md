@@ -210,13 +210,16 @@ is waiting for an answer for as long as it is the item's newest row, so
 there is no "done" flag to keep in step. New items go in at price 0, which
 the register already treats as "ask", never as free.
 
-**One store is trying it.** There is one deployment for every store, so
-the trial is a question the screen asks: `lib/invoices/pilot.ts` names the
-store, and `AppShell` gives every other store the Invoices screen it had,
-untouched — which is why `lib/insights/read.ts`, its package and the old
-`InvoiceModule` in `JobberModule.tsx` are all still here on this branch.
-Do not tidy them away until the owner says the trial is over; then the
-list, the old screen and the package go together.
+**Every store has it.** It was tried in one store first, and since there
+is one deployment for every store the trial was a question the screen
+asks: `lib/invoices/pilot.ts`. `EVERY_STORE` there is now on. Turned off,
+only the stores it names get the scanning screen and `AppShell` gives
+the rest the Invoices screen they had — the way back if the new screen
+misbehaves, with no database update. That is why `lib/insights/read.ts`,
+its package and the old `InvoiceModule` in `JobberModule.tsx` are still
+here. Do not tidy them away until the owner says the new screen has
+settled; then the switch, the list, the old screen and the package go
+together.
 
 ## Tenancy
 
