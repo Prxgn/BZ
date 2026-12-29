@@ -4696,6 +4696,38 @@ select.reg-text{appearance:auto;}
 .reg-tagdept{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;max-width:640px;}
 .reg-tagon{max-height:none;}
 @media (max-width:520px){.reg-tagdept{grid-template-columns:minmax(0,1fr);}}
+/* Shelf labels. On screen the sheet is a preview; printed, it is all there is. */
+.reg-labelrecent{flex-wrap:wrap;margin:6px 0 4px;}
+.reg-labelsize{margin:0 0 10px;}
+.reg-dealfind.reg-labelon li{grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;}
+.reg-labelcopies{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--r-soft);}
+.reg-labelcopies input{width:64px;text-align:center;}
+.reg-labelsheet{display:grid;gap:0;margin:4px 0 24px;background:#fff;color:#000;border-radius:8px;overflow:hidden;}
+.reg-label{display:grid;grid-template-rows:auto auto auto;gap:2px;justify-items:center;padding:8px 8px 6px;border:1px dashed #9a9a9a;margin:-0.5px;min-width:0;break-inside:avoid;page-break-inside:avoid;text-align:center;}
+.reg-labelname{font:600 12.5px/1.2 var(--sans);max-height:2.4em;overflow:hidden;overflow-wrap:anywhere;}
+.reg-labelprice{font:800 34px/1 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.5px;}
+.reg-labelprice i{font-style:normal;font-size:.5em;vertical-align:.7em;margin-right:1px;}
+.reg-labelprice sup{font-size:.5em;vertical-align:.75em;margin-left:1px;}
+.reg-labelbars{display:grid;justify-items:center;width:100%;}
+.reg-labelbars svg{width:min(100%,46mm);height:9mm;fill:#000;shape-rendering:crispEdges;}
+.reg-labelcode{font:10px/1.2 var(--mono);letter-spacing:1px;color:#000;}
+.reg-labelsheet.large .reg-label{padding:12px 10px 8px;}
+.reg-labelsheet.large .reg-labelname{font-size:15px;}
+.reg-labelsheet.large .reg-labelprice{font-size:50px;}
+.reg-labelsheet.large .reg-labelbars svg{height:11mm;}
+@media (max-width:520px){
+  .reg-dealfind.reg-labelon li{grid-template-columns:minmax(0,1fr) auto;}
+  .reg-dealfind.reg-labelon li .reg-rwhat{grid-column:1 / -1;}
+  .reg-labelprice{font-size:24px;}
+  .reg-labelsheet.large .reg-labelprice{font-size:34px;}
+}
+@media print{
+  .reg.reg-labels > .reg-top,.reg-labels .reg-repcard{display:none !important;}
+  .reg-labels .reg-labelsheet{margin:0;border-radius:0;overflow:visible;}
+  .reg-labels .reg-labelprice{font-size:34px;}
+  .reg-labels .reg-labelsheet.large .reg-labelprice{font-size:50px;}
+}
+
 /* Stock on hand. */
 .reg-stocksum{margin:0 0 8px;}
 .reg-stockonly{margin:0 0 8px;}

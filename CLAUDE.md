@@ -267,6 +267,18 @@ the only place one shows. The number may go below zero; it is shown as
 it is, because that is a wrong count. `/api/register/stock` asks for the
 owner on every verb: a count is what a shortage is measured against.
 
+**Shelf labels** (`Labels` on the register, owner only) print a sheet of
+price labels: name, shelf price, barcode. Nothing is stored and there is
+no table — the list lives on the screen until it is printed.
+`lib/register/labels.ts` (pure) draws the barcode (`barcodeBits`: a
+12-digit UPC or 13-digit EAN with a right check digit, otherwise `null`
+and the digits are printed alone — a barcode that scans as some other
+number is worse than none) and keeps the list (`addLabels`, `setCopies`,
+`printed`). The one server question is `GET /api/register/labels`: which
+items' shelf prices moved lately, read from `PriceChange`
+(`changedItems` — a row that only records a new cost is not a price
+change). It asks for the owner and only reads.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not

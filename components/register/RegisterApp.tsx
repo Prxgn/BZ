@@ -15,6 +15,7 @@ import { GiftCards, GiftPick } from "./GiftCards";
 import { TagAlongs } from "./TagAlongs";
 import { PriceLevels } from "./PriceLevels";
 import { Stock } from "./Stock";
+import { ShelfLabels } from "./ShelfLabels";
 import { withTagAlongs, type TagLinks } from "@/lib/register/tagalong";
 import { atLevel, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "@/lib/register/levels";
 import {
@@ -324,7 +325,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock" | "labels">(null);
   /** Whose account this sale is going on, once the cashier has picked. One per sale. */
   const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
   /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
@@ -848,6 +849,17 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       />
     );
   }
+  if (office === "labels" && boot.role === "OWNER") {
+    return (
+      <ShelfLabels
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+      />
+    );
+  }
   if (office === "stock" && boot.role === "OWNER") {
     return (
       <Stock
@@ -983,6 +995,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         {isOwner && (
           <button className="reg-link" onClick={() => setOffice("stock")}>
             Stock
+          </button>
+        )}
+        {/* The owner's: it reads the price book's history. */}
+        {isOwner && (
+          <button className="reg-link" onClick={() => setOffice("labels")}>
+            Labels
           </button>
         )}
         {isOwner && (

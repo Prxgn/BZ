@@ -33,6 +33,7 @@ import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, 
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
+import { LABEL_SIZES, MAX_COPIES, MAX_LABELS, MAX_LABEL_DAYS, addLabels, barRuns, barcodeBits, changedItems, checkDigitOk as upcCheckOk, copiesOf, labelCount, labelDaysOf, labelProblem, priceParts, printed, setCopies, type LabelItem, type LabelLine } from "../lib/register/labels";
 import { MAX_STOCK_ITEMS, MAX_STOCK_QTY, OUT_REASONS, STOCK_HISTORY, countGap, daysLeft, entryText, isLow, lowAtOf, onHand, qtyOf, qtyText, reasonOf, sortStock, stockItemProblem, stockValue, stockValueText } from "../lib/register/stock";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
 import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
@@ -11557,4 +11558,118 @@ section("The register: stock on hand");
   eq("what sold of an item can be found without reading every line", /INDEX IF NOT EXISTS "RegisterSaleLine_storeId_itemId_idx" ON "RegisterSaleLine"\("storeId", "itemId"\)/.test(sql) && /@@index\(\[storeId, itemId\]\)/.test(schema.slice(schema.indexOf("model RegisterSaleLine {"), schema.indexOf("model RegisterTender {"))), true);
   eq("removing an item or a store takes its stock with it", (sql.match(/REFERENCES "(Item|Store)"\("id"\) ON DELETE CASCADE/g) ?? []).length, 4);
   eq("the app waits for it", EXPECTED_MIGRATIONS.includes("20261229150000_register_stock"), true);
+}
+
+/* ---------------------------------------------------------
+   The register: shelf labels.
+
+   A sheet of price labels to cut up: the name, the price, and the
+   barcode. A barcode that scans as some other number is worse than
+   none, so every one drawn here is read back the way a scanner would.
+--------------------------------------------------------- */
+section("The register: shelf labels");
+
+{
+  /* Read a barcode back: the reverse of drawing it, written apart from
+     it on purpose. Seven modules a digit; the left half's parity gives
+     the first digit. */
+  const LEFT = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+  const inv = (b: string) => [...b].map((c) => (c === "0" ? "1" : "0")).join("");
+  const rev = (b: string) => [...b].reverse().join("");
+  const FIRST = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+  const scan = (bits: string | null): string | null => {
+    if (!bits || bits.length !== 95 || bits.slice(0, 3) !== "101" || bits.slice(45, 50) !== "01010" || bits.slice(92) !== "101") return null;
+    let parity = "";
+    let out = "";
+    for (let i = 0; i < 6; i++) {
+      const seven = bits.slice(3 + i * 7, 10 + i * 7);
+      const l = LEFT.indexOf(seven);
+      const g = LEFT.map((x) => rev(inv(x))).indexOf(seven);
+      if (l < 0 && g < 0) return null;
+      parity += l >= 0 ? "L" : "G";
+      out += String(l >= 0 ? l : g);
+    }
+    for (let i = 0; i < 6; i++) {
+      const n = LEFT.map(inv).indexOf(bits.slice(50 + i * 7, 57 + i * 7));
+      if (n < 0) return null;
+      out += String(n);
+    }
+    const first = FIRST.indexOf(parity);
+    return first < 0 ? null : `${first}${out}`;
+  };
+  const codes = ["049000028911", "012000001291", "070038000563", "036000291452", "4006381333931", "5901234123457", "9780201379624", "8901030865275", "611269991000"];
+  eq("every barcode drawn reads back as the number it was drawn from", codes.map((c) => scan(barcodeBits(c))), codes.map((c) => c.padStart(13, "0")));
+  /* The first digit is not drawn: it picks which of ten patterns the left
+     half is drawn in. One code for each, with its check digit worked out
+     here rather than by the code under test. */
+  const withCheck = (twelve: string) => twelve + String((10 - ([...twelve].reduce((sum, c, i) => sum + Number(c) * (i % 2 === 0 ? 1 : 3), 0) % 10)) % 10);
+  const tenFirsts = Array.from({ length: 10 }, (_, d) => withCheck(`${d}12345678901`.slice(0, 12)));
+  eq("and so does one starting with each digit from 0 to 9", tenFirsts.map((c) => scan(barcodeBits(c))), tenFirsts);
+  eq("a barcode is 95 modules between its guard bars", codes.map((c) => barcodeBits(c)?.length), codes.map(() => 95));
+  /* Drawn anyway, it would scan as nothing or as some other item. */
+  eq("a code with a wrong check digit, or that is not a whole UPC or EAN, gets no barcode", ["049000028912", "12345", "TAG-5692A0CA7C", "", "04900002891", "49000028911X", "00490000289110"].map(barcodeBits), [null, null, null, null, null, null, null]);
+  eq("the check digit is the one the other digits call for", [upcCheckOk("036000291452"), upcCheckOk("036000291453"), upcCheckOk("4006381333931"), upcCheckOk("4006381333932"), upcCheckOk("999")], [true, false, true, false, false]);
+  eq("the code is drawn with the spaces around it trimmed", scan(barcodeBits(" 049000028911 ")), "0049000028911");
+  eq("the bars are runs of modules, in order, covering every bar and nothing else", [barRuns("1011001"), barRuns(""), barRuns("000"), barRuns(barcodeBits("049000028911") ?? "").reduce((n, r) => n + r.w, 0) === [...(barcodeBits("049000028911") ?? "")].filter((b) => b === "1").length], [[{ x: 0, w: 1 }, { x: 2, w: 2 }, { x: 6, w: 1 }], [], [], true]);
+
+  eq("a price is printed as dollars and cents apart", [priceParts(259), priceParts(1025), priceParts(5), priceParts(100), priceParts(0), priceParts(-4), priceParts(199.6)], [{ dollars: "2", cents: "59" }, { dollars: "10", cents: "25" }, { dollars: "0", cents: "05" }, { dollars: "1", cents: "00" }, { dollars: "0", cents: "00" }, { dollars: "0", cents: "00" }, { dollars: "2", cents: "00" }]);
+  eq("copies are a whole number from one to the most", [copiesOf("3"), copiesOf(0), copiesOf(-2), copiesOf("99"), copiesOf("x"), copiesOf(2.9), copiesOf("")], [3, 1, 1, MAX_COPIES, 1, 2, 1]);
+  eq("how far back is a whole number of days, a week unless said, never past the most", [labelDaysOf("7"), labelDaysOf(null), labelDaysOf("0"), labelDaysOf("999"), labelDaysOf("x"), labelDaysOf(31)], [7, 7, 7, MAX_LABEL_DAYS, 7, 31]);
+  /* A price of nothing means "ask" at the till, and a label cannot ask. */
+  eq("an item with no price has no label", [labelProblem({ unitCents: 259 }), Boolean(labelProblem({ unitCents: 0 }))], [null, true]);
+
+  const it = (id: string, unitCents = 100): LabelItem => ({ id, upc: "049000028911", description: id, unitCents });
+  const first = addLabels([], [it("a"), it("b"), it("free", 0)]);
+  eq("items go on the sheet once each, one copy, and an unpriced one is counted as left off", [first.lines.map((l) => [l.id, l.copies]), first.added, first.skipped], [[["a", 1], ["b", 1]], 2, 1]);
+  const withCopies = setCopies(first.lines, "a", "5");
+  const again = addLabels(withCopies, [it("a"), it("c")]);
+  /* The copies are the owner's choice; adding it again must not reset them. */
+  eq("one already on the sheet is left as it is", [again.lines.map((l) => [l.id, l.copies]), again.added, again.skipped], [[["a", 5], ["b", 1], ["c", 1]], 1, 0]);
+  eq("adding leaves the list it was given alone", first.lines.map((l) => l.copies), [1, 1]);
+  const many = Array.from({ length: MAX_LABELS + 25 }, (_, i) => it(`m${i}`));
+  const filled = addLabels([], many);
+  /* Said, not hidden: fewer labels than asked for is a shelf with wrong prices on it. */
+  eq("the sheet stops at the most one printing holds and says how many did not go on", [labelCount(filled.lines), filled.added, filled.skipped], [MAX_LABELS, MAX_LABELS, 25]);
+  eq("copies count toward the sheet being full", (() => { const base: LabelLine[] = [{ ...it("x"), copies: MAX_COPIES }]; const r = addLabels(base, Array.from({ length: MAX_LABELS }, (_, i) => it(`n${i}`))); return [labelCount(r.lines), r.added, r.skipped]; })(), [MAX_LABELS, MAX_LABELS - MAX_COPIES, MAX_COPIES]);
+  eq("and copies cannot be raised past it", labelCount(setCopies(filled.lines, "m0", MAX_COPIES)), MAX_LABELS);
+  eq("a label is printed once per copy, in the order chosen", printed(again.lines).map((l) => l.id), ["a", "a", "a", "a", "a", "b", "c"]);
+  eq("the sizes are a few across, each named", LABEL_SIZES.map((s) => [s.id, s.across]), [["small", 3], ["large", 2]]);
+
+  /* A row that records a new cost at the same price needs no new label. */
+  eq("an item's price changed where the price itself moved, each item once", changedItems([{ itemId: "a", oldPrice: 3.79, newPrice: 3.99 }, { itemId: "b", oldPrice: 3.29, newPrice: 3.29 }, { itemId: "a", oldPrice: 3.59, newPrice: 3.79 }, { itemId: "c", oldPrice: null, newPrice: 1 }, { itemId: "d", oldPrice: 0.1 + 0.2, newPrice: 0.3 }]), ["a", "c"]);
+  /* The price went up last week and an invoice changed the cost
+     yesterday: the label on the shelf is still the old one. */
+  eq("a cost change after it does not hide a price change", [changedItems([{ itemId: "a", oldPrice: 2, newPrice: 2 }, { itemId: "a", oldPrice: 1, newPrice: 2 }]), changedItems([{ itemId: "a", oldPrice: 1, newPrice: 2 }, { itemId: "a", oldPrice: 2, newPrice: 2 }]), changedItems([{ itemId: "a", oldPrice: 2, newPrice: 2 }])], [["a"], ["a"], []]);
+
+  /* ---- The server and the screen. ---- */
+
+  const root = findRoot();
+  const route = readFileSync(join(root, "app/api/register/labels/route.ts"), "utf8");
+  const admin = readFileSync(join(root, "lib/register/labelAdmin.ts"), "utf8");
+  const pure = readFileSync(join(root, "lib/register/labels.ts"), "utf8");
+  const screen = readFileSync(join(root, "components/register/ShelfLabels.tsx"), "utf8");
+  const reg = readFileSync(join(root, "components/register/RegisterApp.tsx"), "utf8");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+
+  /* It is the price book's history, which a cashier has no screen for. */
+  const verbs = route.match(/export async function (GET|POST|PUT|DELETE|PATCH)\b/g) ?? [];
+  eq("which prices changed is asked by the owner, and the route only reads", [verbs, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [["export async function GET"], 1, false]);
+  eq("nothing about labels is written anywhere", /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|\$queryRaw/.test(admin), false);
+  eq("the price history is this store's, lately, newest first", /prisma\.priceChange\.findMany\(\{\s*where: \{ storeId, createdAt: \{ gte: new Date\(Date\.now\(\) - days \* DAY_MS\) \} \},\s*orderBy: \{ createdAt: "desc" \},/.test(admin) && /const days = labelDaysOf\(rawDays\);/.test(admin), true);
+  /* An id is only this store's because the history row said so. */
+  eq("the items are asked of this store again, priced and in use, charges left out", /prisma\.item\.findMany\(\{\s*where: \{ storeId, id: \{ in: ids \}, active: true, retailPrice: \{ gt: 0 \}, NOT: \{ upc: \{ startsWith: TAG_CODE \} \}, carriedBy: \{ none: \{\} \} \},/.test(admin) && /take: MAX_LABELS,/.test(admin), true);
+  eq("which items changed is decided by the rule the checks above hold", /const ids = changedItems\(rows\);/.test(admin), true);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|labelAdmin/.test(pure), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|labelAdmin|lib\/auth|node:/.test(screen), false);
+
+  eq("the labels screen is the owner's", /if \(office === "labels" && boot\.role === "OWNER"\) \{/.test(reg) && /\{isOwner && \(\s*<button className="reg-link" onClick=\{\(\) => setOffice\("labels"\)\}>/.test(reg), true);
+  eq("the screen draws a barcode only from the bits the rule gives, and the digits alone otherwise", /const bits = barcodeBits\(code\);\s*if \(!bits\) return <span className="reg-labelcode">\{code\}<\/span>;/.test(screen) && /barRuns\(bits\)\.map\(\(r\) => \(\s*<rect key=\{r\.x\} x=\{r\.x\} y=\{0\} width=\{r\.w\} height=\{30\} \/>/.test(screen), true);
+  /* A scanner needs clear space either side, or it reads nothing. */
+  eq("each barcode has its quiet zone", /viewBox=\{`-9 0 \$\{bits\.length \+ 18\} 30`\}/.test(screen), true);
+  eq("the sheet is what the list says, through the same rules", /const sheet = useMemo\(\(\) => printed\(lines\), \[lines\]\);/.test(screen) && /const r = addLabels\(lines, items\);/.test(screen) && /setLines\(setCopies\(lines, l\.id,/.test(screen), true);
+  eq("an item with no price cannot be put on the sheet", /disabled=\{on\.has\(i\.id\) \|\| i\.unitCents <= 0\}/.test(screen), true);
+  eq("what was left off is said", /left off: \$\{full\}\./.test(screen) && /const full = `the sheet is full at \$\{MAX_LABELS\} labels`;/.test(screen), true);
+  /* Paper: only the labels, black on white, none cut in half by a page. */
+  eq("printed, the sheet is all there is, and no label is split across pages", /\.reg\.reg-labels > \.reg-top,\.reg-labels \.reg-repcard\{display:none !important;\}/.test(css) && /\.reg-label\{[^}]*break-inside:avoid;page-break-inside:avoid;/.test(css) && /\.reg-labelsheet\{[^}]*background:#fff;color:#000;/.test(css) && /\.reg-labelbars svg\{[^}]*fill:#000;shape-rendering:crispEdges;\}/.test(css), true);
+  eq("labels need no database update", EXPECTED_MIGRATIONS.some((m) => /label/i.test(m)), false);
 }
