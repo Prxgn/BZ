@@ -251,6 +251,22 @@ and an invoice's cost change waits on being its item's newest row there.
 says what each level took off the shelf prices and who rang it — the one
 place that money-off can be audited.
 
+**Stock on hand** (`Stock` on the register, owner only) is how many of
+an item the store has. It is **never stored**. A `StockItem` holds the
+last count and when it was made; what is on the shelf is that count,
+plus deliveries and less write-offs since (`StockMove`), less what the
+register has sold since (`RegisterSaleLine` of sales still `DONE`,
+returns put back, tag-along lines left out) — `onHand` in
+`lib/register/stock.ts` (pure) is the sum, and `sinceCount` in
+`stockAdmin` asks the database for the parts, joining each item's lines
+to that item's own count. So `saveSale` writes nothing to stock — do not
+add a decrement to it — and a voided sale's items are back the moment it
+is void. A recount replaces the count and leaves a `COUNT` row saying
+what the books said just before: that difference is the shortage and
+the only place one shows. The number may go below zero; it is shown as
+it is, because that is a wrong count. `/api/register/stock` asks for the
+owner on every verb: a count is what a shortage is measured against.
+
 A shift opens with a counted drawer and closes with a count **by
 denomination**. A clerk counts blind — `GET /api/register/shift` does not
 tell a clerk what the drawer should hold until the shift is closed. Do not
