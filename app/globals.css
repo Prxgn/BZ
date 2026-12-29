@@ -352,6 +352,10 @@ main{
 .field-row:last-child{border-bottom:none;}
 .field-row label{font-size:13px;color:var(--ink);}
 .field-row .hint{display:block;font-size:11px;color:var(--ink-soft);margin-top:1px;}
+/* A figure this sheet did not ask for: it came from Purchases. The box
+   beside it shows the amount greyed, as a placeholder, because it is not
+   something anybody typed here. */
+.field-row .hint.cs-bought{color:var(--gold-ink);}
 .field-row input[type=number], .field-row input[type=text]{
   width:100px;
   text-align:right;
@@ -1273,6 +1277,13 @@ table.data-table.searching .book-cell .book-line{flex-wrap:wrap;}
 /* Today is marked even when it is not the day being looked at — it is the
    one date on the strip that means something on its own. */
 .dp-chip.today .dp-num{color:var(--gold-ink);}
+/* Only there to hear that something on Daily was typed. It must not become
+   a box of its own: the toolbar and the panels lay out against the page. */
+.daily-watch{display:contents;}
+/* A day with something recorded on it. A shade darker than an empty one,
+   so the skipped day reads as the blank in the row. Before `.on`, which
+   must win: the day being looked at is dark whether or not it is filled. */
+.dp-chip.has{background:var(--paper-dim);border-color:var(--rule-strong);}
 .dp-chip.on{background:var(--green);border-color:var(--green);}
 .dp-chip.on .dp-dow{color:var(--gold-soft);opacity:.8;}
 .dp-chip.on .dp-num,.dp-chip.on.today .dp-num{color:#fff;}
@@ -1652,6 +1663,11 @@ table.data-table td.quiet{color:transparent;}
   grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
 }
 .field-grid .form-field{margin:0;}
+/* Adding a vendor in place: the name takes the room the list had, with its
+   two buttons beside it, and wraps under on a phone rather than pushing the
+   form sideways. */
+.vendor-add{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.vendor-add input{flex:1 1 140px;min-width:0;}
 .form-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}
 .form-field label{font-size:12px;font-weight:600;color:var(--ink);}
 /* Every other .hint in the app sits on its own line under its label.
@@ -3815,6 +3831,10 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   margin-left:auto;font-family:var(--mono);font-variant-numeric:tabular-nums;
   font-size:14px;font-weight:800;color:var(--ink-strong);
 }
+/* The cash part of the day's purchases, set apart from the total it is a
+   part of: lighter, and in the colour the close-out uses for a figure that
+   came from somewhere else. */
+.card-head .head-total .head-cash{font-weight:700;color:var(--gold-ink);margin-right:14px;}
 /* The margin box. Narrower than cost and retail because it is two digits
    and a point, and right up against the per-cent sign it implies. */
 .dept-pctbox{text-align:right;}

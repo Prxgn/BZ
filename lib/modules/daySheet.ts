@@ -71,6 +71,9 @@ export interface SheetTotals {
   accountedFor: number;
   /** Cash that left the drawer. A destination, so it adds. */
   paidOut: number;
+  /** Purchases paid in cash on this day, and how much of it this sheet
+      counted. Null where the store does not count it on this day. */
+  purchaseCash: SheetPurchaseCash | null;
   cameIn: number;
   wentOut: number;
   /** Positive when more is accounted for than the day took. */
@@ -145,6 +148,84 @@ export interface SheetExtras {
   fuel?: number;
   /** How sales tax is worked out, on a day this store counts it. */
   salesTax?: SheetTaxSetup | null;
+  /** Purchases paid out of the drawer, on a day this store counts them. */
+  purchaseCash?: SheetPurchaseCashSetup | null;
+}
+
+/* ---------------------------------------------------------
+   Purchases paid in cash.
+
+   A vendor paid out of the till is cash that left the drawer, and it was
+   already written down once, on the purchase. Asking for it again on the
+   close-out is asking for the two to disagree — and a day where nobody
+   typed it the second time read short by exactly that invoice.
+
+   It stands in the sheet's own "Purchase Payout" line where there is one.
+   A figure somebody typed on that line wins, for the reason a typed
+   lottery figure does: somebody looked at it. So a store that has always
+   keyed its payouts by hand is never counted twice.
+
+   Cash only. A check or a card payment never left this drawer.
+--------------------------------------------------------- */
+
+export interface SheetPurchaseCashSetup {
+  /** What Purchases says was paid in cash on this day. */
+  amount: number;
+  /** The sheet's own line for it, if it has one. */
+  lineId?: string;
+}
+
+export interface SheetPurchaseCash {
+  /** What Purchases says was paid in cash. */
+  amount: number;
+  /** What it added to the paid-out side: all of it, or nothing where the
+      store typed its own figure. */
+  added: number;
+  /** A figure was typed on the sheet's own line, and that is what counts. */
+  typed: boolean;
+}
+
+/**
+ * The line a store keys its cash purchases on, if its sheet has one.
+ *
+ * Every sheet starts with a "Purchase Payout" line; stores rename it, so
+ * anything under Paid out that says purchase is taken to be it.
+ */
+export function purchasePayoutLine<T extends { id: string; section: DaySheetSection; name: string; active: boolean }>(lines: readonly T[]): T | undefined {
+  return lines.find((l) => l.active && l.section === "PAYOUT" && /purchas/i.test(l.name));
+}
+
+/**
+ * The day cash purchases began to be counted for every store.
+ *
+ * A fixed day for the reason sales tax has one: a day already closed
+ * balanced, or did not, without this, and must not move because the app
+ * changed. A store that wants earlier days counted says from which one.
+ */
+export const PURCHASE_CASH_FOR_ALL_FROM = "2026-12-28";
+
+/** The day a store's cash purchases are counted from, or null if never. */
+export function purchaseCashFrom(extras: string[]): string | null {
+  const said = extras.find((x) => x.startsWith("buy:"))?.slice(4);
+  if (said === "off") return null;
+  return said ?? PURCHASE_CASH_FOR_ALL_FROM;
+}
+
+/** The list with cash purchases counted from a day, or switched off. Off is
+    written down, or the store would be counted again from the fixed day. */
+export function withPurchaseCashFrom(extras: string[], from: string | null): string[] {
+  return [...extras.filter((x) => !x.startsWith("buy:")), `buy:${from ?? "off"}`];
+}
+
+/** How a day's cash purchases are counted, or null if they are not. */
+export function purchaseCashFor(
+  extras: string[],
+  date: string,
+  amount: number | null | undefined,
+  lineId?: string
+): SheetPurchaseCashSetup | null {
+  const from = purchaseCashFrom(extras);
+  return from && date >= from ? { amount: Number(amount) > 0 ? Number(amount) : 0, ...(lineId ? { lineId } : {}) } : null;
 }
 
 /* ---------------------------------------------------------
@@ -212,7 +293,7 @@ export function parseSheetExtras(raw: string | null | undefined): string[] {
 export function isSheetExtra(x: unknown): x is string {
   return (
     x === "safe" || x === "change" || x === LOTTERY_ELSEWHERE ||
-    (typeof x === "string" && /^tax:(\d{4}-\d{2}-\d{2}|off)$/.test(x))
+    (typeof x === "string" && /^(tax|buy):(\d{4}-\d{2}-\d{2}|off)$/.test(x))
   );
 }
 
@@ -392,12 +473,24 @@ export function daySheetTotals(
   const sales = bySection.SALES;
   const otherIncome = bySection.OTHER_INCOME;
   const accountedFor = bySection.MONEY_IN;
-  const paidOut = bySection.PAYOUT;
   const lottery = extras.lottery ?? 0;
   const fuel = extras.fuel ?? 0;
   const tax = extras.salesTax ? sheetTax(salesByClass, extras.salesTax) : null;
   const lotteryIn = extras.lotteryElsewhere ? 0 : lottery;
   const cameIn = sales + otherIncome + lotteryIn + fuel + (tax?.added ?? 0);
+
+  // A typed figure on the store's own line is the one that counts; the
+  // purchases stand in only where that line was left alone.
+  let purchaseCash: SheetPurchaseCash | null = null;
+  if (extras.purchaseCash) {
+    const { amount, lineId } = extras.purchaseCash;
+    const own = lineId ? shown.find((l) => l.id === lineId) : undefined;
+    const typed = Boolean(own) && (amounts[own!.id] || 0) !== 0;
+    const added = typed ? 0 : amount;
+    purchaseCash = { amount, added, typed };
+    bySection.PAYOUT += added;
+  }
+  const paidOut = bySection.PAYOUT;
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
 
@@ -414,6 +507,7 @@ export function daySheetTotals(
     fuel,
     accountedFor,
     paidOut,
+    purchaseCash,
     cameIn,
     wentOut,
     gap,

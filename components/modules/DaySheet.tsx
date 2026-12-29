@@ -10,6 +10,8 @@ import {
   billTotal,
   coinTotal,
   daySheetTotals,
+  purchaseCashFor,
+  purchasePayoutLine,
   ownTaxLine,
   taxSetupFor,
   fuelPricePerGallon,
@@ -158,6 +160,8 @@ export function DaySheet({
   const [sheet, setSheet] = useState<Sheet>(BLANK);
   const [checks, setChecks] = useState<Checks>({ opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
   const [lottery, setLottery] = useState<Lottery>({ instant: 0, online: 0, total: 0 });
+  /** What Purchases says went to vendors in cash on this day. */
+  const [cashBought, setCashBought] = useState(0);
   // Which date the figures on screen belong to. Loading is derived from it
   // rather than held separately, so there is no state to set while the
   // effect below is still running.
@@ -215,6 +219,7 @@ export function DaySheet({
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
+        setCashBought(Number(body.purchaseCash) || 0);
         setLoadedDate(d);
       } catch {
         onToast("Couldn't load that day");
@@ -253,6 +258,7 @@ export function DaySheet({
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
+        setCashBought(Number(body.purchaseCash) || 0);
         setLoadedDate(date);
         // First time this store has opened a close-out. Asking for the
         // starting set is a write, so it is a POST — the GET that just
@@ -390,6 +396,9 @@ export function DaySheet({
   // time unless the store asks for it.
   const ownLine = useMemo(() => ownTaxLine(shown), [shown]);
   const typedTax = sheet.salesTaxOverride;
+  // The sheet's own line for cash paid to vendors, where it has one: the
+  // purchases stand in it, and a figure typed there is the one that counts.
+  const payoutLine = useMemo(() => purchasePayoutLine(shown)?.id, [shown]);
   const t = useMemo(
     () =>
       daySheetTotals(shown, live, {
@@ -397,8 +406,9 @@ export function DaySheet({
         lotteryElsewhere: !lotteryHere,
         fuel: fuelSaleTotal(liveFuel),
         salesTax: taxSetupFor(extras, date, taxRules.rates, taxRules.inclusive, typedTax, Boolean(ownLine)),
+        purchaseCash: purchaseCashFor(extras, date, cashBought, payoutLine),
       }),
-    [shown, live, lotteryUsed, lotteryHere, liveFuel, extras, date, taxRules, typedTax, ownLine]
+    [shown, live, lotteryUsed, lotteryHere, liveFuel, extras, date, taxRules, typedTax, ownLine, cashBought, payoutLine]
   );
   const sumOf = useCallback((section: Section) => t.bySection[section], [t]);
 
@@ -729,6 +739,7 @@ export function DaySheet({
               typed={typed}
               onType={(id, v) => setTyped((x) => ({ ...x, [id]: v }))}
               onSave={saveAmount}
+              bought={sec.id === "PAYOUT" && t.purchaseCash ? { ...t.purchaseCash, lineId: payoutLine } : undefined}
             />
           ))}
         </section>
@@ -1085,6 +1096,7 @@ function Group({
   typed,
   onType,
   onSave,
+  bought,
 }: {
   sec: { id: Section; label: string; blurb: string };
   lines: Line[];
@@ -1093,7 +1105,10 @@ function Group({
   typed: Record<string, string>;
   onType: (lineId: string, raw: string) => void;
   onSave: (lineId: string, raw: string) => void;
+  /** Purchases paid in cash today, and the line they stand in. */
+  bought?: { amount: number; added: number; typed: boolean; lineId?: string };
 }) {
+  const standsIn = (l: Line) => bought !== undefined && bought.lineId === l.id && bought.amount > 0;
   return (
     <div className="cs-group" title={sec.blurb}>
       <div className="cs-grouphead">
@@ -1109,6 +1124,13 @@ function Group({
             {/* Only the exception is said. Most departments are taxed,
                 and a hint on every row is a hint nobody reads. */}
             {sec.id === "SALES" && !l.taxable && <span className="hint">Not taxed</span>}
+            {/* Said on the line, because the box beside it is empty and the
+                group total is not: without it the total reads as a mistake. */}
+            {standsIn(l) && (
+              <span className="hint cs-bought">
+                {bought!.typed ? `Typed in. Purchases has ${money(bought!.amount)} paid in cash` : "From Purchases, paid in cash"}
+              </span>
+            )}
           </label>
           <input
             type="number"
@@ -1120,12 +1142,21 @@ function Group({
                with the keystroke. Saving still waits for blur — writing
                every keystroke would store a half-typed "17" as 1. */
             value={typed[l.id] ?? (amounts[l.id] ? String(amounts[l.id]) : "")}
-            placeholder="0.00"
+            placeholder={standsIn(l) && !bought!.typed ? bought!.amount.toFixed(2) : "0.00"}
             onChange={(e) => onType(l.id, e.target.value)}
             onBlur={(e) => onSave(l.id, e.target.value)}
           />
         </div>
       ))}
+      {/* A sheet with no line of its own for it still paid the vendor. */}
+      {bought !== undefined && !bought.lineId && bought.amount > 0 && (
+        <div className="field-row readonly">
+          <label>
+            Purchases paid in cash<span className="hint cs-bought">From Purchases</span>
+          </label>
+          <span className="row-value">{money(bought.amount)}</span>
+        </div>
+      )}
     </div>
   );
 }

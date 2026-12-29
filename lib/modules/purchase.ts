@@ -82,6 +82,18 @@ export function owing(cost: number, p: Payments): number {
   return Math.abs(gap) < 0.005 ? 0 : gap;
 }
 
+/**
+ * What a day's purchases took out of the till.
+ *
+ * Cash only. This is the figure the close-out counts as paid out, so it is
+ * worked out here once: a check or a card payment never left the drawer,
+ * and adding one in would put the day short by an invoice nobody paid in
+ * cash.
+ */
+export function cashPaid(purchases: readonly { [field: string]: unknown }[]): number {
+  return round2(purchases.reduce((t, p) => t + (Number(p.paidCash) > 0 ? Number(p.paidCash) : 0), 0));
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
