@@ -213,7 +213,7 @@ export function ScanInvoices({
       body: JSON.stringify({
         id: d.id, vendor: d.vendor, invoiceNo: d.number, invoiceDate: d.date, dueDate: d.due || null, receivedOn: d.received,
         lines: d.lines.map((l) => ({
-          upc: l.upc, description: l.name, departmentId: l.departmentId, cases: l.cases, unitsPerCase: l.unitsPerCase, caseCost: l.caseCost, charge: l.charge,
+          upc: l.upc, description: l.name, departmentId: l.departmentId, cases: l.cases, unitsPerCase: l.unitsPerCase, caseCost: l.caseCost, charge: l.charge, notForSale: l.notForSale === true,
         })),
       }),
     }).catch(() => null);
@@ -227,7 +227,7 @@ export function ScanInvoices({
     const left = barcodesOn(drafts.filter((x) => x.id !== d.id).flatMap((x) => x.lines));
     if (left.length) void lookUp(left);
     setRecorded({
-      text: `${d.vendor} #${d.number} recorded: ${money(said.total)}, under Daily, Purchases, on ${d.received}.${said.added ? ` ${said.added} new ${said.added === 1 ? "item needs" : "items need"} a price.` : ""}`,
+      text: `${d.vendor} #${d.number} recorded: ${money(said.total)}, under Daily, Purchases, on ${d.received}.${said.added ? ` ${said.added} new ${said.added === 1 ? "item is" : "items are"} in Price book, waiting for a price.` : ""}`,
       moved: said.moved + said.added,
     });
     void reloadVendors();

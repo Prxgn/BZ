@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { StoreInventory } from "./StoreInventory";
 import { Tiles, money, todayStr } from "./common";
 import { downloadCsv, printReport, reportFilename } from "@/lib/modules/export";
 
@@ -182,6 +183,10 @@ export function ReportModule({
           {start} to {end}
         </p>
       </div>
+
+      {/* Above the figures and outside them: a store that has recorded
+          invoices and no close-out yet still has an inventory to look at. */}
+      {mode === "inventory" && <StoreInventory start={start} end={end} onToast={onToast} />}
 
       {loading || !t ? (
         <div className="empty-state">Building report…</div>

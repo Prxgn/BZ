@@ -37,6 +37,7 @@ function cleanLines(raw: unknown): ReceivedLine[] | string {
       unitsPerCase: Number(l?.unitsPerCase),
       caseCost: Number(l?.caseCost),
       charge: l?.charge === true,
+      notForSale: l?.charge !== true && l?.notForSale === true,
     };
     const what = line.description || `line ${i + 1}`;
     if (!(Math.abs(line.cases) <= 100_000) || !(Math.abs(line.caseCost) <= 1_000_000)) return `Check the quantity and cost of ${what}.`;

@@ -6,6 +6,9 @@ import { TANK_GRADES } from "@/lib/modules/fuel";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
 import { PriceSearch } from "./PriceSearch";
+import { NewFromInvoices } from "./invoices/ToPrice";
+import { bookFigures } from "@/lib/invoices/inventory";
+import type { ToPrice } from "@/lib/invoices/receiving";
 
 /* ---------------------------------------------------------
    Shifts — cash reconciliation per cashier, per shift.
@@ -448,28 +451,35 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
      pricing what is in your hand, finding one line among thousands, and
      keeping the list itself. Stacked, they made a page nobody could see
      the top and bottom of at once. */
-  const [tab, setTab] = useState<"scan" | "search" | "list">("scan");
+  const [picked, setTab] = useState<"new" | "scan" | "search" | "list" | null>(null);
+  /* What an invoice brought in and nobody has priced. Listed here because
+     this is where prices are decided; the invoice only says what arrived. */
+  const fresh = useCollection("/api/pricebook/unpriced", onToast);
+  const waiting = fresh.rows as unknown as ToPrice[];
+  /* Lands on the new items when there are some, once the answer is in, and
+     never moves a screen somebody has already chosen a tab on. */
+  const tab = picked ?? (!fresh.loading && waiting.length > 0 ? "new" : "scan");
   const depts = departments.map((d) => ({ id: String(d.id), name: String(d.name) }));
-
-  const margins = items.map((i) => {
-    const cost = Number(i.unitCost);
-    const price = Number(i.retailPrice);
-    return price > 0 ? ((price - cost) / price) * 100 : 0;
-  });
-  const avgMargin = margins.length > 0 ? margins.reduce((s, m) => s + m, 0) / margins.length : 0;
-  const belowCost = items.filter((i) => Number(i.retailPrice) < Number(i.unitCost)).length;
+  const book = bookFigures(items.map((i) => ({ unitCost: Number(i.unitCost), retailPrice: Number(i.retailPrice), forSale: i.active !== false })));
+  const changed = () => {
+    void reload();
+    void fresh.reload();
+    setSaved((n) => n + 1);
+  };
 
   return (
     <>
       <Tiles
         items={[
-          { label: "Items", value: String(items.length), hero: true },
-          { label: "Average margin", value: `${avgMargin.toFixed(1)}%` },
-          { label: "Priced below cost", value: String(belowCost), sub: belowCost ? "needs attention" : "none" },
+          { label: "Items for sale", value: String(book.forSale), hero: true, sub: book.ownUse ? `${book.ownUse} not for sale` : undefined },
+          { label: "Average margin", value: `${book.avgMargin.toFixed(1)}%` },
+          { label: "Waiting for a price", value: String(book.unpriced), sub: waiting.length ? `${waiting.length} new from invoices` : book.unpriced ? "the register asks each time" : "none" },
+          { label: "Priced below cost", value: String(book.belowCost), sub: book.belowCost ? "needs attention" : "none" },
         ]}
       />
       <div className="pb-tabs">
         {([
+          ["new", "New from invoices", "What a delivery brought in, waiting for a price"],
           ["scan", "Scan & price", "Something in your hand"],
           ["search", "Search", "Find a line among thousands"],
           ["list", "All items", "Keep the list itself"],
@@ -481,22 +491,16 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
             title={why}
           >
             {label}
+            {id === "new" && waiting.length > 0 && <span className="count-pill inv-tabcount">{waiting.length}</span>}
           </button>
         ))}
       </div>
 
       {/* Scanning first, because on a shop floor the item is in your hand
           and the table is the thing you would rather not open. */}
-      {tab === "scan" && (
-        <ScanPrice
-          departments={depts}
-          onToast={onToast}
-          onChanged={() => {
-            void reload();
-            setSaved((n) => n + 1);
-          }}
-        />
-      )}
+      {tab === "new" && <NewFromInvoices rows={waiting} loading={fresh.loading} onToast={onToast} onChanged={changed} />}
+
+      {tab === "scan" && <ScanPrice departments={depts} onToast={onToast} onChanged={changed} />}
 
       {tab === "search" && <PriceSearch departments={depts} onToast={onToast} />}
 
@@ -520,19 +524,21 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
           },
           { key: "unitCost", label: "Unit cost", type: "money" },
           { key: "retailPrice", label: "Retail", type: "money" },
+          // Off for what the store uses itself: the register will not ring it.
+          { key: "active", label: "For sale", type: "checkbox" },
         ]}
         columns={[
           { key: "description", label: "Item" },
           { key: "upc", label: "UPC" },
           { key: "unitCost", label: "Cost", format: (r) => money(Number(r.unitCost)) },
-          { key: "retailPrice", label: "Retail", format: (r) => money(Number(r.retailPrice)) },
+          { key: "retailPrice", label: "Retail", format: (r) => (r.active === false ? "Not for sale" : Number(r.retailPrice) > 0 ? money(Number(r.retailPrice)) : "No price yet") },
           {
             key: "margin",
             label: "Margin",
             format: (r) => {
               const c = Number(r.unitCost);
               const p = Number(r.retailPrice);
-              return p > 0 ? `${(((p - c) / p) * 100).toFixed(1)}%` : "—";
+              return p > 0 && r.active !== false ? `${(((p - c) / p) * 100).toFixed(1)}%` : "—";
             },
           },
         ]}

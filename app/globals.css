@@ -4777,6 +4777,22 @@ select.reg-text{appearance:auto;}
 
 /* ---------- Invoices ---------- */
 .inv-tabcount{margin-left:6px;}
+/* A line the store keeps for itself, and the store's inventory by department. */
+.inv-line .inv-own{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--ink-soft);cursor:pointer;}
+.inv-line .inv-own input{width:auto;min-height:0;padding:0;margin:0;accent-color:var(--gold);}
+.inv-line .inv-own.on{color:var(--ink);font-weight:600;}
+.inv-line .inv-own:has(input:disabled){cursor:not-allowed;opacity:.6;}
+.inv-ownnote{margin:10px 0 0;}
+.store-inv{margin-bottom:16px;}
+.store-inv-sum{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 12px;font-size:13px;color:var(--ink-soft);}
+.store-inv-sum b{color:var(--ink);font-size:15px;}
+.store-inv-todo{color:var(--gold-ink,var(--gold));font-weight:600;}
+table.data-table.store-inv-table thead th{cursor:default;}
+tr.store-inv-group td{background:var(--sunken);border-top:1px solid var(--line);}
+tr.store-inv-group .hint,.store-inv-table .hint{display:block;font-size:11px;color:var(--ink-soft);font-weight:400;}
+tr.store-inv-group.own td{font-style:normal;}
+@media print{.store-inv .form-field{display:none;}}
+
 .inv-drop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1.5px dashed var(--rule-strong);border-radius:var(--radius);padding:18px 14px;margin-top:10px;}
 .inv-drop.over{border-color:var(--gold);background:var(--gold-bg);}
 .inv-drop .helper-inline{margin:0;}

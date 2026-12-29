@@ -24,6 +24,9 @@ export interface ReceivedLine {
   caseCost: number;
   /** Tax, a deposit, delivery: money on the invoice that is not stock. */
   charge: boolean;
+  /** Stock the store uses and does not sell: cups, bags, till rolls. It is
+      received and costed like anything else and never offered at the till. */
+  notForSale?: boolean;
 }
 
 export interface Delivery {
@@ -41,9 +44,35 @@ export interface KnownItem {
   unitsPerCase: number | null;
   unitCost: number;
   retailPrice: number;
+  /** False for something the store keeps for its own use. */
+  forSale: boolean;
   /** Newest first. */
   deliveries: Delivery[];
 }
+
+/**
+ * The price a known item is selling at, when an invoice must leave it on
+ * sale. Somebody ticking the wrong box on a delivery would otherwise take a
+ * selling item off the register, and the first anyone knew would be a
+ * customer at the counter.
+ */
+export const sellingAt = (known: KnownItem | undefined): number | null => (known && known.forSale && known.retailPrice > 0 ? known.retailPrice : null);
+
+/**
+ * What recording a line does to whether its item is for sale: true or false
+ * to set it, null to leave it alone.
+ *
+ * Something new is for sale unless the line says otherwise. Something known
+ * follows the line, except that an item already selling at a price stays.
+ */
+export function saleAfter(notForSale: boolean, known: KnownItem | undefined): boolean | null {
+  if (!known) return !notForSale;
+  if (sellingAt(known) !== null) return null;
+  return known.forSale === !notForSale ? null : !notForSale;
+}
+
+/** Whether a line marked as the store's own is taken at its word. */
+export const keptForStore = (notForSale: boolean | undefined, known: KnownItem | undefined): boolean => Boolean(notForSale) && sellingAt(known) === null;
 
 const cents = (n: number) => Math.round((Number(n) || 0) * 100);
 const round2 = (n: number) => cents(n) / 100;
@@ -67,16 +96,21 @@ export const invoiceTotal = (lines: Pick<ReceivedLine, "cases" | "caseCost">[]) 
 
 /** Cost by department, and what it should sell for at each one's margin. */
 export function departmentCosts(
-  lines: Pick<ReceivedLine, "departmentId" | "cases" | "caseCost">[],
+  lines: Pick<ReceivedLine, "departmentId" | "cases" | "caseCost" | "notForSale">[],
   marginOf: (departmentId: string) => number
 ): { departmentId: string | null; cost: number; retail: number }[] {
-  const by = new Map<string | null, number>();
-  for (const l of lines) by.set(l.departmentId, (by.get(l.departmentId) ?? 0) + cents(lineCost(l)));
-  return [...by].filter(([, c]) => c !== 0).map(([departmentId, c]) => {
+  const by = new Map<string | null, { cost: number; selling: number }>();
+  for (const l of lines) {
+    const have = by.get(l.departmentId) ?? { cost: 0, selling: 0 };
+    const c = cents(lineCost(l));
+    by.set(l.departmentId, { cost: have.cost + c, selling: have.selling + (l.notForSale ? 0 : c) });
+  }
+  return [...by].filter(([, c]) => c.cost !== 0).map(([departmentId, c]) => {
     const margin = departmentId ? marginOf(departmentId) : 0;
     // No margin set is no shelf price, the same as the Purchases grid: a
-    // department of bags and till rolls is not for sale at cost.
-    return { departmentId, cost: c / 100, retail: margin > 0 ? retailFromCost(c / 100, margin) : 0 };
+    // department of bags and till rolls is not for sale at cost. Nor is a
+    // line marked as the store's own: it is paid for and sells for nothing.
+    return { departmentId, cost: c.cost / 100, retail: margin > 0 && c.selling !== 0 ? retailFromCost(c.selling / 100, margin) : 0 };
   });
 }
 
@@ -150,6 +184,8 @@ export interface ChangeRow {
     unitCost: number;
     retailPrice: number;
     packSize: number;
+    /** False when the store keeps it for its own use. Absent means for sale. */
+    active?: boolean;
     department: { name: string; margin: number } | null;
   };
 }
@@ -192,6 +228,8 @@ export function openPriceUpdates(rows: ChangeRow[]): PriceUpdate[] {
     const top = changes[0];
     const { item } = top;
     if (!top.reason.startsWith(INVOICE_REASON) || top.newCost === null) continue;
+    // Nothing the store uses itself has a shelf price to reconsider.
+    if (item.active === false) continue;
     // The items list edits an item without leaving a row, so look at the
     // item too: a price or cost that has moved since has been dealt with.
     if (Math.abs(item.retailPrice - top.newPrice) > 0.004 || Math.abs(item.unitCost - top.newCost) > 0.00005) continue;
@@ -217,6 +255,34 @@ export function openPriceUpdates(rows: ChangeRow[]): PriceUpdate[] {
   // Rises first, biggest first: those are the ones losing money today.
   return out.sort((a, b) => (b.percent ?? -1000) - (a.percent ?? -1000) || a.description.localeCompare(b.description));
 }
+
+/* ---------------- New from invoices, waiting for a price ---------------- */
+
+/** The most the price book lists at once; past it, it says so. */
+export const MAX_TO_PRICE = 500;
+
+/** Something that came in on an invoice, is for sale, and has no price. */
+export interface ToPrice {
+  id: string;
+  upc: string;
+  description: string;
+  department: string;
+  /** The department's margin, as a fraction, for a suggested price. */
+  margin: number;
+  unitCost: number;
+  packSize: number;
+  /** The latest delivery, when one can be found. */
+  lastDate: string;
+  lastVendor: string;
+}
+
+/** Newest delivery first: that is the box still on the floor. */
+export const sortToPrice = (rows: ToPrice[]): ToPrice[] =>
+  [...rows].sort((a, b) => b.lastDate.localeCompare(a.lastDate) || a.description.localeCompare(b.description) || a.id.localeCompare(b.id));
+
+/** A first price for something new: its cost at the department's margin, or
+    null when the department has none and the owner must say. */
+export const firstPrice = (r: Pick<ToPrice, "unitCost" | "margin">): number | null => suggestedPrice(null, r.unitCost, 0, r.margin);
 
 /* ---------------- What came in, and when ---------------- */
 

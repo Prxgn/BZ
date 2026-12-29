@@ -325,6 +325,27 @@ is waiting for an answer for as long as it is the item's newest row, so
 there is no "done" flag to keep in step. New items go in at price 0, which
 the register already treats as "ask", never as free.
 
+**Not for sale.** A line can be ticked as something the store uses itself
+(cups, bags, till rolls). It is received and costed like anything else, its
+item goes in the price book switched off (`Item.active = false`, which is
+what "not for sale" *is*: the register will not ring it), and it is never
+asked for a price. There is no column for it and no migration. The rules
+are pure, in `lib/invoices/receiving.ts`: `saleAfter` says what recording a
+line does to the switch, and an item already **selling at a price is never
+switched off by an invoice** (`sellingAt`) — a wrong tick on a delivery
+must not take a product off the register. The tick is remembered: the next
+delivery of the same barcode arrives ticked (`applyKnown`).
+
+Everything else that is new shows in **Price book → New from invoices**
+(`toPrice` in `lib/invoices/server.ts`: for sale, no price, came in on an
+invoice), to be priced or marked not for sale there
+(`/api/pricebook/forsale`, which refuses tag-along charges). **Inventory**
+has a Store inventory card (`lib/invoices/inventory.ts`, pure): what came
+in on invoices between the screen's two days, by the item's department,
+with what the store keeps for itself in a group of its own. It is what was
+*received*; it does not claim to be what is on the shelf, because most
+stores key sales by department and nothing knows which can left.
+
 **Every store has it.** It was tried in one store first, and since there
 is one deployment for every store the trial was a question the screen
 asks: `lib/invoices/pilot.ts`. `EVERY_STORE` there is now on. Turned off,

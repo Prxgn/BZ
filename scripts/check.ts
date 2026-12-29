@@ -33,6 +33,9 @@ import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, 
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
+import * as recv from "../lib/invoices/receiving";
+import * as draftOf from "../lib/invoices/draft";
+import * as inv from "../lib/invoices/inventory";
 import { LABEL_SIZES, MAX_COPIES, MAX_LABELS, MAX_LABEL_DAYS, addLabels, barRuns, barcodeBits, changedItems, checkDigitOk as upcCheckOk, copiesOf, labelCount, labelDaysOf, labelProblem, priceParts, printed, setCopies, type LabelItem, type LabelLine } from "../lib/register/labels";
 import { MAX_STOCK_ITEMS, MAX_STOCK_QTY, OUT_REASONS, STOCK_HISTORY, countGap, daysLeft, entryText, isLow, lowAtOf, onHand, qtyOf, qtyText, reasonOf, sortStock, stockItemProblem, stockValue, stockValueText } from "../lib/register/stock";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
@@ -9392,7 +9395,7 @@ section("Scanning invoices");
 
   const coke = "049000028904";
   const item = (over: Partial<KnownItem> = {}): KnownItem => ({
-    itemId: "i", description: "Coca Cola 12oz", departmentId: "Soda", unitsPerCase: 12, unitCost: 0.5, retailPrice: 1,
+    itemId: "i", description: "Coca Cola 12oz", departmentId: "Soda", unitsPerCase: 12, unitCost: 0.5, retailPrice: 1, forSale: true,
     deliveries: [{ date: "2026-11-01", vendor: "Bottler", unitCost: 0.5 }], ...over,
   });
   const cased = (caseCost: number) => ({ caseCost, unitsPerCase: 12 });
@@ -11678,4 +11681,151 @@ section("The register: shelf labels");
   /* Paper: only the labels, black on white, none cut in half by a page. */
   eq("printed, the sheet is all there is, and no label is split across pages", /\.reg\.reg-labels > \.reg-top,\.reg-labels \.reg-repcard\{display:none !important;\}/.test(css) && /\.reg-label\{[^}]*break-inside:avoid;page-break-inside:avoid;/.test(css) && /\.reg-labelsheet\{[^}]*background:#fff;color:#000;/.test(css) && /\.reg-labelbars svg\{[^}]*fill:#000;shape-rendering:crispEdges;\}/.test(css), true);
   eq("labels need no database update", EXPECTED_MIGRATIONS.some((m) => /label/i.test(m)), false);
+}
+
+/* ---------------------------------------------------------
+   Invoices: what the store keeps for itself, the price book's
+   list of new items, and store inventory.
+
+   The person recording a delivery says which lines are the
+   store's own (cups, bags, till rolls). Everything else that
+   is new goes to the price book to be priced. Inventory lists
+   what came in, by department.
+--------------------------------------------------------- */
+section("Invoices: not for sale, new items to price, store inventory");
+
+{
+  const known = (over: Partial<recv.KnownItem> = {}): recv.KnownItem => ({ itemId: "i", description: "Cups", departmentId: null, unitsPerCase: 50, unitCost: 0.4, retailPrice: 0, forSale: true, deliveries: [], ...over });
+  const selling = known({ retailPrice: 2.59 });
+  const ownUse = known({ forSale: false });
+
+  eq("something new is for sale unless the line says it is the store's own", [recv.saleAfter(false, undefined), recv.saleAfter(true, undefined)], [true, false]);
+  /* The wrong box ticked on a delivery must not take a selling item off the register. */
+  eq("an item already selling at a price stays on sale, whatever the line says", [recv.saleAfter(true, selling), recv.saleAfter(false, selling), recv.sellingAt(selling)], [null, null, 2.59]);
+  eq("one in the book with no price yet follows the line", [recv.saleAfter(true, known()), recv.saleAfter(false, known())], [false, null]);
+  eq("one kept for the store goes back on sale when a delivery is left unticked", [recv.saleAfter(false, ownUse), recv.saleAfter(true, ownUse)], [true, null]);
+  eq("only an item on sale at a price counts as selling", [recv.sellingAt(known()), recv.sellingAt(known({ forSale: false, retailPrice: 2 })), recv.sellingAt(undefined)], [null, null, null]);
+  eq("a tick is taken at its word except on a selling item", [recv.keptForStore(true, undefined), recv.keptForStore(true, known()), recv.keptForStore(true, selling), recv.keptForStore(false, known()), recv.keptForStore(undefined, known())], [true, true, false, false, false]);
+
+  /* Paid for, and sells for nothing: its cost is the store's, its retail is none. */
+  eq("what the store keeps is costed and given no retail", recv.departmentCosts(
+    [{ departmentId: "Soda", cases: 2, caseCost: 6 }, { departmentId: "Soda", cases: 1, caseCost: 3, notForSale: true }, { departmentId: "Paper", cases: 1, caseCost: 20, notForSale: true }],
+    () => 0.25), [{ departmentId: "Soda", cost: 15, retail: 16 }, { departmentId: "Paper", cost: 20, retail: 0 }]);
+
+  /* The list of price questions. */
+  const change = (active: boolean | undefined): recv.ChangeRow => ({
+    itemId: "i", oldCost: null, newCost: 0.4, newPrice: 0, reason: "vendor_invoice:a", effectiveOn: "2026-12-28",
+    item: { upc: "071100000011", description: "Cups", unitCost: 0.4, retailPrice: 0, packSize: 50, active, department: null },
+  });
+  eq("nothing the store keeps for itself is asked for a price", [recv.openPriceUpdates([change(false)]).length, recv.openPriceUpdates([change(true)]).length, recv.openPriceUpdates([change(undefined)]).length], [0, 1, 1]);
+
+  /* New from invoices. */
+  const tp = (id: string, lastDate: string, description = id): recv.ToPrice => ({ id, upc: "", description, department: "", margin: 0, unitCost: 1, packSize: 1, lastDate, lastVendor: "" });
+  eq("what is waiting for a price is listed newest delivery first, then by name", recv.sortToPrice([tp("b", "2026-12-01"), tp("z", "2026-12-28"), tp("a", "2026-12-28"), tp("n", "")]).map((r) => r.id), ["a", "z", "b", "n"]);
+  eq("a first price is the cost at the department's margin, and nothing is made up without one", [recv.firstPrice({ unitCost: 0.75, margin: 0.25 }), recv.firstPrice({ unitCost: 0.75, margin: 0 }), recv.firstPrice({ unitCost: 0, margin: 0.25 }), recv.firstPrice({ unitCost: 0.75, margin: 0.25 }) === recv.suggestedPrice(null, 0.75, 0, 0.25)], [1.09, null, null, true]);
+
+  /* The draft on screen. */
+  const d = draftOf.blankDraft({ lines: [
+    draftOf.blankLine({ key: "a", upc: "071100000011", name: "Cups" }), draftOf.blankLine({ key: "b", upc: "071100000011", name: "Cups again" }),
+    draftOf.blankLine({ key: "c", upc: "049000028911", name: "Coke" }), draftOf.blankLine({ key: "d", upc: "", name: "No barcode" }), // A charge that somehow carries the cups' barcode is still a charge.
+    draftOf.blankLine({ key: "e", charge: true, name: "Fee", upc: "071100000011" }),
+    draftOf.blankLine({ key: "f", upc: "", name: "Another with none" }),
+  ] });
+  const book = { "049000028911": selling };
+  const marked = draftOf.setNotForSale(d, "a", true, book);
+  /* A second line of the same cups is the same cups. */
+  eq("marking a line marks every line of the same product, and no other", marked.lines.map((l) => Boolean(l.notForSale)), [true, true, false, false, false, false]);
+  eq("and unmarking it unmarks them", draftOf.setNotForSale(marked, "b", false, book).lines.map((l) => Boolean(l.notForSale)), [false, false, false, false, false, false]);
+  eq("a selling item cannot be marked, and says why", [draftOf.setNotForSale(d, "c", true, book).lines[2].notForSale, draftOf.lockedOnSale(d.lines[2], book), draftOf.lockedOnSale(d.lines[0], book)], [false, "On sale at $2.59. To stop selling it, change it in Price book.", null]);
+  eq("a line with no barcode is only itself, and a charge is never marked", [draftOf.setNotForSale(d, "d", true, book).lines.map((l) => Boolean(l.notForSale)), draftOf.setNotForSale(d, "e", true, book) === d], [[false, false, false, true, false, false], true]);
+  eq("the count of what is marked is over goods", draftOf.ownUseCount(marked), 2);
+  eq("the mark is sent with the line, and never with a charge", [draftOf.asReceived(marked.lines[0]).notForSale, draftOf.asReceived(d.lines[0]).notForSale, draftOf.asReceived({ ...d.lines[4], notForSale: true }).notForSale], [true, false, false]);
+  const ctx = (k: recv.KnownItem): draftOf.Context => ({ known: { "071100000011": k }, vendors: [], departments: [], today: "2026-12-29" });
+  /* Marked once, remembered: nobody ticks the same cups on every delivery. */
+  eq("a line of something the store keeps arrives already marked", [draftOf.applyKnown(d.lines[0], "", ctx(ownUse)).notForSale, draftOf.applyKnown(d.lines[0], "", ctx(known())).notForSale, draftOf.applyKnown({ ...d.lines[0], notForSale: true }, "", ctx(known())).notForSale, draftOf.applyKnown({ ...d.lines[0], notForSale: true }, "", ctx(selling)).notForSale], [true, false, true, false]);
+
+  /* Store inventory. */
+  const ln = (over: Partial<inv.InventoryLine>): inv.InventoryLine => ({ itemId: "coke", upc: "049000028911", description: "Coke 20oz", quantity: 24, unitCost: 1.25, date: "2026-12-10", vendor: "Bottler", department: "Soda", packSize: 24, retailPrice: 2.59, forSale: true, ...over });
+  const got = inv.storeInventory([
+    ln({}), ln({ quantity: 48, unitCost: 1.3, date: "2026-12-20", vendor: "Other" }), ln({ date: "2026-12-05", quantity: 12, unitCost: 1.2 }),
+    ln({ itemId: "chips", upc: "1", description: "Chips", department: "Snacks", quantity: 10, unitCost: 0.5, retailPrice: 0, packSize: 1 }),
+    ln({ itemId: "gum", upc: "2", description: "Gum", department: "", quantity: 20, unitCost: 0.25, retailPrice: 1, packSize: 20 }),
+    // Switched off with the price it last sold at still on it.
+    ln({ itemId: "cups", upc: "3", description: "Cups", department: "Soda", quantity: 100, unitCost: 0.4, retailPrice: 3, forSale: false, packSize: 50 }),
+    ln({ itemId: null, upc: "", description: "Loose Bananas", department: "", quantity: 40, unitCost: 0.25, retailPrice: 0, packSize: 1 }),
+    ln({ itemId: null, upc: "", description: " loose bananas ", department: "", quantity: 10, unitCost: 0.25, retailPrice: 0, packSize: 1, date: "2026-12-12" }),
+    ln({ itemId: "fee", description: "Delivery", quantity: 0, unitCost: 0 }),
+  ]);
+  eq("inventory is by department, then what has none, then what the store keeps", got.groups.map((g) => [g.key, g.name, g.items.map((i) => i.description)]), [["dept:Snacks", "Snacks", ["Chips"]], ["dept:Soda", "Soda", ["Coke 20oz"]], ["none", inv.NO_DEPARTMENT, ["Gum", "Loose Bananas"]], ["own", inv.OWN_USE, ["Cups"]]]);
+  const coke = got.groups[1].items[0];
+  /* Three deliveries of one item are one row: all of it, and the latest cost. */
+  eq("an item is one row over every delivery, with its latest", [coke.units, coke.cost, coke.deliveries, coke.lastDate, coke.lastVendor, coke.lastCost], [84, 106.8, 3, "2026-12-20", "Other", 1.3]);
+  eq("a line the price book could not take is listed under what it was called", got.groups[2].items[1], { id: "line:loose bananas", upc: "", description: "Loose Bananas", packSize: 1, units: 50, cost: 12.5, deliveries: 2, lastDate: "2026-12-12", lastVendor: "Bottler", lastCost: 0.25, retailPrice: 0, forSale: true });
+  /* Under Not for sale whatever department its cost went to: nobody looks for cups under Soda. */
+  eq("what the store keeps is its own group, and worth nothing at retail", [got.groups[3].units, got.groups[3].cost, got.groups[3].retail], [100, 40, 0]);
+  eq("a group is totalled, and only what has a price is worth anything at retail", [got.groups[1].units, got.groups[1].cost, got.groups[1].retail, got.groups[0].retail, got.groups[2].retail], [84, 106.8, 217.56, 0, 20]);
+  eq("the whole is the sum of the groups, and a charge is no stock", [got.items, got.units, got.cost, got.retail], [5, 264, 169.3, 237.56]);
+  /* Chips: in the book, for sale, no price. Not the bananas, which the book never took. */
+  eq("what is waiting for a price is counted", got.unpriced, 1);
+  eq("nothing received is nothing listed", inv.storeInventory([]), { groups: [], items: 0, units: 0, cost: 0, retail: 0, unpriced: 0 });
+
+  const found = inv.findInInventory(got.groups, " gum ");
+  eq("a search keeps what matches, and totals what is shown", found.map((g) => [g.name, g.items.map((i) => i.description), g.units, g.cost, g.retail]), [[inv.NO_DEPARTMENT, ["Gum"], 20, 5, 20]]);
+  eq("it finds by department, by barcode and by vendor, and nothing is everything", [inv.findInInventory(got.groups, "soda").map((g) => g.name), inv.findInInventory(got.groups, "049000").map((g) => g.name), inv.findInInventory(got.groups, "other").map((g) => g.name), inv.findInInventory(got.groups, "") === got.groups, inv.findInInventory(got.groups, "zzz")], [["Soda"], ["Soda"], ["Soda"], true, []]);
+  eq("a count of singles reads in cases where the item comes by the case", [inv.inCases(84, 24), inv.inCases(48, 24), inv.inCases(24, 24), inv.inCases(10, 24), inv.inCases(10, 1), inv.inCases(2.5, 2), inv.inCases(0, 12)], ["3 cases + 12", "2 cases", "1 case", "", "", "", ""]);
+
+  /* The price book's tiles. */
+  eq("only what is for sale at a price has a margin", inv.bookFigures([{ unitCost: 1, retailPrice: 2, forSale: true }, { unitCost: 3, retailPrice: 2, forSale: true }, { unitCost: 1, retailPrice: 0, forSale: true }, { unitCost: 5, retailPrice: 0, forSale: false }, { unitCost: 5, retailPrice: 1, forSale: false }]), { forSale: 3, ownUse: 2, unpriced: 1, belowCost: 1, avgMargin: 0 });
+  eq("an empty book is all zeroes", inv.bookFigures([]), { forSale: 0, ownUse: 0, unpriced: 0, belowCost: 0, avgMargin: 0 });
+
+  /* ---- The server and the screens. ---- */
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const server = read("lib/invoices/server.ts");
+  const record = server.slice(server.indexOf("export async function recordInvoice"), server.indexOf("export async function removeInvoice"));
+  const pure = [read("lib/invoices/inventory.ts"), read("lib/invoices/receiving.ts")];
+
+  eq("the arithmetic reaches no database", pure.map((t) => /lib\/prisma|node:|\.\/server/.test(t)), [false, false]);
+  eq("recording goes by the rule the checks above hold", /const sale = saleAfter\(ownUse\.has\(key\), k\);/.test(record) && /active: sale !== false,/.test(record) && /\.\.\.\(sale === null \? \{\} : \{ active: sale \}\),/.test(record), true);
+  eq("a product marked on one line is marked on all of its lines", /const ownUse = new Set\(lines\.filter\(\(x\) => x\.key && x\.l\.notForSale\)\.map\(\(x\) => x\.key\)\);/.test(record), true);
+  /* The row is what puts it in front of the owner if it ever goes on sale. */
+  eq("a new item leaves its row either way, and only what is for sale is counted as needing a price", /changes\.push\(\{ \.\.\.note, oldPrice: null, newPrice: 0, oldCost: null \}\);\s*if \(sale !== false\) toPrice\+\+;/.test(record) && /if \(sale === true && !\(k\.retailPrice > 0\)\) toPrice\+\+;/.test(record) && /added: toPrice \};/.test(record), true);
+  eq("the purchase is costed with the mark, and a selling item's is not taken", /notForSale: keptForStore\(Boolean\(key\) && ownUse\.has\(key\), known\[l\.upc\]\)/.test(record), true);
+  eq("what the store knows about a barcode says whether it is for sale", /forSale: i\.active,/.test(server) && /packSize: true, active: true \},\s*orderBy: \{ id: "asc" \}/.test(server), true);
+  eq("the route takes the mark, and never on a charge", /notForSale: l\?\.charge !== true && l\?\.notForSale === true,/.test(read("app/api/invoices/route.ts")), true);
+  eq("the screen sends it", /charge: l\.charge, notForSale: l\.notForSale === true,/.test(read("components/modules/invoices/ScanInvoices.tsx")), true);
+  eq("the price questions are asked with the item's switch in hand", /packSize: true, active: true, department:/.test(read("app/api/invoices/prices/route.ts")), true);
+
+  const toPrice = server.slice(server.indexOf("export async function toPrice"), server.indexOf("export type SaleSwitch"));
+  eq("new from invoices is this store's, for sale, unpriced, and came in on one of its invoices", /where: \{ storeId, active: true, retailPrice: \{ lte: 0 \}, NOT: \{ upc: \{ startsWith: TAG_CODE \} \}, invoiceLines: \{ some: \{ invoice: \{ storeId \} \} \} \},/.test(toPrice) && /take: MAX_TO_PRICE,/.test(toPrice) && /invoice: \{ storeId \} \},\s*select: \{ itemId: true, invoiceId: true,/.test(toPrice), true);
+  const sw = server.slice(server.indexOf("export async function setForSale"), server.indexOf("/* ---------------- Store inventory"));
+  eq("the switch proves the item is the store's, and writes with the store named", /prisma\.item\.findFirst\(\{ where: \{ id: itemId, storeId \}/.test(sw) && /prisma\.item\.updateMany\(\{ where: \{ id: item\.id, storeId \}, data: \{ active: forSale \} \}\)/.test(sw), true);
+  /* Tag-alongs switches those itself, and a charge "for sale" would ring alone. */
+  eq("a charge that rides on other items is not switched here", /if \(item\.upc\.startsWith\(TAG_CODE\) \|\| item\._count\.carriedBy > 0\) \{\s*return \{ ok: false, status: 409,/.test(sw), true);
+  const between = server.slice(server.indexOf("export async function receivedBetween"));
+  eq("inventory reads this store's purchases, invoices and lines, held to the days asked", /prisma\.purchase\.findMany\(\{ where: \{ storeId, date: \{ gte: start, lte: end \} \}/.test(between) && /where: \{ storeId, OR: \[\{ id: \{ in: bought\.map\(\(p\) => p\.id\) \} \}, \{ invoiceDate: \{ gte: start, lte: end \} \}\] \},/.test(between) && /\.filter\(\(i\) => i\.date >= start && i\.date <= end\);/.test(between) && /quantity: \{ gt: 0 \}, invoice: \{ storeId \} \},/.test(between), true);
+  eq("a line with no item is for sale, and an item says for itself", /forSale: l\.item\?\.active \?\? true,/.test(between), true);
+
+  const routes = ["app/api/invoices/inventory/route.ts", "app/api/pricebook/unpriced/route.ts", "app/api/pricebook/forsale/route.ts"].map(read);
+  eq("each new route asks who is signed in and works on their store", routes.map((r) => /const \{ session, response \} = await requireSession\(request\);\s*if \(!session\) return response;/.test(r) && /session\.storeId/.test(r) && !/storeId: (body|q)\b/.test(r)), [true, true, true]);
+  eq("the inventory route refuses days that are not days", /if \(!isRouteDate\(start\) \|\| !isRouteDate\(end\) \|\| start > end\) return NextResponse\.json\(\{ error: "Check the dates\." \}, \{ status: 400 \}\);/.test(routes[0]), true);
+  eq("the switch takes a yes or a no and nothing else", /typeof body\?\.itemId !== "string" \|\| typeof body\.forSale !== "boolean"/.test(routes[2]), true);
+  /* Invoices, the price book and inventory are the owner's: a cashier has no screen for them. */
+  eq("a cashier reaches none of it", [canAccess("CLERK", "/api/invoices/inventory", "GET"), canAccess("CLERK", "/api/pricebook/unpriced", "GET"), canAccess("CLERK", "/api/pricebook/forsale", "POST"), canAccess("OWNER", "/api/pricebook/forsale", "POST")], [false, false, false, true]);
+
+  const draftScreen = read("components/modules/invoices/DraftInvoice.tsx");
+  eq("the box on a line is the draft's rule, locked where an item is selling, and absent on a charge", /locked=\{lockedOnSale\(l, known\)\}/.test(draftScreen) && /onOwnUse=\{\(on\) => onChange\(\(x\) => setNotForSale\(x, l\.key, on, known\)\)\}/.test(draftScreen) && /\{!l\.charge && \(\s*<label className=\{`inv-own/.test(draftScreen) && /checked=\{Boolean\(l\.notForSale\)\} disabled=\{locked !== null\}/.test(draftScreen), true);
+  const book2 = read("components/modules/ShiftModule.tsx");
+  eq("the price book lists what is new from invoices, and lands there when there is some", /useCollection\("\/api\/pricebook\/unpriced", onToast\)/.test(book2) && /const tab = picked \?\? \(!fresh\.loading && waiting\.length > 0 \? "new" : "scan"\);/.test(book2) && /\{tab === "new" && <NewFromInvoices rows=\{waiting\}/.test(book2), true);
+  eq("its tiles are the figures the checks above hold, and the list has the switch", /bookFigures\(items\.map\(\(i\) => \(\{ unitCost: Number\(i\.unitCost\), retailPrice: Number\(i\.retailPrice\), forSale: i\.active !== false \}\)\)\)/.test(book2) && /\{ key: "active", label: "For sale", type: "checkbox" \},/.test(book2), true);
+  const fresh = read("components/modules/invoices/ToPrice.tsx");
+  eq("pricing a new item goes to the route that leaves a dated row, and marking it to the switch", /send\("\/api\/invoices\/prices", \{ itemId: r\.id, price: asked \}/.test(fresh) && /send\("\/api\/pricebook\/forsale", \{ itemId: r\.id, forSale: false \}/.test(fresh) && /disabled=\{busy \|\| !\(asked > 0\)\}/.test(fresh), true);
+  eq("a price under cost is said before it is saved", /\{asked > 0 && asked < r\.unitCost && <span className="badge-80">below cost<\/span>\}/.test(fresh), true);
+  const invScreen = read("components/modules/StoreInventory.tsx");
+  eq("the inventory screen shows the search through the rule, and reaches no database", /findInInventory\(data\.groups, find\)/.test(invScreen) && !/lib\/prisma|invoices\/server|node:/.test(invScreen + fresh) && /fetch\(`\/api\/invoices\/inventory\?start=\$\{start\}&end=\$\{end\}`, \{ signal: ac\.signal \}\)/.test(invScreen), true);
+  /* A window asked for and then changed must not be answered by the other. */
+  eq("an answer for other days is not shown", /const data = got\?\.range === range \? got\.data : null;/.test(invScreen), true);
+  eq("Inventory shows it whether or not the day sheets have figures", /\{mode === "inventory" && <StoreInventory start=\{start\} end=\{end\} onToast=\{onToast\} \/>\}\s*\{loading \|\| !t \? \(/.test(read("components/modules/ReportModule.tsx")), true);
+  eq("none of this needs a database update", EXPECTED_MIGRATIONS.length, 41);
 }

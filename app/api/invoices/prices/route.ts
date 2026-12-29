@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     where: { storeId: session.storeId, createdAt: { gt: new Date(Date.now() - 180 * 86_400_000) } },
     select: {
       itemId: true, oldCost: true, newCost: true, newPrice: true, reason: true, effectiveOn: true,
-      item: { select: { upc: true, description: true, unitCost: true, retailPrice: true, packSize: true, department: { select: { name: true, margin: true } } } },
+      item: { select: { upc: true, description: true, unitCost: true, retailPrice: true, packSize: true, active: true, department: { select: { name: true, margin: true } } } },
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 5000,

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import {
-  asReceived, blankLine, blocker, casesOf, doubts, goods, moveOn, needUnits, proof, setDepartment, toCheck, totalOf,
+  asReceived, blankLine, blocker, casesOf, doubts, goods, lockedOnSale, moveOn, needUnits, ownUseCount, proof, setDepartment, setNotForSale, toCheck, totalOf,
   type Draft, type DraftLine,
 } from "@/lib/invoices/draft";
 import { costEach, departmentCosts, lineCost, suggestedPrice, unitsIn, type CostMove, type KnownItem } from "@/lib/invoices/receiving";
@@ -238,6 +238,8 @@ export function DraftInvoice({ draft: d, known, departments, busy, onChange, onN
                 departments={departments}
                 onSet={(patch) => setLine(l.key, patch)}
                 onDepartment={(id) => onChange((x) => setDepartment(x, l.key, id))}
+                locked={lockedOnSale(l, known)}
+                onOwnUse={(on) => onChange((x) => setNotForSale(x, l.key, on, known))}
                 onBarcode={(upc) => {
                   setLine(l.key, { upc });
                   onBarcode(l.key, upc);
@@ -248,6 +250,10 @@ export function DraftInvoice({ draft: d, known, departments, busy, onChange, onN
           </section>
         ))}
 
+        <p className="helper-inline inv-ownnote">
+          Tick <b>Not for sale</b> on anything the store uses itself. Everything else that is new goes to Price book, to be priced and put on sale.
+          {ownUseCount(d) > 0 && ` ${ownUseCount(d)} marked not for sale.`}
+        </p>
         <div className="action-bar" style={{ padding: "10px 0", flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn btn-ghost btn-sm" onClick={() => onChange((x) => ({ ...x, lines: [...x.lines, blankLine()] }))}>
             Add an item
@@ -345,12 +351,15 @@ function Moves({ moves, known, departments }: { moves: { l: DraftLine; move: Cos
   );
 }
 
-function Line({ l, move, departments, onSet, onDepartment, onBarcode, onRemove }: {
+function Line({ l, move, departments, locked, onSet, onDepartment, onOwnUse, onBarcode, onRemove }: {
   l: DraftLine;
   move: CostMove | null;
   departments: InvoiceDepartment[];
+  /** Why this line cannot be marked as the store's own, when it cannot. */
+  locked: string | null;
   onSet: (patch: Partial<DraftLine>) => void;
   onDepartment: (id: string | null) => void;
+  onOwnUse: (on: boolean) => void;
   onBarcode: (upc: string) => void;
   onRemove: () => void;
 }) {
@@ -363,17 +372,27 @@ function Line({ l, move, departments, onSet, onDepartment, onBarcode, onRemove }
         <Box label="Item name" value={l.name} onValue={(name) => onSet({ name })} />
         {!l.charge && <Box label="UPC" value={l.upc} onValue={(v) => onBarcode(v.replace(/\s/g, ""))} />}
       </div>
-      <label className="inv-dept">
-        <span>Department</span>
-        <select value={l.departmentId ?? ""} onChange={(e) => onDepartment(e.target.value || null)}>
-          <option value="">None</option>
-          {departments.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="inv-dept">
+        <label>
+          <span>Department</span>
+          <select value={l.departmentId ?? ""} onChange={(e) => onDepartment(e.target.value || null)}>
+            <option value="">None</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {/* Cups, bags, cleaning: bought and used, never sold. Ticked, it is
+            kept out of the price book's list of things to price. */}
+        {!l.charge && (
+          <label className={`inv-own${l.notForSale ? " on" : ""}`} title={locked ?? "Something the store uses itself. It is received and costed, and never sold at the register."}>
+            <input type="checkbox" checked={Boolean(l.notForSale)} disabled={locked !== null} onChange={(e) => onOwnUse(e.target.checked)} />
+            Not for sale
+          </label>
+        )}
+      </div>
       {!l.charge && (
         <>
           <label>

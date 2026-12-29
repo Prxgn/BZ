@@ -1,7 +1,7 @@
 import { newRecordId } from "@/lib/recordId";
 import { gtin, sameProduct } from "@/lib/pricebook/upc";
 import type { ParsedInvoice } from "./parse";
-import { costMove, invoiceTotal, type CostMove, type KnownItem, type ReceivedLine } from "./receiving";
+import { costMove, invoiceTotal, keptForStore, sellingAt, type CostMove, type KnownItem, type ReceivedLine } from "./receiving";
 import { departmentFor, type StoreDepartment } from "./scan/departments";
 import type { ScannedItem, ScannedPage } from "./scan/reader";
 
@@ -23,6 +23,8 @@ export interface DraftLine {
   unitsPerCase: number | null;
   caseCost: number | null;
   charge: boolean;
+  /** The store keeps it for itself: received, costed, never sold. */
+  notForSale?: boolean;
   status: "ok" | "check";
   issues: string[];
   page: number | null;
@@ -106,6 +108,7 @@ export function vendorOnPage(text: string, vendors: string[]): string {
 
 export const asReceived = (l: DraftLine): ReceivedLine => ({
   upc: l.upc, description: l.name, departmentId: l.departmentId, cases: l.cases ?? 0, unitsPerCase: l.unitsPerCase ?? 0, caseCost: l.caseCost ?? 0, charge: l.charge,
+  notForSale: !l.charge && l.notForSale === true,
 });
 export const goods = (d: Draft) => d.lines.filter((l) => !l.charge);
 export const totalOf = (d: Draft) => invoiceTotal(d.lines.map(asReceived));
@@ -190,6 +193,10 @@ export function applyKnown(l: DraftLine, vendor: string, ctx: Context, section =
   const next = { ...l, issues: [...l.issues] };
   next.departmentId = known?.departmentId ?? l.departmentId ?? departmentFor({ name: l.name, section, pack: l.pack }, vendor, ctx.departments);
   if (!known) return next;
+  /* Remembered, so the cups are marked once and not on every delivery. And
+     an item that is selling stays so, whatever the line was marked while
+     its barcode was still being typed. */
+  next.notForSale = !known.forSale || keptForStore(l.notForSale, known);
   if (known.description) next.name = known.description;
   // A barcode the store already carries is not misread, whatever its
   // check digit says.
@@ -316,6 +323,24 @@ export function fromFile(parsed: ParsedInvoice, ctx: Context): Draft {
 
 /** The keys a page's barcodes should be looked up under: as printed. */
 export const barcodesOn = (lines: { upc: string }[]) => [...new Set(lines.map((l) => l.upc).filter((u) => gtin(u)))];
+
+/** Mark a line as the store's own, or for sale, and every other line of the
+    same product with it. A line with no barcode is only itself. */
+export function setNotForSale(d: Draft, key: string, on: boolean, known: Record<string, KnownItem>): Draft {
+  const line = d.lines.find((l) => l.key === key);
+  if (!line || line.charge) return d;
+  const same = (l: DraftLine) => l.key === key || (!l.charge && sameProduct(l.upc, line.upc));
+  return { ...d, lines: d.lines.map((l) => (same(l) ? { ...l, notForSale: keptForStore(on, known[l.upc]) } : l)) };
+}
+
+/** Why a line's box cannot be ticked, or null when it can. */
+export function lockedOnSale(l: DraftLine, known: Record<string, KnownItem>): string | null {
+  const price = l.charge ? null : sellingAt(known[l.upc]);
+  return price === null ? null : `On sale at $${price.toFixed(2)}. To stop selling it, change it in Price book.`;
+}
+
+/** How many lines of goods are marked as the store's own. */
+export const ownUseCount = (d: Draft) => goods(d).filter((l) => l.notForSale).length;
 
 /** One department for a barcode, wherever it appears on the invoice. */
 export function setDepartment(d: Draft, key: string, departmentId: string | null): Draft {
