@@ -27,8 +27,8 @@ export function LoginForm() {
     <div className="login-shell">
       <DemoClip />
       <form className="login-card" onSubmit={submit}>
-        <h1>Ticket Ledger</h1>
-        <p>Sign in to manage today&apos;s lottery.</p>
+        <h1>Dawn POS</h1>
+        <p>Sign in to your store.</p>
         {error && <p className="login-error">{error}</p>}
         <div className="form-grid">
           <div className="form-field">

@@ -10,7 +10,7 @@ export function NeedsDatabaseUpdate({ message }: { message: string }) {
   return (
     <main className="needs-update">
       <div className="needs-update-card">
-        <h1>Ticket Ledger needs a database update</h1>
+        <h1>Dawn POS needs a database update</h1>
         <p>
           A new version of the app has been published, but the update it needs on the database has not been
           run yet. Nothing at the store is wrong and nothing has been lost — the app is refusing to open until

@@ -14,6 +14,7 @@ import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } 
 import { MAX_VENDOR_NAME, cleanVendorName, vendorNamed } from "../lib/modules/vendors";
 import { MAX_DAY_WINDOW, dayWindow, daysOf, isIsoDay, readDaysWith } from "../lib/modules/daysWith";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
+import { isPublicFrontPage, isPublicHost } from "../lib/site/hosts";
 import { MODULES, MODULE_GROUPS } from "../lib/lottery/modules";
 import { emailProblem, MIN_PASSWORD, normalizeEmail, parseRole, passwordProblem } from "../lib/auth/users";
 import { createRecordQueue } from "../lib/recordQueue";
@@ -4831,6 +4832,83 @@ section("Security headers");
   // decided — that belongs on the server, against the database.
   if (!/requireSession|requireOwner|prisma|storeId/.test(proxy)) ok("the proxy makes no authorization decisions");
   else fail("proxy.ts", "authorization logic in an edge-run file — it belongs in lib/auth/require.ts");
+}
+
+/* ---------------------------------------------------------
+   1b1i. The public front page
+
+   One deployment answers on more than one address. On the company's own
+   domain somebody who is not signed in gets a public page; on the address
+   the stores have bookmarked they get the sign-in form, as they always
+   have. The ways this goes wrong are all quiet: a store opens its bookmark
+   to "coming soon"; the public page waits on the database and tells a
+   stranger it "needs a database update"; a look-alike host is treated as
+   the company's; the sign-in form turns up in a search engine.
+--------------------------------------------------------- */
+section("Public front page");
+
+{
+  const P = true, D = false; // production, development
+
+  eq("the company's domain is the public site, however it is typed",
+     ["dawnpos.com", "www.dawnpos.com", "DawnPOS.com", "dawnpos.com:443", "dawnpos.com."].map((h) => isPublicHost(h, P)),
+     [true, true, true, true, true]);
+  eq("the stores' address, previews and this machine are not",
+     ["ticketledger-five.vercel.app", "ticketledger-git-dev-bizzee.vercel.app", "localhost:3000", "127.0.0.1:3000"].map((h) => isPublicHost(h, P)),
+     [false, false, false, false]);
+  eq("a name that merely contains the domain is somebody else's",
+     ["dawnpos.com.example.com", "notdawnpos.com", "app.dawnpos.com", "dawnpos.co", "dawnpos.com@example.com"].map((h) => isPublicHost(h, P)),
+     [false, false, false, false, false]);
+  eq("no host at all is not the public site", [isPublicHost(null, P), isPublicHost(undefined, P), isPublicHost("", P)], [false, false, false]);
+  eq("the look-at-it-locally name works on this machine and never in production",
+     [isPublicHost("dawnpos.localhost:3000", D), isPublicHost("dawnpos.localhost:3000", P), isPublicHost("dawnpos.localhost", P)],
+     [true, false, false]);
+  eq("only the front page itself may be listed by a search engine",
+     ["/", "/login", "/register", "/board", "/api/auth/me", "//"].map((path) => isPublicFrontPage("dawnpos.com", path, P)),
+     [true, false, false, false, false, false]);
+  eq("and on no other address", [isPublicFrontPage("ticketledger-five.vercel.app", "/", P), isPublicFrontPage(null, "/", P)], [false, false]);
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const page = read("app/page.tsx");
+  const hosts = read("lib/site/hosts.ts");
+  const soon = read("components/site/ComingSoon.tsx");
+  const login = read("app/login/page.tsx");
+  const px = read("proxy.ts");
+
+  /* The order is the point: a stranger is answered before the database is
+     asked anything, so the public page cannot be taken down by a migration
+     that has not been run. */
+  const shown = page.indexOf("return <ComingSoon />");
+  eq("a stranger gets the public page before the database is asked anything",
+     shown > 0 && shown < page.indexOf("databaseReady()") && shown < page.indexOf("getSession()"), true);
+  eq("and only on the public site, and only with no session cookie at all",
+     /const publicSite = isPublicHost\(\(await headers\(\)\)\.get\("host"\)\);\s*if \(publicSite && !\(await hasSessionCookie\(\)\)\) return <ComingSoon \/>;/.test(page), true);
+  eq("every other address still opens on the sign-in form",
+     /const signedOut = publicSite \? <ComingSoon \/> : <LoginForm \/>;/.test(page) && !/return <LoginForm \/>/.test(page) && (page.match(/return signedOut;/g) ?? []).length, 4);
+  /* A cookie being present proves nothing. It may only ever choose between
+     two screens for somebody signed out; the app is still handed over on
+     the live row further down. */
+  eq("the cookie's presence opens nothing: the app is still rendered from the live row",
+     page.indexOf("prisma.user.findUnique") > shown && page.indexOf("actingStore(") < page.indexOf("<AppShell") && page.indexOf("<AppShell") > page.indexOf("getSession()"), true);
+
+  eq("the public page needs no client code, no database and no session to render",
+     !/"use client"/.test(soon) && !/prisma|lib\/auth|lib\/db|node:/.test(soon), true);
+  eq("it links to the sign-in form", /href="\/login"/.test(soon), true);
+  /* It imports nothing at all, which is the whole guarantee: proxy.ts pulls
+     it in and may run at the edge, where a database client or a node:
+     builtin does not exist. */
+  eq("the rule about hosts imports nothing, so the edge can run it", /^\s*(import\b|.*\brequire\()/m.test(hosts), false);
+
+  eq("the sign-in address asks whether the database is ready first",
+     login.indexOf("databaseReady()") > 0 && login.indexOf("databaseReady()") < login.indexOf("getSession()"), true);
+  /* Redirecting on the cookie alone traps an account that was switched
+     off: the front page shows it the public page, whose link leads back. */
+  eq("and sends on only an account the live row still vouches for",
+     login.indexOf("prisma.user.findUnique") < login.indexOf('redirect("/")') && login.indexOf("user.disabled") < login.indexOf('redirect("/")') && login.indexOf("actingStore(") < login.indexOf('redirect("/")') && (login.match(/redirect\(/g) ?? []).length, 1);
+
+  eq("the search-index header is withheld by that one rule and nothing else",
+     /if \(!isPublicFrontPage\(request\.headers\.get\("host"\), request\.nextUrl\.pathname\)\) \{\s*response\.headers\.set\("X-Robots-Tag", "noindex, nofollow, noarchive"\);\s*\}/.test(px) && (px.match(/X-Robots-Tag/g) ?? []).length, 1);
 }
 
 /* ---------------------------------------------------------

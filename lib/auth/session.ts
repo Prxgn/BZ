@@ -53,6 +53,13 @@ export async function getSession(): Promise<SessionPayload | null> {
   return decode(raw);
 }
 
+/** Whether the browser sent a session cookie at all — not whether it is any
+    good. For the public front page, which must be answered without the
+    secret or the database; anything that grants access uses getSession. */
+export async function hasSessionCookie(): Promise<boolean> {
+  return (await cookies()).has(COOKIE_NAME);
+}
+
 export async function setSessionCookie(data: Omit<SessionPayload, "exp">) {
   const jar = await cookies();
   jar.set(COOKIE_NAME, encode(data), {

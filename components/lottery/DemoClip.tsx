@@ -79,7 +79,7 @@ export function DemoClip() {
               playsInline
               preload="none"
               poster="/demo-poster.jpg"
-              aria-label="A guide to the lottery side of Ticket Ledger: setting up, the nightly count, and the office"
+              aria-label="A guide to the lottery side of Dawn POS: setting up, the nightly count, and the office"
               onPlay={() => setStarted(true)}
               // Fires when the file is missing or will not play. The still
               // panel keeps a broken player off the front door of the product.

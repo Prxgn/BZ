@@ -25,8 +25,8 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Ticket Ledger",
-  description: "Lottery back-office for convenience stores",
+  title: "Dawn POS",
+  description: "The register and the back office for convenience stores and gas stations.",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {

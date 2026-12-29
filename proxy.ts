@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isPublicFrontPage } from "@/lib/site/hosts";
 
 // Response hardening for every request.
 //
@@ -82,8 +83,12 @@ export function proxy(request: NextRequest) {
     "Permissions-Policy",
     "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
   );
-  // A store's back office has no business in a search index.
-  response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  // A store's back office has no business in a search index. The one
+  // exception is the public front page on the company's own domain, which
+  // exists to be found; the sign-in form and everything behind it stay out.
+  if (!isPublicFrontPage(request.headers.get("host"), request.nextUrl.pathname)) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  }
 
   return response;
 }

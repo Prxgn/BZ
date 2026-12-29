@@ -1,0 +1,73 @@
+/* The public front page. Fixed colours on purpose: it is a picture of a
+   sunrise and does not follow the app's Day and Night themes. */
+.sky{
+  position:relative;min-height:100dvh;overflow:hidden;isolation:isolate;
+  display:grid;grid-template-rows:auto 1fr auto;
+  color:#fff;font-family:var(--font-sans),system-ui,sans-serif;
+  background:linear-gradient(180deg,#070b1f 0%,#131a44 26%,#3a2463 44%,#8a3468 58%,#d9566a 70%,#f59556 81%,#ffcb7a 92%,#ffe6b3 100%);
+}
+.sun{
+  position:absolute;z-index:-2;left:50%;bottom:20vh;
+  /* Sized off the height as well as the width: the words sit in the upper
+     sky, and a sun sized by width alone climbs up behind them on a wide
+     screen. Half of it shows, so its top is 23vh above the horizon at most. */
+  width:min(60vw,46vh);aspect-ratio:1;border-radius:50%;
+  transform:translate(-50%,50%);
+  background:radial-gradient(circle at 50% 50%,#fff8dc 0%,#ffe08a 34%,#ffb347 62%,#ff8a3c 100%);
+  box-shadow:0 0 70px 22px rgba(255,190,110,.42),0 0 200px 80px rgba(255,150,80,.24);
+  animation:rise 2.6s cubic-bezier(.2,.7,.2,1) both;
+}
+.ground{
+  position:absolute;z-index:-1;left:0;right:0;bottom:0;height:20vh;
+  background:linear-gradient(180deg,#1b1233 0%,#0d0a1e 100%);
+  box-shadow:0 -1px 0 rgba(255,225,170,.55),0 -18px 60px rgba(255,170,90,.35);
+}
+.top{display:flex;justify-content:flex-end;padding:22px clamp(18px,4vw,44px);}
+.signin{
+  font-size:14px;font-weight:600;color:#fff;text-decoration:none;
+  padding:9px 18px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.38);background:rgba(255,255,255,.08);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  transition:background .15s ease,border-color .15s ease;
+}
+.signin:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.7);}
+.signin:focus-visible{outline:2px solid #fff;outline-offset:3px;}
+/* The words sit in the dark upper sky, clear of the sun: the bottom padding
+   is what keeps them from being centred onto it. */
+.main{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:0 24px 40vh;
+  animation:arrive 1.4s ease-out .25s both;
+}
+.soon{
+  margin:0 0 22px;font-size:12px;font-weight:600;letter-spacing:.28em;text-transform:uppercase;
+  color:#ffe2a8;padding:7px 16px 7px 20px;border-radius:999px;
+  border:1px solid rgba(255,226,168,.45);background:rgba(255,226,168,.08);
+}
+.name{
+  margin:0;font-size:clamp(54px,11vw,128px);line-height:.95;font-weight:700;letter-spacing:-.045em;
+  text-shadow:0 2px 40px rgba(7,11,31,.45);
+}
+.name span{font-weight:300;letter-spacing:-.02em;color:#ffe2a8;}
+.line{
+  margin:26px 0 0;max-width:30ch;font-size:clamp(17px,2.2vw,22px);line-height:1.4;font-weight:400;
+  color:rgba(255,255,255,.92);text-shadow:0 1px 18px rgba(7,11,31,.55);
+}
+.parts{
+  margin:18px 0 0;font-size:13px;letter-spacing:.04em;color:rgba(255,255,255,.72);
+  text-shadow:0 1px 14px rgba(7,11,31,.6);
+}
+.foot{padding:0 24px 22px;text-align:center;font-size:12px;color:rgba(255,255,255,.55);}
+@keyframes rise{from{transform:translate(-50%,82%);}to{transform:translate(-50%,50%);}}
+/* The words move, they never fade. A browser that pauses animation — a
+   background tab, a link-preview renderer, a crawler — holds the first
+   frame, and a first frame at opacity 0 is a page with no words on it. */
+@keyframes arrive{from{transform:translateY(12px);}to{transform:none;}}
+@media (max-height:620px){
+  .main{padding-bottom:34vh;}
+  .name{font-size:clamp(44px,9vw,84px);}
+  .line{margin-top:16px;}
+}
+@media (prefers-reduced-motion:reduce){
+  .sun,.main{animation:none;}
+}

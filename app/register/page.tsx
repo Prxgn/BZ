@@ -7,7 +7,7 @@ import { databaseReady, readinessMessage } from "@/lib/db/ready";
 import { NeedsDatabaseUpdate } from "@/components/NeedsDatabaseUpdate";
 import { RegisterApp } from "@/components/register/RegisterApp";
 
-export const metadata: Metadata = { title: "Register — Ticket Ledger" };
+export const metadata: Metadata = { title: "Register — Dawn POS" };
 // A till is not pinch-zoomed. Double-tapping a key twice quickly must ring
 // it twice, not zoom the page.
 export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false };
