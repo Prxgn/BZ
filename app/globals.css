@@ -1437,10 +1437,15 @@ table.data-table td.quiet{color:transparent;}
    The decoder reads the whole frame now, so the mask is gone. What is
    left is four corner marks: enough to say "roughly here" and aim the
    middle of the lens, with nothing outside them dimmed, because nothing
-   outside them is ignored. */
+   outside them is ignored.
+
+   Nearly as wide as the picture. The marks were narrower, and people
+   fit the barcode between them: a long one, like Georgia's, was held so
+   far back to fit that its bars were too fine to read. As tall as it
+   was before, so only the length changed. */
 .cam-aim{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:min(78%,420px);aspect-ratio:5/2;
+  width:min(94%,640px);aspect-ratio:3/1;
   border-radius:14px;
   /* Corners only: a full border reads as an edge to stay inside. */
   background:

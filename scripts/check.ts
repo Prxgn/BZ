@@ -8680,6 +8680,12 @@ section("Reading a barcode out of a frame");
   eq("nothing outside the aim marks is dimmed", /\.cam-aim\{[^}]*100vmax/.test(camCss), false);
   eq("and the guide is corner marks, not a border to fit inside",
      /\.cam-aim\{[^}]*background-repeat:no-repeat/.test(camCss), true);
+  /* People fit the barcode between the marks. Narrow marks made a long
+     barcode, like Georgia's, be held too far back for its bars to read. */
+  const aim = /\.cam-aim\{[^}]*?width:min\((\d+)%,(\d+)px\);aspect-ratio:(\d+)\/(\d+);/.exec(camCss);
+  eq("the aim marks run nearly the width of the picture, for a long barcode", aim ? [Number(aim[1]) >= 92, Number(aim[2]) >= 600] : null, [true, true]);
+  /* 390px wide phone: 78% at 5/2 was 122px tall; no taller than that now. */
+  eq("and are no taller than they were", aim ? Math.round((390 * Number(aim[1])) / 100 / (Number(aim[3]) / Number(aim[4]))) <= 125 : null, true);
   const camSrc = readFileSync(join(findRoot(), "components/lottery/CameraScanner.tsx"), "utf8");
   /* The whole frame, drawn at each angle onto a canvas of its own —
      never a crop, which is what asked people to line a ticket up. */
