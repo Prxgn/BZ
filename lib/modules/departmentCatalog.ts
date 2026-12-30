@@ -61,11 +61,15 @@ export const DEPARTMENT_CATALOG: readonly CatalogDepartment[] = [
   d("nontax", "Non-Tax Sales", "Register totals", false, 0.3, { aka: ["Non Taxable Sales", "Nontax"] }),
 
   d("tobacco", "Tobacco", "Tobacco", true, 0.15),
-  d("cigarettes", "Cigarettes", "Tobacco", true, 0.1, { aka: ["Cigarette", "Cigs"] }),
+  // "Cigerettes" is how one store's register prints it, on every report.
+  d("cigarettes", "Cigarettes", "Tobacco", true, 0.1, { aka: ["Cigarette", "Cigs", "Cigerettes"] }),
   d("cartons", "Cigarette Cartons", "Tobacco", true, 0.08, { aka: ["Cigarette Carton", "Cartons"] }),
   d("cigars", "Cigars", "Tobacco", true, 0.3, { aka: ["Cigar", "Cigar Carton"] }),
-  d("otp", "Chew and Other Tobacco", "Tobacco", true, 0.25, { aka: ["OTP", "Chew", "Other Tobacco"] }),
+  d("otp", "Chew and Other Tobacco", "Tobacco", true, 0.25, { aka: ["OTP", "Chew", "Other Tobacco", "Snuff"] }),
   d("vape", "Vape", "Tobacco", true, 0.35, { aka: ["Vapes", "E-Cig"] }),
+  // Smoked, and sold from behind the counter: in this group so it asks
+  // for ID at 21 whatever is rolled in it.
+  d("prerolls", "Pre-Rolls", "Tobacco", true, 0.4, { aka: ["Pre Roll"] }),
 
   d("beverages", "Beverages", "Beverages", true, 0.35, { aka: ["Beverage", "Drinks"] }),
   d("soda", "Soda", "Beverages", true, 0.35, { aka: ["Pop", "Soft Drinks"] }),
@@ -84,6 +88,7 @@ export const DEPARTMENT_CATALOG: readonly CatalogDepartment[] = [
   d("deli", "Deli", "Food", true, 0.45),
   d("sandwich", "Sandwich", "Food", true, 0.45, { aka: ["Sandwiches"] }),
   d("hotfood", "Hot Food", "Food", true, 0.5),
+  d("pizza", "Pizza", "Food", true, 0.5),
   d("icecream", "Ice Cream", "Food", true, 0.4),
   d("dairy", "Dairy and Eggs", "Food", false, 0.25, { aka: ["Dairy"] }),
   d("bakery", "Bread and Bakery", "Food", false, 0.3, { aka: ["Bread", "Bakery"] }),
@@ -92,6 +97,7 @@ export const DEPARTMENT_CATALOG: readonly CatalogDepartment[] = [
 
   d("hba", "Health and Beauty", "Grocery and general", true, 0.4, { aka: ["HBA", "Health & Beauty"] }),
   d("household", "Household", "Grocery and general", true, 0.35),
+  d("pet", "Pet", "Grocery and general", true, 0.35, { aka: ["Dog Food", "Pet Food", "Pet Supplies"] }),
   d("automotive", "Automotive", "Grocery and general", true, 0.35, { aka: ["Auto"] }),
   d("genmerch", "General Merchandise", "Grocery and general", true, 0.4, { aka: ["Other Merchandise", "Merchandise", "Gen Merch"] }),
   d("nonmerch", "Other Non-Merchandise", "Grocery and general", false, 0.2, { aka: ["Non Merchandise", "Other"] }),
@@ -100,6 +106,10 @@ export const DEPARTMENT_CATALOG: readonly CatalogDepartment[] = [
   d("ice", "Ice", "Grocery and general", true, 0.5),
   d("propane", "Propane", "Grocery and general", true, 0.3),
   d("incense", "Incense", "Grocery and general", true, 0.5),
+  // Sold from behind the counter beside the vapes, but it is not tobacco,
+  // so it is filed with the general goods and asks for ID by its own rule
+  // (catalogMinAge) rather than by sitting in the Tobacco group.
+  d("kratom", "Kratom", "Grocery and general", true, 0.45),
   d("wireless", "Wireless", "Grocery and general", false, 0.1, { aka: ["Phone Cards and Wireless", "Phone Cards", "Prepaid"] }),
 
   d("moneyorder", "Money Orders", "Services", false, 0, { aka: ["Money Order"] }),
@@ -137,6 +147,27 @@ export function catalogByKey(key: unknown): CatalogDepartment | null {
   return typeof key === "string" ? byKey.get(key) ?? null : null;
 }
 
+/**
+ * How old a customer has to be to buy from this department, or 0.
+ *
+ * Here rather than beside the till because it is a fact about the list,
+ * and so it can be checked without a database.
+ *
+ * Kratom is 21 by name: Georgia made it 21 on 1 Jan 2025 (HB 181) and
+ * Florida is 21 as well. Where a state asks for less, or nothing, a till
+ * that checks anyway costs a glance at a licence; one that does not, in
+ * Georgia, is a misdemeanor for the store.
+ */
+export function catalogMinAge(name: string): number {
+  const c = catalogFor(name);
+  if (!c) return 0;
+  if (c.group === "Tobacco" || c.group === "Beer, wine and liquor") return 21;
+  if (c.key === "kratom") return 21;
+  // Lottery is 18 in every state this app has a catalog for.
+  if (c.key === "lottery" || c.key === "scratch") return 18;
+  return 0;
+}
+
 /** The catalog entry a store's existing department is, spelled however
     that store spelled it. Null for one the catalog does not have. */
 export function catalogFor(name: string): CatalogDepartment | null {
@@ -151,6 +182,9 @@ export function catalogFor(name: string): CatalogDepartment | null {
  * the screen asks "taxed?" and this turns the answer into a class without
  * throwing away a finer one that already agrees with it — a FOOD department
  * ticked taxed stays FOOD; one unticked becomes EXEMPT.
+ *
+ * The one finer question, "at the grocery rate?", is groceryRateChoice
+ * below, and it is only ever asked of a store that charges two rates.
  */
 export function classFromTaxed(fields: Record<string, unknown>): Record<string, unknown> {
   if (typeof fields.taxable !== "boolean") return fields;
@@ -160,4 +194,35 @@ export function classFromTaxed(fields: Record<string, unknown>): Record<string, 
     ? taxedClasses.includes(cls) ? cls : "STANDARD"
     : cls === "FUEL" ? "FUEL" : "EXEMPT";
   return { ...fields, taxClass };
+}
+
+/**
+ * "At the grocery rate?" — the second tick, for a store with two rates.
+ *
+ * A Georgia store's terminal report has two tax lines: 8% on most of the
+ * shop and 4% on candy, chips and grocery, because food is let off the
+ * state's share and still pays the county's. Taxed-or-not cannot say that,
+ * and the close-out's own tax figure came out wrong by the difference.
+ *
+ * It is offered only where the store's grocery rate is a rate of its own:
+ * above nothing and not the full rate. Everywhere else it would be a tick
+ * that does nothing, on a screen whose complaint was too many choices. A
+ * department already at the grocery rate always shows it, so it can be
+ * taken off after the store's rates change.
+ */
+export function hasGroceryRate(rates: { standard: number; food: number } | null): boolean {
+  return rates !== null && rates.food > 0 && rates.food !== rates.standard;
+}
+
+export function groceryRateChoice(
+  d: { taxable: boolean; taxClass?: string | null },
+  rates: { standard: number; food: number } | null
+): { offered: boolean; on: boolean } {
+  const on = d.taxable && d.taxClass === "FOOD";
+  return { offered: d.taxable && (hasGroceryRate(rates) || on), on };
+}
+
+/** What the tick sends. Taxed either way: it is which rate, not whether. */
+export function withGroceryRate(on: boolean): { taxable: true; taxClass: "FOOD" | "STANDARD" } {
+  return { taxable: true, taxClass: on ? "FOOD" : "STANDARD" };
 }

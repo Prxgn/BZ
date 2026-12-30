@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { resolveRates, taxStateOr, asTaxClass } from "@/lib/tax/rates";
 import { orderDepartments } from "@/lib/modules/departments";
-import { catalogFor } from "@/lib/modules/departmentCatalog";
+import { catalogFor, catalogMinAge } from "@/lib/modules/departmentCatalog";
 import { gtin, upcVariants } from "@/lib/pricebook/upc";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { recordId } from "@/lib/recordId";
@@ -75,12 +75,7 @@ export interface Who {
 
 /** How old a customer has to be to buy from this department, or 0. */
 export function minAgeFor(name: string): number {
-  const c = catalogFor(name);
-  if (!c) return 0;
-  if (c.group === "Tobacco" || c.group === "Beer, wine and liquor") return 21;
-  // Lottery is 18 in every state this app has a catalog for.
-  if (c.key === "lottery" || c.key === "scratch") return 18;
-  return 0;
+  return catalogMinAge(name);
 }
 
 async function storeRates(storeId: string) {

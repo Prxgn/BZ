@@ -8,13 +8,16 @@ import { catalogByKey, catalogFor } from "@/lib/modules/departmentCatalog";
  * This is only for a barcode the store has never seen.
  */
 export type Kind =
-  | "vape" | "tobacco" | "beer" | "soda" | "coffee" | "sandwich" | "deli"
+  | "kratom" | "vape" | "tobacco" | "beer" | "soda" | "coffee" | "sandwich" | "deli"
   | "candy" | "food" | "taxable" | "wireless" | "incense" | "supply";
 
 /* Departments by their key on the standard list, best first, and the first
    one the store has is used. So candy goes to Candy in a store that has
    one and to Taxable Sales in a store that does not. */
 const DEPARTMENTS_FOR: Record<Kind, readonly string[]> = {
+  // Never to Tobacco or Vape in a store with no Kratom department: it is
+  // neither, and a tobacco report with kratom in it is a wrong report.
+  kratom: ["kratom", "genmerch", "taxable"],
   vape: ["vape", "otp", "tobacco"],
   tobacco: ["tobacco", "cigarettes", "otp"],
   beer: ["beer", "beerwine", "liquor"],
@@ -35,6 +38,7 @@ const PRODUCTS: [Kind, RegExp][] = [
   ['supply', /RECEIPT PAPER|REGISTER (ROLL|TAPE)|THERMAL (ROLL|PAPER)|T-?SHIRT BAG|(HOT|COLD|FOAM|COFFEE) CUPS?\b|\bCUP LIDS?\b|STRAWS\b/],
   ['incense', /INCENSE/],
   ['wireless', /\b(SIM CARD|SIM KIT|AIRTIME|PHONE CARD|PREPAID (PHONE|WIRELESS)|CHARGER|USB|EARBUDS?|PHONE CASE)\b/],
+  ['kratom', /\b(KRATOM|MITRAGYN\w*|OPMS|MIT ?45|7-?OH)\b|O\.P\.M\.S/],
   ['vape', /\b(VUSE|JUUL|NJOY|VAPES?|E-?CIGS?|GEEK ?BAR|BREEZE (PRO|SMOKE|PLUS)|LOST MARY|ELF ?BAR|EB ?CREATE|RAZ (TN|CA|LTX|DC)\w*|FUME (EXTRA|ULTRA|INFINITY)|HYDE EDGE|OFF ?STAMP)\b/],
   ['tobacco', /\b(CIGARETTES?|CIGARS?|CIGARILLOS?|TOBACCO|SNUFF|SNUS|ZYN|VELO|ROGUE|GRIZZLY|SKOAL|COPENHAGEN|KODIAK|KAYAK|LONGHORN|STOKERS?|LEVI GARRETT|RED MAN|MARLBORO\w*|MARL|NEWPORT|CAMEL|KOOL(?!-?\s?AID)|SALEM|WINSTON|PARLIAMENT|PALL MALL|LUCKY STRIKE|DORAL|SENECA|MAVERICK|EAGLE 20|AM(ERICAN)? SPIRIT|VA(\.|IRGINIA)? SLIMS?|SWISHERS?|BACKWOODS|DUTCH MASTERS?|WH(ITE)? OWL|BLACK (&|AND|N) MILD|GAME (FF|LEAF|CIG)|AL CAPONE|ZIG ?ZAG|ROLLING PAPERS?|LCW)\b|\bON! |\bL ?& ?M\b/],
   ['beer', /\b((?<!ROOT |GINGER |BIRCH )BEER\w*|LAGER|IPA|ALE(?<!GINGER ALE)|MALT LIQUOR|HARD (SELTZER|CIDER|LEMONADE|TEA|WATERMELON|SODA|MTN)|WINE|BUD(WEISER)?|BUSCH|MICHELOB|MODELO|CORONA|COORS|MILLER|HEINEKEN|STELLA ARTOIS|PACIFICO|NATURAL LIGHT|NATTY|PABST|PBR|YUENGLING|DOS EQUIS|TECATE|GUINNESS|BLUE MOON|WHITE CLAW|TRULY|TWISTED TEA|MIKE'?S H\w*|SMIRNOFF|SEAGRAMS? (?!GINGER)|FOUR LOKO|STEEL RESERVE|COLT 45|KEYSTONE|GOOSE ISLAND|NUTRL?|HIGH NOON|RANCHO LA GLORIA|ARIZONA HARD)\b/],
@@ -55,7 +59,7 @@ export function kindOf(line: { name?: string; section?: string; pack?: string },
   const kind = PRODUCTS.find(([, re]) => re.test(text))?.[0] ?? null;
   // A strong brand beats the heading above it, such as VUSE under "Tobacco
   // products". Flavour words do not.
-  if (kind && ["supply", "incense", "wireless", "vape", "tobacco", "sandwich", "taxable"].includes(kind)) return kind;
+  if (kind && ["supply", "incense", "wireless", "kratom", "vape", "tobacco", "sandwich", "taxable"].includes(kind)) return kind;
   if (/\bCTN\b|\bCIN\b/i.test(line.pack ?? "")) return "tobacco";
   return heading ?? kind ?? VENDOR_KINDS.find(([re]) => re.test(vendor))?.[1] ?? null;
 }

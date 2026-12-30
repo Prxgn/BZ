@@ -35,6 +35,9 @@ const DEFAULT_LINES: { section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME"
   { section: "MONEY_IN", name: "Cash" },
   { section: "MONEY_IN", name: "Credit Cards" },
   { section: "MONEY_IN", name: "Debit" },
+  // A terminal report prints Cash, Check and Credit/Debit. Without this a
+  // new store had nowhere to put the middle one until it made a line.
+  { section: "MONEY_IN", name: "Checks" },
   { section: "MONEY_IN", name: "Food Stamp / EBT" },
   { section: "MONEY_IN", name: "Bank Deposit" },
   { section: "PAYOUT", name: "Purchase Payout" },

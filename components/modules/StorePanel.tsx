@@ -1,5 +1,6 @@
 "use client";
 
+import { hasGroceryRate } from "@/lib/modules/departmentCatalog";
 import { useCallback, useEffect, useState } from "react";
 import { STATE_TAX } from "@/lib/tax/rates";
 
@@ -221,7 +222,11 @@ export function StorePanel({ onToast }: { onToast: (m: string) => void }) {
                   local rates vary by jurisdiction.
                 </div>
                 <div className="finding-action">
-                  Assign a tax class to each department under the Departments tab so this applies correctly.
+                  {/* It used to say "assign a tax class", which nobody has
+                      been able to do since departments became taxed-or-not. */}
+                  {hasGroceryRate(tax.rates)
+                    ? `Under the Departments tab, tick Taxed on what is charged tax, and Grocery rate on what is charged ${pct(tax.rates.food)}.`
+                    : "Under the Departments tab, tick Taxed on each department that is charged tax."}
                 </div>
               </div>
             </div>

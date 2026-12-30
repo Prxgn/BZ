@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCollection, type Row } from "./common";
-import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogFor, type CatalogDepartment } from "@/lib/modules/departmentCatalog";
+import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogFor, groceryRateChoice, withGroceryRate, type CatalogDepartment } from "@/lib/modules/departmentCatalog";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments } from "@/lib/modules/departments";
 
 /**
@@ -24,6 +24,8 @@ interface Dept {
   name: string;
   code: string;
   taxable: boolean;
+  /** Read only to tell the grocery rate from the full one. Never picked. */
+  taxClass: string;
   countsToDay: boolean;
   negative: boolean;
   margin: number;
@@ -31,11 +33,15 @@ interface Dept {
   active: boolean;
 }
 
+/** The store's two rates, as percents. Null until they are known. */
+type Rates = { standard: number; food: number } | null;
+
 const asDept = (r: Row): Dept => ({
   id: String(r.id),
   name: String(r.name),
   code: String(r.code ?? ""),
   taxable: r.taxable !== false,
+  taxClass: String(r.taxClass ?? ""),
   countsToDay: r.countsToDay !== false,
   negative: Boolean(r.negative),
   margin: Number(r.margin) || 0,
@@ -71,6 +77,23 @@ export function DepartmentCatalogPanel({ onToast, onChanged }: { onToast: (m: st
     })();
     // Once per mount. reload and onChanged are new functions each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* What this store charges, so a store with a grocery rate of its own can
+     say which departments are on it. Not knowing is the same as having
+     one rate: the row simply has no second tick. */
+  const [rates, setRates] = useState<Rates>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch("/api/tax/settings", { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.rates) setRates({ standard: Number(d.rates.standard) || 0, food: Number(d.rates.food) || 0 });
+      })
+      .catch(() => {
+        /* aborted or offline: taxed-or-not still works as it always did */
+      });
+    return () => ac.abort();
   }, []);
 
   const depts = useMemo(() => rows.map(asDept), [rows]);
@@ -198,6 +221,7 @@ export function DepartmentCatalogPanel({ onToast, onChanged }: { onToast: (m: st
                     d={d}
                     position={i + 1}
                     busy={busy}
+                    rates={rates}
                     onSave={(patch) => void send("PATCH", { id: d.id, ...patch })}
                   />
                 </div>
@@ -234,9 +258,11 @@ function Controls({
   d,
   position,
   busy,
+  rates,
   onSave,
 }: {
   d: Dept;
+  rates: Rates;
   /** Where the row is in the list, counting from 1. What the Order box
       shows and what it sets: type 3 and the row becomes third. */
   position: number;
@@ -246,6 +272,7 @@ function Controls({
   const [code, setCode] = useState(d.code);
   const [margin, setMargin] = useState(d.margin ? String(Math.round(d.margin * 1000) / 10) : "");
   const [order, setOrder] = useState(String(position));
+  const grocery = groceryRateChoice(d, rates);
 
   return (
     <span className="cat-controls">
@@ -265,6 +292,21 @@ function Controls({
         <input type="checkbox" checked={d.taxable} disabled={busy} onChange={(e) => onSave({ taxable: e.target.checked })} />
         <span>Taxed</span>
       </label>
+      {grocery.offered && (
+        <label
+          className={`cat-flag${grocery.on ? " on" : ""}`}
+          title={
+            rates
+              ? `Taxed at this store's grocery rate, ${rates.food}%, rather than the full ${rates.standard}%`
+              : "Taxed at this store's grocery rate rather than the full rate"
+          }
+        >
+          <input type="checkbox" checked={grocery.on} disabled={busy} onChange={(e) => onSave(withGroceryRate(e.target.checked))} />
+          {/* The rate is said even when it is 0%: that is the answer to
+              "it says Taxed, so why is no tax charged on it?" */}
+          <span>Grocery rate{rates ? ` ${rates.food}%` : ""}</span>
+        </label>
+      )}
       <label className={`cat-flag${d.countsToDay ? " on" : ""}`} title="Off for fuel and lottery, which this app counts from their own screens">
         <input type="checkbox" checked={d.countsToDay} disabled={busy} onChange={(e) => onSave({ countsToDay: e.target.checked })} />
         <span>Counted here</span>

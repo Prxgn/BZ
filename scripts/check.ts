@@ -45,7 +45,7 @@ import * as inv from "../lib/invoices/inventory";
 import { LABEL_SIZES, MAX_COPIES, MAX_LABELS, MAX_LABEL_DAYS, addLabels, barRuns, barcodeBits, changedItems, checkDigitOk as upcCheckOk, copiesOf, labelCount, labelDaysOf, labelProblem, priceParts, printed, setCopies, type LabelItem, type LabelLine } from "../lib/register/labels";
 import { MAX_STOCK_ITEMS, MAX_STOCK_QTY, OUT_REASONS, STOCK_HISTORY, countGap, daysLeft, entryText, isLow, lowAtOf, onHand, qtyOf, qtyText, reasonOf, sortStock, stockItemProblem, stockValue, stockValueText } from "../lib/register/stock";
 import { formatRoute, isRouteDate, parseRoute } from "../lib/hashRoute";
-import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogNames, classFromTaxed } from "../lib/modules/departmentCatalog";
+import { CATALOG_GROUPS, DEPARTMENT_CATALOG, catalogByKey, catalogFor, catalogMinAge, catalogNames, classFromTaxed, groceryRateChoice, withGroceryRate } from "../lib/modules/departmentCatalog";
 import { expenseProblem, settlementProblem } from "../lib/modules/settlement";
 import { applyDeals, dealLabel, dealProblem, dealRunsOn, type Deal } from "../lib/register/deals";
 import { TOP_ITEMS, addDay, acrossYears, compareReports, daysIn, pctChange, previousRange, rangeProblem, safeZone, shapeReport, yearBefore, type ReportInput } from "../lib/register/reportShape";
@@ -2147,8 +2147,8 @@ section("The close-out sheet");
 
      The unit tests pass whatever DEFAULT_LINES says, which is exactly how
      the original bug survived: the sum was fine and the data handed to it
-     was wrong. Every store gets these fourteen lines on first use, so a
-     `negative: true` among them is fourteen stores' arithmetic, not one.
+     was wrong. Every store gets these lines on first use, so a
+     `negative: true` among them is every store's arithmetic, not one.
   ----------------------------------------------------- */
   /* -----------------------------------------------------
      Lottery on the came-in side.
@@ -2309,6 +2309,8 @@ section("The close-out sheet");
   eq("the default lines were found to check", defaults.length > 200, true);
   eq("no seeded line is marked as subtracting", /negative:\s*true/.test(defaults), false);
   eq("and payouts are seeded as a destination", /PAYOUT", name: "Purchase Payout" \}/.test(defaults), true);
+  /* A terminal report prints Cash, Check and Credit/Debit. */
+  eq("a new store starts with somewhere to put the checks it took", /MONEY_IN", name: "Checks" \}/.test(defaults), true);
 
   /* -----------------------------------------------------
      The register's own chart, in the register's own order.
@@ -6039,8 +6041,32 @@ section("Reload keeps your place; departments are picked; checks have numbers");
   eq("the paidouts subtract", ["lottopaid", "scratchpaid", "otherpaid", "refunds"].map((k) => catalogByKey(k)?.negative), [true, true, true, true]);
   eq("nothing else does", DEPARTMENT_CATALOG.filter((c) => c.negative).length, 4);
   eq("a store's own spelling finds the standard one", [catalogFor("CIGARETTES")?.key, catalogFor("cigs")?.key], ["cigarettes", "cigarettes"]);
-  eq("a name the list does not have is nobody", catalogFor("Kratom"), null);
-  eq("and a key it does not have is nobody", catalogByKey("kratom"), null);
+  eq("a name the list does not have is nobody", catalogFor("Fireworks"), null);
+  eq("and a key it does not have is nobody", catalogByKey("fireworks"), null);
+  /* Kratom. A Georgia store's terminal report prints it as a department of
+     its own, at the full rate, and it had nowhere to go but General
+     Merchandise. */
+  const kratom = catalogFor("KRATOM");
+  eq("Kratom is on the list, however the register spells it", kratom?.key, "kratom");
+  eq("taxed, and part of the day like anything else sold", [kratom?.taxed, kratom?.countsToDay, kratom?.negative], [true, true, false]);
+  /* Who has to show ID is a fact about the list, so it is asked of the
+     list. Georgia law is 21 for kratom, and it is not in the Tobacco group
+     that gives everything else behind the counter its 21. */
+  eq("kratom needs ID at 21, like tobacco and beer", ["Kratom", "Cigarettes", "Vape", "Beer", "Liquor"].map(catalogMinAge), [21, 21, 21, 21, 21]);
+  eq("lottery at 18", ["Lottery", "Scratch Off"].map(catalogMinAge), [18, 18]);
+  eq("and nothing else asks: not the goods filed beside kratom, not a store's own department",
+     ["Incense", "General Merchandise", "Candy", "Soda", "Grocery", "Fuel", "Fireworks", "Pet", "Pizza"].map(catalogMinAge), [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  /* The whole of one Georgia store's terminal report, spelled the way its
+     register prints it, misspelling included. Every line has to have
+     somewhere to go, or the day is keyed with a figure left over. */
+  eq("every department on a real terminal report is on the list",
+     ["BEER", "CANDY", "CHIPS", "CIGERETTES", "DOG FOOD", "GAS", "GENERAL MERCHANDISE", "GROCERY", "KRATOM", "Lottery", "PIZZA", "PRE ROLL", "SNUFF", "SODA", "TOBACCO", "VAPE"]
+       .map((n) => catalogFor(n)?.key ?? null),
+     ["beer", "candy", "snacks", "cigarettes", "pet", "fuel", "genmerch", "grocery", "kratom", "lottery", "pizza", "prerolls", "otp", "soda", "tobacco", "vape"]);
+  eq("pre-rolls come from behind the counter, so they need ID at 21", catalogMinAge("PRE ROLL"), 21);
+  eq("the new ones are sold and taxed like anything else",
+     ["pet", "pizza", "prerolls"].map((k) => { const c = catalogByKey(k); return [c?.taxed, c?.countsToDay, c?.negative]; }),
+     [[true, true, false], [true, true, false], [true, true, false]]);
 
   /* Taxed or not is the only question. The four classes stay in the
      column — the tax engine reads them and a grocery-rate state still
@@ -6052,6 +6078,41 @@ section("Reload keeps your place; departments are picked; checks have numbers");
   eq("fuel unticked stays fuel", classFromTaxed({ taxable: false, taxClass: "FUEL" }).taxClass, "FUEL");
   eq("a taxed class unticked is no longer taxed", classFromTaxed({ taxable: false, taxClass: "STANDARD" }).taxClass, "EXEMPT");
   eq("an edit that does not mention tax leaves it alone", classFromTaxed({ code: "104" }), { code: "104" });
+
+  /* Two rates. That Georgia report has two tax lines — 8% on most of the
+     shop, 4% on candy, chips and grocery — and taxed-or-not cannot say
+     which a department is on. One more tick, and only for a store that
+     charges two rates; everybody else's screen is as it was. */
+  const twoRates = resolveRates({ taxState: "GA", stateRateOverride: null, localRate: 4, localFoodRate: 4 });
+  const oneRate = resolveRates({ taxState: "PA", stateRateOverride: null, localRate: 0, localFoodRate: null });
+  const sameRate = resolveRates({ taxState: "SD", stateRateOverride: null, localRate: 0, localFoodRate: null });
+  eq("a Georgia store with a county rate charges 8% and 4%", [twoRates.standard, twoRates.food], [8, 4]);
+  eq("a store with two rates is asked which one", groceryRateChoice({ taxable: true, taxClass: "STANDARD" }, twoRates), { offered: true, on: false });
+  eq("and shown which departments are already on the grocery rate", groceryRateChoice({ taxable: true, taxClass: "FOOD" }, twoRates), { offered: true, on: true });
+  eq("a department that is not taxed is not asked at what rate", groceryRateChoice({ taxable: false, taxClass: "EXEMPT" }, twoRates), { offered: false, on: false });
+  eq("a store whose grocery food is simply not taxed is never asked", groceryRateChoice({ taxable: true, taxClass: "STANDARD" }, oneRate), { offered: false, on: false });
+  eq("nor one where grocery is the full rate", groceryRateChoice({ taxable: true, taxClass: "STANDARD" }, sameRate), { offered: false, on: false });
+  eq("nor anybody before the rates are known", groceryRateChoice({ taxable: true, taxClass: "STANDARD" }, null), { offered: false, on: false });
+  eq("but a department left on the grocery rate can always be seen and taken off", groceryRateChoice({ taxable: true, taxClass: "FOOD" }, oneRate), { offered: true, on: true });
+  eq("Setup's own hint goes by the same rule, and no longer asks for a tax class nobody can pick",
+     [/hasGroceryRate\(tax\.rates\)/.test(readFileSync(join(findRoot(), "components/modules/StorePanel.tsx"), "utf8")), /Assign a tax class/.test(readFileSync(join(findRoot(), "components/modules/StorePanel.tsx"), "utf8"))], [true, false]);
+  /* Asked of the tick itself as well as of what the server makes of it:
+     the server would quietly mend an "untaxed" into the full rate, and a
+     check that only looked there passed with the tick sending the wrong thing. */
+  eq("the tick sends taxed at one rate or the other, never untaxed", [withGroceryRate(true), withGroceryRate(false)],
+     [{ taxable: true, taxClass: "FOOD" }, { taxable: true, taxClass: "STANDARD" }]);
+  eq("ticking it is the grocery rate, and still taxed", classFromTaxed(withGroceryRate(true)), { taxable: true, taxClass: "FOOD" });
+  eq("unticking it is the full rate again, not untaxed", classFromTaxed(withGroceryRate(false)), { taxable: true, taxClass: "STANDARD" });
+  /* The report itself: $49.76 at 4% and $713.06 at 8%. The register printed
+     $59.08 because it rounds each sale; the sheet works it on the day's
+     totals and a figure somebody typed off the report still wins. */
+  const gaLine = (id: string, taxClass: "FOOD" | "STANDARD"): SheetLine => ({ id, section: "SALES", taxable: true, taxClass, negative: false, active: true });
+  const gaDay = (typed: number | null) =>
+    daySheetTotals([gaLine("food", "FOOD"), gaLine("rest", "STANDARD")], { food: 49.76, rest: 713.06 },
+      { salesTax: { rates: twoRates, inclusive: false, typed } }).tax;
+  eq("that day's tax is worked at both rates", gaDay(null)?.worked, 59.03);
+  eq("where one rate on everything would have said", daySheetTotals([gaLine("food", "STANDARD"), gaLine("rest", "STANDARD")], { food: 49.76, rest: 713.06 }, { salesTax: { rates: twoRates, inclusive: false, typed: null } }).tax?.worked, 61.03);
+  eq("and the register's own figure is used when it is typed", gaDay(59.08)?.used, 59.08);
 
   const setupRoute = readFileSync(join(findRoot(), "app/api/setup/departments/route.ts"), "utf8");
   const sheetDeptRoute = readFileSync(join(findRoot(), "app/api/daysheet/departments/route.ts"), "utf8");
@@ -6066,7 +6127,10 @@ section("Reload keeps your place; departments are picked; checks have numbers");
      /ensureCatalogDepartment\(/.test(setupRoute) && /ensureCatalogDepartment\(/.test(sheetDeptRoute), true);
   const panel = readFileSync(join(findRoot(), "components/modules/DepartmentCatalogPanel.tsx"), "utf8");
   eq("Setup has no box to type a department's name into", /placeholder="Tobacco"|label: "Name"/.test(panel), false);
-  eq("nobody is shown a tax class", /TAX_CLASSES|Grocery food|Motor fuel/.test(panel + readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8")), false);
+  eq("nobody is shown the tax classes to pick from", /TAX_CLASSES|Grocery food|Motor fuel/.test(panel + readFileSync(join(findRoot(), "components/modules/DepartmentsPanel.tsx"), "utf8")), false);
+  eq("the grocery tick is drawn only when the rule offers it", /\{grocery\.offered && \(/.test(panel) && /const grocery = groceryRateChoice\(d, rates\)/.test(panel), true);
+  eq("and it sends what the rule says, not a class of its own choosing", /onSave\(withGroceryRate\(e\.target\.checked\)\)/.test(panel), true);
+  eq("the rates it goes by are the store's own", /fetch\("\/api\/tax\/settings"/.test(panel), true);
   /* 5. The Order number has to be seen to work on the screen it is typed
      on: the store's departments are listed by it, lowest first. */
   eq("Setup lists the store's departments in Order, top to bottom",
@@ -9511,6 +9575,17 @@ section("Scanning invoices");
   eq("root beer is a soda", goesTo("A&W ROOT BEER 20OZ"), "Soda");
   eq("candy goes to Candy in a store that has one", departmentFor({ name: "SNICKERS KING" }, "", [...ourDepartments, { id: "Candy", name: "Candy" }]), "Candy");
   eq("and something unknown is left for a person, not guessed", goesTo("ZXQV 44"), null);
+  /* Kratom on a delivery. It is neither tobacco nor vape, so a store with
+     no Kratom department gets it under its general taxable goods. */
+  const withKratom = [...ourDepartments, { id: "Kratom", name: "Kratom" }];
+  eq("kratom goes to Kratom in a store that has one",
+     ["OPMS KRATOM GOLD 2CT", "MIT 45 GOLD LIQUID 15ML", "O.P.M.S. SILVER MAENG DA", "7-OH TABLETS 3CT"].map((name) => departmentFor({ name }, "", withKratom)),
+     ["Kratom", "Kratom", "Kratom", "Kratom"]);
+  eq("even under a tobacco heading on the invoice", departmentFor({ name: "KRATOM CAPSULES 30CT", section: "tobacco" }, "", withKratom), "Kratom");
+  eq("and to taxable goods, never to Tobacco or Vape, in a store that has none", goesTo("OPMS KRATOM GOLD 2CT"), "Taxable Sales");
+  eq("what was tobacco or vape before is still tobacco or vape",
+     [departmentFor({ name: "MARLBORO GOLD KING", pack: "CTN" }, "", withKratom), departmentFor({ name: "GEEK BAR PULSE" }, "", withKratom), departmentFor({ name: "GRIZZLY WINTERGREEN" }, "", withKratom)],
+     ["Tobacco", "Vape", "Tobacco"]);
 
   const coke = "049000028904";
   const item = (over: Partial<KnownItem> = {}): KnownItem => ({
@@ -9890,7 +9965,7 @@ section("The register");
   eq("but somebody else's sale id is not 'already saved'", /existing\.storeId !== storeId\) return refuse\("Not found", 404\)/.test(srv), true);
   eq("receipt numbers are handed out one at a time per store", /FOR UPDATE[\s\S]{0,200}_max: \{ number: true \}/.test(srv), true);
   eq("tobacco, alcohol and lottery are refused without an ID check", /ageChecked !== true/.test(srv), true);
-  eq("the age comes from the department's place on the standard list", /c\.group === "Tobacco" \|\| c\.group === "Beer, wine and liquor"/.test(srv), true);
+  eq("the age the till asks for is the standard list's, not a rule of its own", /export function minAgeFor\(name: string\): number \{\s*return catalogMinAge\(name\);\s*\}/.test(srv), true);
 
   /* Voids. Ring it, take the cash, void it: a register that lets whoever
      is on it un-ring a sale can be emptied honestly. */
