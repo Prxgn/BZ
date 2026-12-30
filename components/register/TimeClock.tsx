@@ -27,6 +27,7 @@ interface Employee {
   name: string;
   active: boolean;
   hasPin: boolean;
+  manager?: boolean;
 }
 interface Sheet {
   from: string;
@@ -511,27 +512,38 @@ function Hours({ today }: { today: string }) {
 function Staff() {
   const [list, setList] = useState<Employee[] | null>(null);
   const [why, setWhy] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ id: string | null; name: string; pin: string; active: boolean; hasPin: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ id: string | null; name: string; pin: string; active: boolean; hasPin: boolean; manager: boolean } | null>(null);
+  // Whether the owner asks everybody to sign in before they ring.
+  const [signIn, setSignIn] = useState(false);
+  const [signInWhy, setSignInWhy] = useState<string | null>(null);
   const [formWhy, setFormWhy] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
     void (async () => {
       const today = new Date().toISOString().slice(0, 10);
-      const r = await call<{ employees: Employee[] }>(`/api/register/timeclock/manage?from=${today}&to=${today}`);
+      const r = await call<{ employees: Employee[]; signInToRing?: boolean }>(`/api/register/timeclock/manage?from=${today}&to=${today}`);
       if (stale) return;
-      if (r.ok) setList(r.body.employees);
-      else setWhy(r.why);
+      if (!r.ok) return setWhy(r.why);
+      setList(r.body.employees);
+      setSignIn(r.body.signInToRing === true);
     })();
     return () => {
       stale = true;
     };
   }, []);
 
+  async function askSignIn(on: boolean) {
+    setSignInWhy(null);
+    const r = await call<{ signInToRing?: boolean }>("/api/register/timeclock/manage", post({ what: "signin", on }));
+    if (!r.ok) return setSignInWhy(r.why);
+    setSignIn(r.body.signInToRing === true);
+  }
+
   const pinWhy = draft && draft.pin && (draft.pin.length < EMP_PIN_MIN || draft.pin.length > EMP_PIN_MAX) ? EMP_PIN_RULE : null;
   async function save() {
     if (!draft || !draft.name.trim() || pinWhy) return;
-    const r = await call<{ employees: Employee[] }>("/api/register/timeclock/manage", post({ what: "employee", id: draft.id, name: draft.name, active: draft.active, ...(draft.pin ? { pin: draft.pin } : {}) }));
+    const r = await call<{ employees: Employee[] }>("/api/register/timeclock/manage", post({ what: "employee", id: draft.id, name: draft.name, active: draft.active, manager: draft.manager, ...(draft.pin ? { pin: draft.pin } : {}) }));
     if (!r.ok) return setFormWhy(r.why);
     setList(r.body.employees);
     setDraft(null);
@@ -563,6 +575,10 @@ function Staff() {
               />
             </label>
           </div>
+          <label className="reg-clockworks">
+            <input type="checkbox" aria-label="Manager" checked={draft.manager} onChange={(e) => setDraft({ ...draft, manager: e.target.checked })} />
+            <span>Manager — signed in to ring, they approve returns, voids and big discounts themselves, without the manager PIN</span>
+          </label>
           {draft.id && (
             <label className="reg-clockworks">
               <input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} />
@@ -580,7 +596,7 @@ function Staff() {
           </div>
         </section>
       ) : (
-        <button className="reg-key reg-go reg-newdeal" onClick={() => (setFormWhy(null), setDraft({ id: null, name: "", pin: "", active: true, hasPin: false }))}>
+        <button className="reg-key reg-go reg-newdeal" onClick={() => (setFormWhy(null), setDraft({ id: null, name: "", pin: "", active: true, hasPin: false, manager: false }))}>
           Add an employee
         </button>
       )}
@@ -594,9 +610,12 @@ function Staff() {
               {list.map((e) => (
                 <tr key={e.id} className={e.active ? "" : "gone"}>
                   <td>{e.name}</td>
-                  <td>{!e.active ? "No longer works here" : e.hasPin ? "PIN set" : "No PIN yet — cannot clock in"}</td>
                   <td>
-                    <button className="reg-tab reg-clockadd" onClick={() => (setFormWhy(null), setDraft({ id: e.id, name: e.name, pin: "", active: e.active, hasPin: e.hasPin }))}>
+                    {!e.active ? "No longer works here" : e.hasPin ? "PIN set" : "No PIN yet — cannot clock in"}
+                    {e.active && e.manager ? " · Manager" : ""}
+                  </td>
+                  <td>
+                    <button className="reg-tab reg-clockadd" onClick={() => (setFormWhy(null), setDraft({ id: e.id, name: e.name, pin: "", active: e.active, hasPin: e.hasPin, manager: e.manager === true }))}>
                       Change
                     </button>
                   </td>
@@ -607,6 +626,18 @@ function Staff() {
         </section>
       )}
       <p className="reg-fine">A PIN is never shown again once it is set. If somebody forgets theirs, give them a new one here.</p>
+
+      <section className="reg-repcard reg-clockform">
+        <h3>Signing in to ring</h3>
+        <label className="reg-clockworks">
+          <input type="checkbox" aria-label="Everybody signs in to ring" checked={signIn} onChange={(e) => void askSignIn(e.target.checked)} />
+          <span>Everybody signs in with their own PIN before they ring a sale or open the drawer</span>
+        </label>
+        <p className="reg-fine">
+          {signIn ? "On: a till on an employee login will not ring until somebody has signed in. The owner's own login is not asked." : "Off: signing in is there for whoever wants their name on their sales, and nobody is made to."}
+        </p>
+        {signInWhy && <p className="reg-bad">{signInWhy}</p>}
+      </section>
     </>
   );
 }

@@ -17,7 +17,7 @@ interface PersonRow {
   hasPin: boolean;
 }
 
-export function WhoRings({ login, ringing, onClose, onChanged }: { /** The login's own name: who the till is without a sign-in. */ login: string; ringing: { id: string; name: string } | null; onClose: () => void; /** Somebody signed in or off. */ onChanged: (said: string) => void }) {
+export function WhoRings({ login, ringing, asked, onClose, onChanged }: { /** The login's own name: who the till is without a sign-in. */ login: string; ringing: { id: string; name: string } | null; /** The owner asks everybody to sign in before they ring. */ asked?: boolean; onClose: () => void; /** Somebody signed in or off. */ onChanged: (said: string) => void }) {
   const [people, setPeople] = useState<PersonRow[] | null>(null);
   const [person, setPerson] = useState<PersonRow | null>(null);
   const [pin, setPin] = useState("");
@@ -105,7 +105,7 @@ export function WhoRings({ login, ringing, onClose, onChanged }: { /** The login
         ) : (
           <>
             <p className="reg-fine">
-              {ringing ? `${ringing.name} is signed in. ` : `Nobody is signed in, so sales are under ${login || "the login"}. `}
+              {ringing ? `${ringing.name} is signed in. ` : asked ? "The owner asks everybody to sign in before they ring. " : `Nobody is signed in, so sales are under ${login || "the login"}. `}
               Pick your name and sales, voids and refunds here carry it.
             </p>
             {why && <p className="reg-bad">{why}</p>}

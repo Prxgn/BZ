@@ -207,11 +207,13 @@ export interface EmployeeRow {
   name: string;
   active: boolean;
   hasPin: boolean;
+  /** Their own sign-in approves a return, a void or a deep discount. */
+  manager: boolean;
 }
 
 export async function employees(storeId: string): Promise<EmployeeRow[]> {
-  const rows = await prisma.cashier.findMany({ where: { storeId }, select: { id: true, name: true, active: true, pinHash: true }, orderBy: [{ active: "desc" }, { name: "asc" }] });
-  return rows.map((r) => ({ id: r.id, name: r.name, active: r.active, hasPin: Boolean(r.pinHash) }));
+  const rows = await prisma.cashier.findMany({ where: { storeId }, select: { id: true, name: true, active: true, pinHash: true, manager: true }, orderBy: [{ active: "desc" }, { name: "asc" }] });
+  return rows.map((r) => ({ id: r.id, name: r.name, active: r.active, hasPin: Boolean(r.pinHash), manager: r.manager }));
 }
 
 /** Add an employee, rename one, give one a new PIN, or mark one as gone. */
@@ -220,6 +222,9 @@ export async function saveEmployee(storeId: string, body: Record<string, unknown
   const name = String(body?.name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
   if (!name) return bad("What is their name?");
   const active = body?.active !== false;
+  // Only when it was sent: a form that does not know about managers must
+  // not quietly take the mark away.
+  const manager = typeof body?.manager === "boolean" ? { manager: body.manager } : {};
   const wantsPin = body?.pin !== undefined && body?.pin !== null && String(body.pin) !== "";
   const pin = wantsPin ? normalizeEmployeePin(body?.pin) : null;
   if (wantsPin && !pin) return bad(EMP_PIN_RULE);
@@ -241,11 +246,30 @@ export async function saveEmployee(storeId: string, body: Record<string, unknown
   // who it belongs to.
   const pinData = pin ? { pinHash: hashPassword(pin), pinFails: 0, pinLockedUntil: null } : {};
   if (id) {
-    await prisma.cashier.updateMany({ where: { id, storeId }, data: { name, active, ...pinData } });
+    await prisma.cashier.updateMany({ where: { id, storeId }, data: { name, active, ...manager, ...pinData } });
     return { ok: true, id };
   }
-  const made = await prisma.cashier.create({ data: { storeId, name, active, ...pinData }, select: { id: true } });
+  const made = await prisma.cashier.create({ data: { storeId, name, active, ...manager, ...pinData }, select: { id: true } });
   return { ok: true, id: made.id };
+}
+
+/** Whether the owner asks everybody to sign in before they ring. */
+export async function signInAsked(storeId: string): Promise<boolean> {
+  return (await prisma.store.findUnique({ where: { id: storeId }, select: { signInToRing: true } }))?.signInToRing === true;
+}
+
+/** Ask everybody to sign in before they ring, or stop asking. */
+export async function askSignIn(storeId: string, body: Record<string, unknown> | null): Promise<{ ok: true; id: string } | Fail> {
+  if (typeof body?.on !== "boolean") return bad("On or off?");
+  if (body.on) {
+    /* Turned on with nobody able to sign in, it would ask the impossible.
+       (The till never refuses in that case, but the switch should not
+       say something is on that cannot be.) */
+    const able = await prisma.cashier.count({ where: { storeId, active: true, pinHash: { not: null } } });
+    if (!able) return bad("Give at least one employee a PIN first, so somebody can sign in.", 409);
+  }
+  await prisma.store.update({ where: { id: storeId }, data: { signInToRing: body.on } });
+  return { ok: true, id: storeId };
 }
 
 export interface Sheet {

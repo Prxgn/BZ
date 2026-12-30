@@ -102,9 +102,11 @@ interface Boot {
   role: "OWNER" | "CLERK";
   /** The login's own name, and the employee signed in to ring on it. */
   login?: string;
-  ringing?: { id: string; name: string } | null;
+  ringing?: { id: string; name: string; manager?: boolean } | null;
   /** Whether any employee has a PIN to sign in with. */
   staffPins?: boolean;
+  /** The owner asks everybody to sign in, and nobody has on this till. */
+  mustSignIn?: boolean;
   /** The deals switched on, for pricing the sale as it is rung. */
   deals: Deal[];
   /** How many customers have an open house account. None, and "On account" is not offered. */
@@ -371,8 +373,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
 
   const loadBoot = useCallback(async () => {
     const r = await api<Boot>("/api/register/boot");
-    if (r.ok) setBoot(r.body);
-    else setBootWhy(r.why);
+    if (!r.ok) return setBootWhy(r.why);
+    setBoot(r.body);
+    // Asked before a customer is waiting, and never over another dialog.
+    if (r.body.mustSignIn) setDialog((d) => d ?? { kind: "who" });
   }, []);
 
   useEffect(() => {
@@ -602,6 +606,14 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         setDialog(null);
         return note(r.why, true);
       }
+      /* The owner asks everybody to sign in, and nobody has. The sale
+         stays on the screen; sign in, then press Try again. Same sale id,
+         so nothing is rung twice. */
+      if (r.body?.needsSignIn) {
+        setUnsaved(paid);
+        setDialog({ kind: "who" });
+        return note(r.why, true);
+      }
       // A return or a deep discount: the server wants a manager.
       const gate = r.body?.needsPin as "return" | "discount" | "notax" | "level" | null | undefined;
       // 403 is "that PIN is not right" (or none was given yet): ask for it.
@@ -781,8 +793,12 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   }
 
   async function drawer(kind: "NO_SALE" | "DROP" | "PAY_OUT" | "PAY_IN", amountCents = 0, why = "") {
-    const r = await api<{ count: number }>("/api/register/events", send("POST", { date, kind, amountCents, note: why }));
-    if (!r.ok) return note(r.why, true);
+    const r = await api<{ count: number; needsSignIn?: boolean }>("/api/register/events", send("POST", { date, kind, amountCents, note: why }));
+    if (!r.ok) {
+      // Nobody is signed in and the owner asks for it: offer the sign-in.
+      if (r.body?.needsSignIn) setDialog({ kind: "who" });
+      return note(r.why, true);
+    }
     setDialog(null);
     note(kind === "NO_SALE" ? `No sale logged (${r.body.count} today).` : `${MOVE_LABEL[kind]} of ${fmt(amountCents)} logged.`);
     refocus();
@@ -974,6 +990,9 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   const tabs = ["Departments", ...[...new Set(boot.quick.map((q) => q.tab))]];
   const gate = needsManager(lines, boot.rates) ?? (levelTakesManager(level, lines) ? "level" : null);
   const isOwner = boot.role === "OWNER";
+  /* Whose word is enough for a return or a deep discount without the
+     manager PIN. Only what the screen says: the server decides. */
+  const canApprove = isOwner || boot.ringing?.manager === true;
   const levelSaving = levelSavingCents(lines);
   /* What was taken off in tax: the sale priced with the tax left on, less
      the sale as it stands. */
@@ -1341,7 +1360,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           </button>
         ) : payout ? (
           <button className="reg-key reg-go reg-wide" disabled={busy} onClick={() => void complete([])}>
-            Give back {fmt(Math.abs(totals.totalCents))} cash{gate && !isOwner ? " — needs a manager" : ""}
+            Give back {fmt(Math.abs(totals.totalCents))} cash{gate && !canApprove ? " — needs a manager" : ""}
           </button>
         ) : lines.length > 0 && totals.totalCents === 0 ? (
           <button className="reg-key reg-go reg-wide" disabled={busy} onClick={() => void complete([])}>
@@ -1434,7 +1453,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           // is not part of what a percentage is taken from.
           lines={lines.filter((l) => !l.tagOf)}
           selected={selected}
-          isOwner={isOwner}
+          isOwner={canApprove}
           onClose={close}
           onApply={(next) => {
             setLines(next);
@@ -1528,7 +1547,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               </button>
             )}
           </div>
-          {!isOwner && <p className="reg-fine">A return takes the manager PIN when the sale is finished.</p>}
+          {!canApprove && <p className="reg-fine">A return takes the manager PIN when the sale is finished.</p>}
         </Modal>
       )}
 
@@ -1571,11 +1590,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               >
                 {l.name}
                 {level?.id === l.id ? " ✓" : ""}
-                {!isOwner && !l.clerkOk ? " — manager" : ""}
+                {!canApprove && !l.clerkOk ? " — manager" : ""}
               </button>
             ))}
           </div>
-          {!isOwner && (boot.levels ?? []).some((l) => !l.clerkOk) && <p className="reg-fine">A level marked manager takes the manager PIN when the sale is finished.</p>}
+          {!canApprove && (boot.levels ?? []).some((l) => !l.clerkOk) && <p className="reg-fine">A level marked manager takes the manager PIN when the sale is finished.</p>}
         </Modal>
       )}
 
@@ -1620,7 +1639,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             )}
           </div>
           {!lines.some((l) => l.key === selected) && lines.length > 0 && <p className="reg-fine">For one item only, tap its line first.</p>}
-          {!isOwner && <p className="reg-fine">Taking the tax off takes the manager PIN when the sale is finished.</p>}
+          {!canApprove && <p className="reg-fine">Taking the tax off takes the manager PIN when the sale is finished.</p>}
         </Modal>
       )}
 
@@ -1628,7 +1647,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <NewItem
           code={dialog.code}
           departments={boot.departments}
-          isOwner={isOwner}
+          isOwner={canApprove}
           startCents={entryCents}
           onClose={close}
           onAdded={(i) => {
@@ -1643,6 +1662,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <WhoRings
           login={boot.login ?? ""}
           ringing={boot.ringing ?? null}
+          asked={boot.mustSignIn === true}
           onClose={close}
           onChanged={(said) => {
             close();

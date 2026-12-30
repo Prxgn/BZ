@@ -9983,7 +9983,9 @@ section("The register");
      is on it un-ring a sale can be emptied honestly. */
   const voidRoute = readFileSync(join(findRoot(), "app/api/register/sales/[id]/void/route.ts"), "utf8");
   eq("a void is kept, never deleted", /status: "VOID"/.test(voidRoute) && !/registerSale\.delete/.test(voidRoute), true);
-  eq("a clerk needs the manager PIN to void", /session\.role !== "OWNER"[\s\S]{0,200}checkManagerPin/.test(voidRoute), true);
+  /* Who may approve is one rule, approval(): the owner's login, a
+     manager signed in to ring, or the manager PIN. */
+  eq("a clerk needs the manager PIN to void", [/const ok = await approval\(session\.storeId, who, body\?\.pin\);\s*if \(!ok\.ok\) return NextResponse\.json\(\{ error: ok\.error, needsPin: true \}, \{ status: ok\.status \}\);/.test(voidRoute), voidRoute.indexOf("await approval(") > 0 && voidRoute.indexOf("await approval(") < voidRoute.indexOf("prisma.$transaction(")], [true, true]);
   eq("and only this store's sale", /findFirst\(\{ where: \{ id, storeId: session\.storeId \}/.test(voidRoute), true);
   eq("a voided sale is in no money figure", /const done = sales\.filter\(\(s\) => s\.status === "DONE"\)/.test(srv), true);
 
@@ -10090,7 +10092,7 @@ section("The register");
   eq("a discount from the browser is held to its line", /Math\.min\(Math\.max\(asked, 0\), grossCents\(\{ qty, unitCents \}\)\)/.test(saleFn), true);
   eq("the manager lock is decided from the lines the server built", /const gate = needsManager\(lines, store\.rates\)[;\s]/.test(saleFn), true);
   eq("an owner or the manager PIN, nothing else",
-     /if \(gate\) \{\s*if \(who\.role === "OWNER"\) approvedBy = who\.cashier;\s*else \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(saleFn), true);
+     /if \(gate\) \{\s*const ok = await approval\(storeId, who, body\?\.pin\);\s*if \(!ok\.ok\) return \{ ok: false, status: ok\.status, error: `\$\{MANAGER_WHY\[gate\]\} \$\{ok\.error\}`, needsPin: gate \};\s*approvedBy = ok\.by;\s*\}/.test(saleFn), true);
   eq("and it is decided before anything is stored", saleFn.indexOf("needsManager(lines, store.rates)") > 0 && saleFn.indexOf("needsManager(lines, store.rates)") < saleFn.indexOf("tx.registerSale.create"), true);
   eq("who approved it is kept on the sale", /approvedBy,/.test(saleFn), true);
   eq("whether a line is a return is the only direction the browser may give", /refund: l\.refund === true/.test(saleFn), true);
@@ -10235,8 +10237,8 @@ section("The register: no tax, a new item, the journal, this till");
      clerk who could add a carton at a dollar would have made every later
      scan of it ring a dollar. */
   eq("an owner's login or the manager PIN, checked on the server",
-     /if \(who\.role !== "OWNER"\) \{\s*const pin = await checkManagerPin\(storeId, body\?\.pin\);\s*if \(!pin\.ok\) return/.test(addFn), true);
-  eq("and before anything is written", addFn.indexOf("checkManagerPin(") > 0 && addFn.indexOf("checkManagerPin(") < addFn.indexOf("tx.item.create("), true);
+     /const ok = await approval\(storeId, who, body\?\.pin\);\s*if \(!ok\.ok\) return \{ ok: false, status: ok\.status, error: `Adding to the price book takes a manager\. \$\{ok\.error\}`, needsPin: true \};/.test(addFn), true);
+  eq("and before anything is written", addFn.indexOf("await approval(") > 0 && addFn.indexOf("await approval(") < addFn.indexOf("tx.item.create("), true);
   eq("the department has to be this store's own, and in use", /department\.findFirst\(\{ where: \{ id: departmentId, storeId, active: true \} \}\)/.test(addFn), true);
   /* It only ever adds. A barcode already on file is refused, so this is
      not a second way to change a price past the owner. */
@@ -12053,7 +12055,7 @@ section("Invoices: not for sale, new items to price, store inventory");
   /* A window asked for and then changed must not be answered by the other. */
   eq("an answer for other days is not shown", /const data = got\?\.range === range \? got\.data : null;/.test(invScreen), true);
   eq("Inventory shows it whether or not the day sheets have figures", /\{mode === "inventory" && <StoreInventory start=\{start\} end=\{end\} onToast=\{onToast\} \/>\}\s*\{loading \|\| !t \? \(/.test(read("components/modules/ReportModule.tsx")), true);
-  eq("none of this needs a database update", EXPECTED_MIGRATIONS.length, 41);
+  eq("none of this needs a database update", EXPECTED_MIGRATIONS.some((m) => /invoice_sale|store_inventory|not_for_sale/i.test(m)), false);
 }
 
 /* ---------------------------------------------------------
@@ -12202,14 +12204,14 @@ section("The register: who is ringing");
   const signIn = fn("signIn");
   /* The name on a sale is the one a PIN proved, never one that was sent. */
   eq("signing in is proved by the employee's own PIN, before anything is remembered", [/const proved = await provePin\(storeId, body\?\.cashierId, body\?\.pin, new Date\(\)\);\s*if \(!proved\.ok\) return proved;/.test(signIn), signIn.indexOf("if (!proved.ok) return proved;") < signIn.indexOf(".set(RINGING_COOKIE"), /body\?\.name/.test(signIn + route)], [true, true, false]);
-  eq("the sign-in is tied to this store and to the PIN on file", /seal\(\{ storeId, cashierId: id, pin: pinMark\(row\.pinHash\), exp: ringingUntil\(Math\.floor\(Date\.now\(\) \/ 1000\)\) \}\)/.test(signIn) && /prisma\.cashier\.findFirst\(\{ where: \{ id, storeId, active: true \}, select: \{ pinHash: true \} \}\)/.test(signIn), true);
+  eq("the sign-in is tied to this store and to the PIN on file", /seal\(\{ storeId, cashierId: id, pin: pinMark\(row\.pinHash\), exp: ringingUntil\(Math\.floor\(Date\.now\(\) \/ 1000\)\) \}\)/.test(signIn) && /prisma\.cashier\.findFirst\(\{ where: \{ id, storeId, active: true \}, select: \{ pinHash: true, manager: true \} \}\)/.test(signIn), true);
   /* httpOnly: a script on the page can neither read it nor write one. */
   eq("it is kept where the page cannot touch it", /const cookie = \{ httpOnly: true, secure: process\.env\.NODE_ENV === "production", sameSite: "lax" as const, path: RINGING_PATH \};/.test(admin) && /\.set\(RINGING_COOKIE, sealed, \{ \.\.\.cookie, maxAge: RINGING_HOURS \* 3600 \}\)/.test(signIn), true);
   eq("signing off clears it on the path it was set on", /\.set\(RINGING_COOKIE, "", \{ \.\.\.cookie, maxAge: 0 \}\)/.test(fn("signOff")), true);
 
   const nowFn = fn("ringingNow");
   eq("who is ringing is read from the seal, then asked of this store", [/const r = raw \? unseal\(raw\) : null;\s*if \(!r\) return null;/.test(nowFn), /prisma\.cashier\.findFirst\(\{ where: \{ id: r\.cashierId, storeId, active: true \}/.test(nowFn)], [true, true]);
-  eq("and stands only while the rules say so", /const pinNow = person\?\.pinHash \? pinMark\(person\.pinHash\) : null;\s*if \(!person \|\| !stillRinging\(r, storeId, pinNow, Math\.floor\(Date\.now\(\) \/ 1000\)\)\) return null;\s*return \{ id: person\.id, name: person\.name \};/.test(nowFn), true);
+  eq("and stands only while the rules say so", /const pinNow = person\?\.pinHash \? pinMark\(person\.pinHash\) : null;\s*if \(!person \|\| !stillRinging\(r, storeId, pinNow, Math\.floor\(Date\.now\(\) \/ 1000\)\)\) return null;\s*return \{ id: person\.id, name: person\.name, manager: person\.manager \};/.test(nowFn), true);
   eq("the seal is signed under its own label, with the app's secret", /createHmac\("sha256", secret\(\)\)\.update\(`ringing\.\$\{json\}`\)/.test(sealSrc) && /timingSafeEqual\(a, b\)/.test(sealSrc) && /process\.env\.AUTH_SECRET/.test(sealSrc), true);
   eq("whether anybody can sign in is this store's employees with a PIN", /prisma\.cashier\.count\(\{ where: \{ storeId, active: true, pinHash: \{ not: null \} \} \}\)/.test(fn("canSignIn")), true);
 
@@ -12228,7 +12230,86 @@ section("The register: who is ringing");
   eq("the rules reach no database and no secret", /prisma|node:|next\/headers|AUTH_SECRET|personAdmin/.test(read("lib/register/person.ts")), false);
   eq("nor does the seal reach the database", /prisma|next\/headers|personAdmin/.test(sealSrc), false);
   eq("nor does the screen reach the server's half", /lib\/prisma|personAdmin|personSeal|lib\/auth|node:/.test(screen), false);
-  eq("signing in to ring needs no database update", EXPECTED_MIGRATIONS.some((m) => /ringing|person|signin/i.test(m)), false);
+}
+
+/* ---------------------------------------------------------
+   The register: roles.
+
+   An employee marked a manager approves a return, a void or a deep
+   discount on their own sign-in, by name. And a store can ask everybody
+   to sign in before they ring. Both are off until the owner turns them
+   on, and neither may ever leave a store unable to ring.
+--------------------------------------------------------- */
+section("The register: roles");
+
+{
+  const clerk = (ringing?: { name: string; manager?: boolean } | null): ring.OnTill => ({ role: "CLERK", cashier: ringing?.name ?? "sam", ringing });
+  const owner = (ringing?: { name: string; manager?: boolean } | null): ring.OnTill => ({ role: "OWNER", cashier: ringing?.name ?? "boss", ringing });
+
+  /* A PIN the whole shift knows says "a manager"; a sign-in says which. */
+  eq("the owner's login approves, and so does a manager who has signed in, by name", [ring.approvesAlone(owner()), ring.approvesAlone(owner({ name: "Ana" })), ring.approvesAlone(clerk({ name: "Rita", manager: true }))], ["boss", "Ana", "Rita"]);
+  eq("a clerk's login alone does not, nor an employee who is not a manager", [ring.approvesAlone(clerk()), ring.approvesAlone(clerk(null)), ring.approvesAlone(clerk({ name: "Carl" })), ring.approvesAlone(clerk({ name: "Carl", manager: false })), ring.approvesAlone(clerk({ name: "Carl", manager: "yes" as unknown as boolean }))], [null, null, null, null, null]);
+
+  eq("a sign-in is asked for only where the owner asked, on a clerk's login, with nobody signed in", [ring.mustSignIn(true, clerk(), true), ring.mustSignIn(false, clerk(), true), ring.mustSignIn(true, owner(), true), ring.mustSignIn(true, clerk({ name: "Carl" }), true)], [true, false, false, false]);
+  /* The last PIN taken away must not close the store. */
+  eq("and never when nobody has a PIN to sign in with", ring.mustSignIn(true, clerk(), false), false);
+
+  /* ---- The server and the screen. ---- */
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const approve = read("lib/register/approve.ts");
+  const admin = read("lib/register/personAdmin.ts");
+  const clock = read("lib/register/timeclockAdmin.ts");
+  const server = read("lib/register/server.ts");
+  const manage = read("app/api/register/timeclock/manage/route.ts");
+  const voidRoute = read("app/api/register/sales/[id]/void/route.ts");
+  const boot = read("app/api/register/boot/route.ts");
+  const reg = read("components/register/RegisterApp.tsx");
+  const staff = read("components/register/TimeClock.tsx");
+  const sql = read("prisma/migrations/20261230090000_register_roles/migration.sql");
+  const part = (src: string, name: string) => {
+    const from = src.indexOf(`export async function ${name}(`);
+    const next = src.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : src.slice(from, next < 0 ? undefined : next);
+  };
+
+  eq("who may approve is one rule: alone, or the manager PIN", /const alone = approvesAlone\(who\);\s*if \(alone !== null\) return \{ ok: true, by: alone \};\s*const pin = await checkManagerPin\(storeId, rawPin\);\s*if \(!pin\.ok\) return \{ ok: false, status: pin\.status, error: pin\.error \};\s*return \{ ok: true, by: "manager PIN" \};/.test(approve), true);
+  /* One rule means no second door: nothing else in the register asks the PIN itself. */
+  eq("and it is the only place the register checks the manager PIN", [/checkManagerPin/.test(server), /checkManagerPin/.test(voidRoute), (server.match(/await approval\(storeId, who, body\?\.pin\)/g) ?? []).length], [false, false, 2]);
+  eq("a void says who voided it by the name on the till", /const voidedBy = who\.cashier;/.test(voidRoute) && /const who = await whoIs\(session\);/.test(voidRoute), true);
+  /* Read on every request: a mark taken away stops at the next sale, not at the next sign-in. */
+  eq("whether somebody is a manager is read from the store each time, not from the sign-in", [/select: \{ id: true, name: true, pinHash: true, manager: true \}/.test(part(admin, "ringingNow")), /manager/.test(read("lib/register/personSeal.ts")), /manager/.test(read("lib/register/person.ts").slice(read("lib/register/person.ts").indexOf("export interface Ringing"), read("lib/register/person.ts").indexOf("export interface OnTill")))], [true, false, false]);
+
+  const problem = part(admin, "signInProblem");
+  eq("the owner's login and a signed-in till are never asked, and never cost a query", /^export async function signInProblem\(storeId: string, who: OnTill\): Promise<string \| null> \{\s*if \(who\.role === "OWNER" \|\| who\.ringing\) return null;/.test(problem), true);
+  eq("the store is asked whether it wants a sign-in, and whether anybody could give one", /select: \{ signInToRing: true \} \}\);\s*if \(!store\?\.signInToRing\) return null;\s*return mustSignIn\(true, who, await canSignIn\(storeId\)\) \? SIGN_IN_WHY : null;/.test(problem), true);
+  const saleFn = part(server, "saveSale");
+  eq("a sale is refused until somebody signs in, before anything is priced or stored", [/const unsigned = await signInProblem\(storeId, who\);\s*if \(unsigned\) return \{ ok: false, status: 409, error: unsigned, needsSignIn: true \};/.test(saleFn), saleFn.indexOf("await signInProblem(") > 0 && saleFn.indexOf("await signInProblem(") < saleFn.indexOf("tx.registerSale.create")], [true, true]);
+  /* A sale already saved is answered whoever asks: a retry after a dropped
+     connection must not be told to sign in for a sale that is on the books. */
+  eq("but a sale already saved is still answered", saleFn.indexOf("if (existing) {") > 0 && saleFn.indexOf("if (existing) {") < saleFn.indexOf("await signInProblem("), true);
+  const eventFn = part(server, "logEvent");
+  eq("opening the drawer with no sale is refused the same way", /const unsigned = await signInProblem\(storeId, who\);\s*if \(unsigned\) return \{ ok: false as const, status: 409, error: unsigned, needsSignIn: true as const \};/.test(eventFn) && eventFn.indexOf("await signInProblem(") < eventFn.indexOf("prisma.registerEvent.create"), true);
+  eq("the till is told at the start, so it asks before a customer is waiting", /const mustSignIn = \(await signInProblem\(session\.storeId, who\)\) !== null;/.test(boot) && /staffPins, mustSignIn \}\)/.test(boot), true);
+
+  const saveEmp = part(clock, "saveEmployee");
+  /* A form written before managers existed sends no mark: it must not clear one. */
+  eq("the mark is changed only when it is sent", /const manager = typeof body\?\.manager === "boolean" \? \{ manager: body\.manager \} : \{\};/.test(saveEmp) && /data: \{ name, active, \.\.\.manager, \.\.\.pinData \}/.test(saveEmp) && /data: \{ storeId, name, active, \.\.\.manager, \.\.\.pinData \}/.test(saveEmp), true);
+  const ask = part(clock, "askSignIn");
+  eq("the switch is the store's own, and not turned on where nobody could sign in", [/if \(typeof body\?\.on !== "boolean"\) return bad\(/.test(ask), /if \(body\.on\) \{[\s\S]*?prisma\.cashier\.count\(\{ where: \{ storeId, active: true, pinHash: \{ not: null \} \} \}\);\s*if \(!able\) return bad\(/.test(ask), /prisma\.store\.update\(\{ where: \{ id: storeId \}, data: \{ signInToRing: body\.on \} \}\)/.test(ask)], [true, true, true]);
+  eq("marking a manager and the switch are the owner's", [(manage.match(/export async function (GET|POST|DELETE)\b/g) ?? []).length, (manage.match(/await requireOwner\(request\)/g) ?? []).length, /body\?\.what === "signin" \? await askSignIn\(session\.storeId, body\)/.test(manage)], [3, 3, true]);
+
+  eq("the till offers the sign-in when the server asks for one, and keeps the sale", /if \(r\.body\?\.needsSignIn\) \{\s*setUnsaved\(paid\);\s*setDialog\(\{ kind: "who" \}\);\s*return note\(r\.why, true\);\s*\}/.test(reg), true);
+  eq("and opens asking, without covering another dialog", /if \(r\.body\.mustSignIn\) setDialog\(\(d\) => d \?\? \{ kind: "who" \}\);/.test(reg), true);
+  /* What the screen says about needing a manager is a courtesy; who owns
+     the store's screens is not: those still ask for the owner's login. */
+  eq("a manager signed in is not told to fetch the manager PIN, and is not given the owner's screens", [/const canApprove = isOwner \|\| boot\.ringing\?\.manager === true;/.test(reg), /if \(office === "(bulk|labels|stock|levels|tags)" && (canApprove|boot\.ringing)/.test(reg), (reg.match(/if \(office === "[a-z]+" && boot\.role === "OWNER"\)/g) ?? []).length >= 5], [true, false, true]);
+  eq("the owner marks a manager and sets the switch on the Employees screen", /post\(\{ what: "employee", id: draft\.id, name: draft\.name, active: draft\.active, manager: draft\.manager,/.test(staff) && /post\(\{ what: "signin", on \}\)/.test(staff), true);
+
+  eq("the database update adds, and can be run twice", [/ALTER TABLE "Cashier" ADD COLUMN IF NOT EXISTS "manager" BOOLEAN NOT NULL DEFAULT false;/.test(sql), /ALTER TABLE "Store" ADD COLUMN IF NOT EXISTS "signInToRing" BOOLEAN NOT NULL DEFAULT false;/.test(sql), /\b(DROP|DELETE|TRUNCATE|UPDATE|RENAME)\b/.test(sql.replace(/^--.*$/gm, ""))], [true, true, false]);
+  eq("and the app waits for it", EXPECTED_MIGRATIONS.includes("20261230090000_register_roles"), true);
+  eq("the schema says the same, off unless turned on", /manager Boolean @default\(false\)/.test(read("prisma/schema.prisma")) && /signInToRing Boolean @default\(false\)/.test(read("prisma/schema.prisma")), true);
 }
 
 /* ------------------------------------------------------------------ */

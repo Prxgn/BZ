@@ -5,7 +5,8 @@ import { catalogFor, catalogMinAge } from "@/lib/modules/departmentCatalog";
 import { gtin, upcVariants } from "@/lib/pricebook/upc";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { recordId } from "@/lib/recordId";
-import { checkManagerPin } from "@/lib/auth/managerPin";
+import { approval } from "./approve";
+import { signInProblem } from "./personAdmin";
 import { BILLS, COINS, countValue } from "@/lib/modules/daySheet";
 import {
   cartTotals,
@@ -70,7 +71,7 @@ export interface Who {
   /** The login's own name, whoever is ringing on it. */
   login?: string;
   /** The employee signed in to ring with their PIN, if one is. */
-  ringing?: { id: string; name: string } | null;
+  ringing?: { id: string; name: string; manager?: boolean } | null;
 }
 
 /** How old a customer has to be to buy from this department, or 0. */
@@ -329,10 +330,8 @@ export async function addItem(storeId: string, who: Who, body: Record<string, un
   const there = mine.find((i) => gtin(i.upc) === key);
   if (there) return bad(there.active ? "That barcode is already in the price book." : "That barcode is in the price book but switched off. Switch it back on in the back office.", 409);
 
-  if (who.role !== "OWNER") {
-    const pin = await checkManagerPin(storeId, body?.pin);
-    if (!pin.ok) return { ok: false, status: pin.status, error: `Adding to the price book takes a manager. ${pin.error}`, needsPin: true };
-  }
+  const ok = await approval(storeId, who, body?.pin);
+  if (!ok.ok) return { ok: false, status: ok.status, error: `Adding to the price book takes a manager. ${ok.error}`, needsPin: true };
 
   try {
     const item = await prisma.$transaction(async (tx) => {
@@ -389,7 +388,7 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 
 export type SaleResult =
   | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true };
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true; needsSignIn?: true };
 
 /** A charge the account would not take, thrown out of the sale's transaction so nothing of the sale is kept. */
 class AccountRefusal extends Error {}
@@ -439,6 +438,12 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
       },
     };
   }
+
+  /* Where the owner asks everybody to sign in, a sale has a person's name
+     or it is not rung. After the repeat above: a sale already saved is
+     still answered, whoever asks. */
+  const unsigned = await signInProblem(storeId, who);
+  if (unsigned) return { ok: false, status: 409, error: unsigned, needsSignIn: true };
 
   const date = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : "";
   if (!date) return refuse("That sale has no day.");
@@ -559,12 +564,9 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   const gate = needsManager(lines, store.rates) ?? (levelTakesManager(level, lines) ? ("level" as const) : null);
   let approvedBy = "";
   if (gate) {
-    if (who.role === "OWNER") approvedBy = who.cashier;
-    else {
-      const pin = await checkManagerPin(storeId, body?.pin);
-      if (!pin.ok) return { ok: false, status: pin.status, error: `${MANAGER_WHY[gate]} ${pin.error}`, needsPin: gate };
-      approvedBy = "manager PIN";
-    }
+    const ok = await approval(storeId, who, body?.pin);
+    if (!ok.ok) return { ok: false, status: ok.status, error: `${MANAGER_WHY[gate]} ${ok.error}`, needsPin: gate };
+    approvedBy = ok.by;
   }
 
   const totals = cartTotals(lines, store.rates, store.inclusive);
@@ -758,6 +760,9 @@ export async function logEvent(storeId: string, who: Who, body: Record<string, u
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 120) : "";
   // Money out of the drawer to somebody says who it went to.
   if (kind === "PAY_OUT" && !note) return { ok: false as const, status: 400, error: "Say who it was paid to." };
+  // A drawer opened with no sale is the first thing an owner asks "who?" of.
+  const unsigned = await signInProblem(storeId, who);
+  if (unsigned) return { ok: false as const, status: 409, error: unsigned, needsSignIn: true as const };
   const shift = await currentShift(storeId, who.userId);
   await prisma.registerEvent.create({
     data: { storeId, date, kind, userId: who.userId, cashier: who.cashier, amount: kind === "NO_SALE" ? 0 : toDollars(cents), note, shiftId: shift?.id ?? null },

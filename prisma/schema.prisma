@@ -135,6 +135,9 @@ model Store {
   /// at all: no PIN is a closed door, not an open one.
   managerPinHash String?
 
+  /// The register: everybody signs in with their own PIN before they ring.
+  signInToRing Boolean @default(false)
+
   // How this store likes its daily panels arranged, as JSON:
   //   [{"id":"report","wide":false},{"id":"counter","wide":true},...]
   // Null means the stock order. Set once in Setup by a manager; everybody
@@ -852,6 +855,10 @@ model Cashier {
   pinHash        String?
   pinFails       Int       @default(0)
   pinLockedUntil DateTime?
+
+  /// A manager: signed in to ring with their own PIN, they approve a
+  /// return, a void or a deep discount themselves, by name.
+  manager Boolean @default(false)
 
   shifts      Shift[]
   timeEntries TimeEntry[]

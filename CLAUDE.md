@@ -283,9 +283,23 @@ read back in `ringingNow` — which asks the store for the employee again
 and drops the sign-in if it is another store's, has run out (16 hours),
 the employee no longer works here, or their PIN has changed since. The
 PIN itself is tried in one place, `provePin` in `timeclockAdmin.ts`,
-shared with the time clock so wrong tries are one count. No table and no
-migration. A switch to make a sign-in compulsory, and roles for
-employees, are not built: both need a column.
+shared with the time clock so wrong tries are one count.
+
+**Roles** (migration `20261230090000_register_roles`: `Cashier.manager`,
+`Store.signInToRing`, both false until the owner turns them on). Who may
+approve what a cashier may not do alone — a return, a void, a deep
+discount, a manager's price level, a new item — is one function,
+`approval` in `lib/register/approve.ts`: the owner's login, an employee
+marked a manager who is signed in to ring (the approval then carries
+their name), or the store's manager PIN. Nothing else in the register
+calls `checkManagerPin`. Whether somebody is a manager is read from
+their row on every request, never from the sign-in cookie. A manager's
+sign-in does not open the owner's screens: those still ask for the
+owner's login. Where the owner turns on "everybody signs in",
+`signInProblem` refuses a sale or a drawer event on a clerk's login with
+nobody signed in (409, `needsSignIn`) — but never when no employee has a
+PIN, so a store cannot be left unable to ring, and never for a sale
+already saved. Both switches are on the owner's Employees screen.
 
 **Bulk changes** (owner only, opened from Deals & prices) make one
 change to many items: prices up or down by a percent or an amount,

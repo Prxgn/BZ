@@ -28,6 +28,41 @@ export interface Ringing {
   exp: number;
 }
 
+/** Who is on the till, as far as these rules need to know. */
+export interface OnTill {
+  role: "OWNER" | "CLERK";
+  /** The name a receipt prints. */
+  cashier: string;
+  ringing?: { name: string; manager?: boolean } | null;
+}
+
+/**
+ * Whose word is enough here without the manager PIN, or null.
+ *
+ * The owner's login is a manager's, whoever is ringing on it. On a
+ * clerk's login, only an employee marked a manager who has signed in
+ * with their own PIN — and then the approval carries their name, which
+ * a PIN the whole shift knows never could.
+ */
+export function approvesAlone(who: OnTill): string | null {
+  if (who.role === "OWNER") return who.cashier;
+  return who.ringing?.manager === true ? who.ringing.name : null;
+}
+
+export const SIGN_IN_WHY = "Sign in with your PIN first: tap Who's ringing? at the top.";
+
+/**
+ * Must somebody sign in before this till rings?
+ *
+ * Only where the owner asked for it, only on a clerk's login — the
+ * owner's login already says who — and only while somebody has a PIN to
+ * sign in with: a store must never be left unable to ring because the
+ * last PIN was taken away.
+ */
+export function mustSignIn(storeAsks: boolean, who: OnTill, somebodyHasPin: boolean): boolean {
+  return storeAsks && somebodyHasPin && who.role !== "OWNER" && !who.ringing;
+}
+
 /** What was read from the cookie, if it is the right shape at all. */
 export function ringingOf(raw: unknown): Ringing | null {
   const r = (raw ?? {}) as Record<string, unknown>;
