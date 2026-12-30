@@ -7,7 +7,7 @@ import { AppShell } from "@/components/lottery/AppShell";
 import { actingStore } from "@/lib/auth/acting";
 import { databaseReady, readinessMessage } from "@/lib/db/ready";
 import { NeedsDatabaseUpdate } from "@/components/NeedsDatabaseUpdate";
-import { ComingSoon } from "@/components/site/ComingSoon";
+import { Landing } from "@/components/site/Landing";
 import { isPublicHost } from "@/lib/site/hosts";
 
 export default async function Home() {
@@ -19,10 +19,10 @@ export default async function Home() {
      as it always has: the stores' bookmark still opens on the sign-in
      form. */
   const publicSite = isPublicHost((await headers()).get("host"));
-  if (publicSite && !(await hasSessionCookie())) return <ComingSoon />;
+  if (publicSite && !(await hasSessionCookie())) return <Landing />;
   /* What somebody who turns out not to be signed in is shown from here on:
      a cookie that is stale, forged, or for an account since switched off. */
-  const signedOut = publicSite ? <ComingSoon /> : <LoginForm />;
+  const signedOut = publicSite ? <Landing /> : <LoginForm />;
 
   /* Checked before the sign-in form, not after it. A version the database
      has not caught up with must say so on the first screen anybody sees,

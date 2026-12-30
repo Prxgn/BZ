@@ -4876,29 +4876,65 @@ section("Public front page");
   const read = (f: string) => readFileSync(join(root, f), "utf8");
   const page = read("app/page.tsx");
   const hosts = read("lib/site/hosts.ts");
-  const soon = read("components/site/ComingSoon.tsx");
+  const front = read("components/site/Landing.tsx");
+  const motion = read("components/site/LandingMotion.tsx");
+  const frontCss = read("components/site/Landing.module.css");
   const login = read("app/login/page.tsx");
   const px = read("proxy.ts");
 
   /* The order is the point: a stranger is answered before the database is
      asked anything, so the public page cannot be taken down by a migration
      that has not been run. */
-  const shown = page.indexOf("return <ComingSoon />");
+  const shown = page.indexOf("return <Landing />");
   eq("a stranger gets the public page before the database is asked anything",
      shown > 0 && shown < page.indexOf("databaseReady()") && shown < page.indexOf("getSession()"), true);
   eq("and only on the public site, and only with no session cookie at all",
-     /const publicSite = isPublicHost\(\(await headers\(\)\)\.get\("host"\)\);\s*if \(publicSite && !\(await hasSessionCookie\(\)\)\) return <ComingSoon \/>;/.test(page), true);
+     /const publicSite = isPublicHost\(\(await headers\(\)\)\.get\("host"\)\);\s*if \(publicSite && !\(await hasSessionCookie\(\)\)\) return <Landing \/>;/.test(page), true);
   eq("every other address still opens on the sign-in form",
-     /const signedOut = publicSite \? <ComingSoon \/> : <LoginForm \/>;/.test(page) && !/return <LoginForm \/>/.test(page) && (page.match(/return signedOut;/g) ?? []).length, 4);
+     /const signedOut = publicSite \? <Landing \/> : <LoginForm \/>;/.test(page) && !/return <LoginForm \/>/.test(page) && (page.match(/return signedOut;/g) ?? []).length, 4);
   /* A cookie being present proves nothing. It may only ever choose between
      two screens for somebody signed out; the app is still handed over on
      the live row further down. */
   eq("the cookie's presence opens nothing: the app is still rendered from the live row",
      page.indexOf("prisma.user.findUnique") > shown && page.indexOf("actingStore(") < page.indexOf("<AppShell") && page.indexOf("<AppShell") > page.indexOf("getSession()"), true);
 
-  eq("the public page needs no client code, no database and no session to render",
-     !/"use client"/.test(soon) && !/prisma|lib\/auth|lib\/db|node:/.test(soon), true);
-  eq("it links to the sign-in form", /href="\/login"/.test(soon), true);
+  eq("the public page is rendered on the server, with no database and no session",
+     !/"use client"/.test(front) && !/prisma|lib\/auth|lib\/db|node:/.test(front), true);
+  eq("it links to the sign-in form", /href="\/login"/.test(front), true);
+  /* The page moves as it is scrolled, and the script that moves it is the
+     only code a stranger's browser is handed. It may reach for nothing of
+     the app's. */
+  const reaches = [...motion.matchAll(/\bfrom\s+"([^"]+)"|\bimport\s+"([^"]+)"|\bimport\(\s*"([^"]+)"|\brequire\(\s*"([^"]+)"/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]);
+  eq("the script that moves it imports React and nothing of the app's", reaches, ["react"]);
+  eq("and talks to no server", /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|document\.cookie/.test(motion), false);
+  /* Readable with the script missing: anything the stylesheet hides, dims,
+     pins or leaves undrawn must be under the attribute only the script
+     sets. Otherwise a blocked or failed script leaves a stranger looking
+     at a page with its words at 14% and its sections a screen and a half
+     tall. */
+  const rules = frontCss.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((r) => r.split("{")).filter((r) => r.length >= 2)
+    .map((r) => ({ sel: r[r.length - 2].trim(), body: r[r.length - 1] }));
+  const waits = (body: string) => /opacity:\s*(0|0?\.[01]\d*)\s*(;|$)|scale\(0\)|stroke-dashoffset:\s*1\b|position:\s*sticky|height:\s*[2-9]\d\dvh/.test(body);
+  eq("the stylesheet has states that wait for the script, so this check is looking at something", rules.filter((r) => waits(r.body)).length > 5, true);
+  eq("nothing is hidden, dimmed or pinned unless the script that undoes it is running",
+     rules.filter((r) => waits(r.body) && !r.sel.includes(".root[data-motion]")).map((r) => r.sel), []);
+  /* globals.css gives the app's <main> a 640px column. The first build of
+     this page sat inside it: a third of the window, with the sun cut off at
+     both sides. */
+  const mainClass = /<main\b[^>]*className=\{styles\.(\w+)\}/.exec(front)?.[1] ?? "";
+  eq("the page is the width of the window, not the app's column",
+     rules.some((r) => r.sel === `.${mainClass}` && /max-width:\s*none/.test(r.body) && /padding:\s*0\s*(;|$)/.test(r.body)), true);
+  /* The cards' text was the app's navy instead of this page's brown: the
+     stylesheet read `--ink` with a fallback, and the app's theme defines
+     `--ink`, so the fallback never applied. In the night theme it would
+     have been white on yellow. A name this page reads must not be one the
+     app's themes set. */
+  const appVars = new Set([...read("app/globals.css").matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  const frontVars = [...new Set([...frontCss.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))];
+  eq("the page reads colours of its own, so this check is looking at something", frontVars.length > 1, true);
+  eq("the app's themes cannot recolour the public page", frontVars.filter((v) => appVars.has(v)), []);
+  eq("only the script turns the motion on, and never for somebody who asked for less of it",
+     !/data-motion/.test(front) && motion.indexOf("prefers-reduced-motion: reduce") > 0 && motion.indexOf("prefers-reduced-motion: reduce") < motion.indexOf('root.dataset.motion = "on"'), true);
   /* It imports nothing at all, which is the whole guarantee: proxy.ts pulls
      it in and may run at the edge, where a database client or a node:
      builtin does not exist. */
