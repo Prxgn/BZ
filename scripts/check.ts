@@ -9648,7 +9648,7 @@ section("Scanning invoices");
      ends and the old screen goes, this becomes "no such package at all". */
   const scanningFiles = [
     "components/modules/invoices/InvoiceModule.tsx", "components/modules/invoices/ScanInvoices.tsx", "components/modules/invoices/DraftInvoice.tsx",
-    "components/modules/invoices/PriceUpdates.tsx", "lib/invoices/draft.ts", "lib/invoices/receiving.ts", "lib/invoices/server.ts",
+    "components/modules/invoices/PriceUpdates.tsx", "components/modules/invoices/PriceBox.tsx", "lib/invoices/draft.ts", "lib/invoices/receiving.ts", "lib/invoices/server.ts",
     "lib/invoices/scan/departments.ts", "lib/invoices/scan/reader.js", "app/api/invoices/route.ts", "app/api/invoices/match/route.ts",
     "app/api/invoices/prices/route.ts", "app/api/invoices/received/route.ts",
   ];
@@ -11906,7 +11906,7 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("its tiles are the figures the checks above hold, and the list has the switch", /bookFigures\(items\.map\(\(i\) => \(\{ unitCost: Number\(i\.unitCost\), retailPrice: Number\(i\.retailPrice\), forSale: i\.active !== false \}\)\)\)/.test(book2) && /\{ key: "active", label: "For sale", type: "checkbox" \},/.test(book2), true);
   const fresh = read("components/modules/invoices/ToPrice.tsx");
   eq("pricing a new item goes to the route that leaves a dated row, and marking it to the switch", /send\("\/api\/invoices\/prices", \{ itemId: r\.id, price: asked \}/.test(fresh) && /send\("\/api\/pricebook\/forsale", \{ itemId: r\.id, forSale: false \}/.test(fresh) && /disabled=\{busy \|\| !\(asked > 0\)\}/.test(fresh), true);
-  eq("a price under cost is said before it is saved", /\{asked > 0 && asked < r\.unitCost && <span className="badge-80">below cost<\/span>\}/.test(fresh), true);
+  eq("a price under cost is said before it is saved", /\{asked > 0 && cost > 0 && asked < cost && <span className="badge-80">below cost<\/span>\}/.test(read("components/modules/invoices/PriceBox.tsx")), true);
   const invScreen = read("components/modules/StoreInventory.tsx");
   eq("the inventory screen shows the search through the rule, and reaches no database", /findInInventory\(data\.groups, find\)/.test(invScreen) && !/lib\/prisma|invoices\/server|node:/.test(invScreen + fresh) && /fetch\(`\/api\/invoices\/inventory\?start=\$\{start\}&end=\$\{end\}`, \{ signal: ac\.signal \}\)/.test(invScreen), true);
   /* A window asked for and then changed must not be answered by the other. */
@@ -12088,4 +12088,37 @@ section("The register: who is ringing");
   eq("nor does the seal reach the database", /prisma|next\/headers|personAdmin/.test(sealSrc), false);
   eq("nor does the screen reach the server's half", /lib\/prisma|personAdmin|personSeal|lib\/auth|node:/.test(screen), false);
   eq("signing in to ring needs no database update", EXPECTED_MIGRATIONS.some((m) => /ringing|person|signin/i.test(m)), false);
+}
+
+/* ------------------------------------------------------------------ */
+section("Invoices: the margin beside the price");
+{
+  /* Where a price is set after a delivery — Price book → New from
+     invoices, and Invoices → Price updates — the margin it makes is shown
+     beside it, and a margin can be typed to set the price. */
+  eq("a price says what margin it makes, to one place", [recv.marginPercent(1.37, 1.96), recv.marginPercent(2.25, 3), recv.marginPercent(0.7, 0.99), recv.marginPercent(2, 2)], [30.1, 25, 29.3, 0]);
+  eq("below cost it is negative, and said as it is", recv.marginPercent(1.37, 1), -37);
+  eq("with no price or no cost there is no margin to show", [recv.marginPercent(1.37, 0), recv.marginPercent(0, 2.49), recv.marginPercent(-1, 2.49)], [null, null, null]);
+  eq("a margin sets the price that makes it, to the cent", [recv.priceAtMargin(1.37, 30), recv.priceAtMargin(2.25, 35), recv.priceAtMargin(0.7, 50), recv.priceAtMargin(1.37, 30.5)], [1.96, 3.46, 1.4, 1.97]);
+  eq("it is margin, not markup: 30% on $100 is $142.86, not $130", recv.priceAtMargin(100, 30), 142.86);
+  eq("no margin is the cost itself, and 99 is the most", [recv.priceAtMargin(1.37, 0), recv.priceAtMargin(1.37, 99)], [1.37, 137]);
+  eq("a margin that is not one sets no price", [recv.priceAtMargin(1.37, 100), recv.priceAtMargin(1.37, 99.5), recv.priceAtMargin(1.37, -5), recv.priceAtMargin(1.37, NaN), recv.priceAtMargin(1.37, Infinity)], [null, null, null, null, null]);
+  eq("nor does any margin with no cost to work from", [recv.priceAtMargin(0, 30), recv.priceAtMargin(-2, 30)], [null, null]);
+  const drift: string[] = [];
+  for (const cost of [1, 1.37, 2.25, 4.99, 12.5, 37.8]) for (const pct of [5, 20, 25, 30, 33.3, 40, 50, 65]) {
+    const back = recv.marginPercent(cost, recv.priceAtMargin(cost, pct)!);
+    if (back === null || Math.abs(back - pct) > 0.5) drift.push(`${cost}@${pct}=${back}`);
+  }
+  eq("the price a margin sets makes that margin, give or take the cent it was rounded to", drift, []);
+
+  const read = (f: string) => readFileSync(join(findRoot(), f), "utf8");
+  const box = read("components/modules/invoices/PriceBox.tsx");
+  eq("a typed margin sets the price through the rule, and only where there is one", /const next = e\.target\.value\.trim\(\) === "" \? null : priceAtMargin\(cost, Number\(e\.target\.value\)\);\s*if \(next !== null\) onPrice\(next\.toFixed\(2\)\);/.test(box), true);
+  eq("the margin shown is what was typed, or else what the price makes", /const made = marginPercent\(cost, asked\);\s*const margin = typed \?\? \(made === null \? "" : String\(made\)\);/.test(box), true);
+  eq("typing a price lets go of the typed margin", /onChange=\{\(e\) => \{\s*setTyped\(null\);\s*onPrice\(e\.target\.value\);\s*\}\}/.test(box), true);
+  eq("a margin that sets no price is said", /const noPrice = typed !== null && typed\.trim\(\) !== "" && priceAtMargin\(cost, Number\(typed\)\) === null;/.test(box) && /\{noPrice && <span className="badge-80">0 to 99<\/span>\}/.test(box), true);
+  eq("with no cost on file there is no margin box", /\{cost > 0 && \(\s*<label className="inv-margin">/.test(box), true);
+  eq("New from invoices prices against what the item costs", /<PriceBox cost=\{r\.unitCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/ToPrice.tsx")), true);
+  eq("a cost change prices against what it costs now, not what it did", /<PriceBox cost=\{r\.newCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/PriceUpdates.tsx")), true);
+  eq("the box reaches no database", /lib\/prisma|invoices\/server|node:/.test(box), false);
 }

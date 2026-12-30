@@ -370,7 +370,12 @@ delivery of the same barcode arrives ticked (`applyKnown`).
 Everything else that is new shows in **Price book → New from invoices**
 (`toPrice` in `lib/invoices/server.ts`: for sale, no price, came in on an
 invoice), to be priced or marked not for sale there
-(`/api/pricebook/forsale`, which refuses tag-along charges). **Inventory**
+(`/api/pricebook/forsale`, which refuses tag-along charges). Wherever a
+price is set after a delivery — there, and under Invoices → Price updates
+— the box is `PriceBox`: the price and the margin it makes side by side,
+each typed from the other (`marginPercent`, `priceAtMargin` in
+`receiving.ts`; margin, not markup, and against the cost as it is *now*).
+**Inventory**
 has a Store inventory card (`lib/invoices/inventory.ts`, pure): what came
 in on invoices between the screen's two days, by the item's department,
 with what the store keeps for itself in a group of its own. It is what was

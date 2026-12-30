@@ -1,4 +1,4 @@
-import { retailFromCost } from "@/lib/modules/purchase";
+import { marginFromRetail, retailFromCost } from "@/lib/modules/purchase";
 import { priceForMargin } from "@/lib/insights/analyze";
 import { gtin } from "@/lib/pricebook/upc";
 
@@ -203,6 +203,33 @@ export interface PriceUpdate {
   retailPrice: number;
   suggested: number | null;
   since: string;
+}
+
+/**
+ * What a shelf price keeps, as a percent of that price, to one place.
+ *
+ * Margin, not markup: the share of the SELLING price, the way the trade
+ * quotes it and the way the department's own figure is kept. Null where
+ * there is nothing to take a share of — no price yet, or no cost on file,
+ * where "100%" would be a number that means nothing. Below cost it is
+ * negative, and said as it is.
+ */
+export function marginPercent(cost: number, price: number): number | null {
+  if (!(Number(cost) > 0)) return null;
+  const m = marginFromRetail(cost, price);
+  return m === null ? null : Math.round(m * 1000) / 10;
+}
+
+/**
+ * The shelf price that keeps this margin on this cost, to the cent, or
+ * null where no price does: no cost to work from, or a margin that is not
+ * one. Nothing at or past 100% — the whole price cannot be profit — and
+ * nothing below zero: a price under cost is typed as a price, on purpose,
+ * not arrived at by a slipped minus sign.
+ */
+export function priceAtMargin(cost: number, percent: number): number | null {
+  if (!(Number(cost) > 0) || !Number.isFinite(percent) || percent < 0 || percent > 99) return null;
+  return retailFromCost(cost, percent / 100);
 }
 
 /** A shelf price that keeps what the item was making. */

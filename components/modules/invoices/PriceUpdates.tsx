@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PriceUpdate } from "@/lib/invoices/receiving";
 import { money } from "../common";
+import { PriceBox } from "./PriceBox";
 
 /**
  * What a supplier changed, one question a line: does your price still work?
@@ -123,10 +124,8 @@ function Update({ r, onToast, onAnswered }: { r: PriceUpdate; onToast: (m: strin
           void answer({ price: Number(price) });
         }}
       >
-        <label>
-          {r.oldCost === null || r.suggested === null ? "Price each" : "Price each to keep your margin"}
-          <input type="number" min="0.01" step="0.01" inputMode="decimal" className="no-spin" value={price} onChange={(e) => setPrice(e.target.value)} />
-        </label>
+        {/* On what it costs NOW: the margin that matters is the one the new cost leaves. */}
+        <PriceBox cost={r.newCost} price={price} onPrice={setPrice} label={r.oldCost === null || r.suggested === null ? "Price each" : "Price each to keep your margin"} name={name} />
         <button className="btn btn-primary btn-sm" disabled={busy || !(Number(price) > 0)}>
           Set price
         </button>

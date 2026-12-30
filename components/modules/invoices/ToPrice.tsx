@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { MAX_TO_PRICE, firstPrice, type ToPrice } from "@/lib/invoices/receiving";
 import { money } from "../common";
+import { PriceBox } from "./PriceBox";
 
 /**
  * New from invoices: what came in on a delivery and has no shelf price yet.
@@ -84,12 +85,7 @@ function One({ r, onToast, onChanged }: { r: ToPrice; onToast: (m: string) => vo
           void send("/api/invoices/prices", { itemId: r.id, price: asked }, `${name} is on sale at ${money(asked)}`);
         }}
       >
-        <label>
-          {first ? "Price each, at the department's margin" : "Price each"}
-          <input type="number" min="0.01" step="0.01" inputMode="decimal" className="no-spin" aria-label={`Price of ${name}`} value={price} onChange={(e) => setPrice(e.target.value)} />
-          {/* Said here, not after: a price under cost loses money on every one sold. */}
-          {asked > 0 && asked < r.unitCost && <span className="badge-80">below cost</span>}
-        </label>
+        <PriceBox cost={r.unitCost} price={price} onPrice={setPrice} label={first ? "Price each, at the department's margin" : "Price each"} name={name} />
         <button className="btn btn-primary btn-sm" disabled={busy || !(asked > 0)}>
           Put on sale
         </button>
