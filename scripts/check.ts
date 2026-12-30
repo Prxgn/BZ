@@ -34,6 +34,7 @@ import { addPage, blocker, doubts, moveOn, proof, type Context as DraftContext, 
 import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/pricebook/upc";
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
+import * as bulk from "../lib/register/bulk";
 import * as recv from "../lib/invoices/receiving";
 import * as draftOf from "../lib/invoices/draft";
 import * as inv from "../lib/invoices/inventory";
@@ -11906,4 +11907,86 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("an answer for other days is not shown", /const data = got\?\.range === range \? got\.data : null;/.test(invScreen), true);
   eq("Inventory shows it whether or not the day sheets have figures", /\{mode === "inventory" && <StoreInventory start=\{start\} end=\{end\} onToast=\{onToast\} \/>\}\s*\{loading \|\| !t \? \(/.test(read("components/modules/ReportModule.tsx")), true);
   eq("none of this needs a database update", EXPECTED_MIGRATIONS.length, 41);
+}
+
+/* ---------------------------------------------------------
+   The register: bulk changes.
+
+   One change made to many items at once, shown item by item before it
+   is written. It rewrites prices by the hundred, so what matters is
+   that the preview and the write are one rule, that nothing is changed
+   that cannot sensibly be, and that only the owner can reach it.
+--------------------------------------------------------- */
+section("The register: bulk changes");
+
+{
+  const it = (over: Partial<bulk.BulkItem> = {}): bulk.BulkItem => ({ id: "a", upc: "1", description: "Cola", departmentId: "d1", priceCents: 259, cost: 1.25, quickKey: false, forSale: true, isTag: false, ...over });
+  const pct = (percent: number, rounding: bulk.Rounding = "none"): bulk.BulkChange => ({ kind: "percent", percent, rounding });
+  const cents = (c: bulk.BulkChange, i = it()) => { const r = bulk.bulkOn(i, c); return r.does === "change" ? r.cents : r.does; };
+
+  eq("a price ending is the next one up, and a price already there stays", [bulk.rounded(285, "nine"), bulk.rounded(289, "nine"), bulk.rounded(290, "nine"), bulk.rounded(285, "ninetynine"), bulk.rounded(299, "ninetynine"), bulk.rounded(300, "ninetynine"), bulk.rounded(285, "none"), bulk.rounded(5, "nine"), bulk.rounded(5, "ninetynine")], [289, 289, 299, 299, 299, 399, 285, 9, 99]);
+  eq("a percent moves the price up or down, to the cent", [cents(pct(10)), cents(pct(-10)), cents(pct(6)), cents(pct(10, "nine")), cents(pct(10, "ninetynine")), cents(pct(-50, "nine"))], [285, 233, 275, 289, 299, 139]);
+  eq("an amount moves it by that much", [cents({ kind: "amount", cents: 25, rounding: "none" }), cents({ kind: "amount", cents: -25, rounding: "none" }), cents({ kind: "amount", cents: 25, rounding: "nine" })], [284, 234, 289]);
+  /* Margin is the share of the PRICE that is profit: $0.70 at 30% is $1.00, not $0.91. */
+  eq("a margin prices from what it costs", [cents({ kind: "margin", percent: 30, rounding: "none" }, it({ cost: 0.7 })), cents({ kind: "margin", percent: 50, rounding: "none" }), cents({ kind: "margin", percent: 50, rounding: "nine" }), cents({ kind: "margin", percent: 30, rounding: "none" }, it({ cost: 0.7, priceCents: 0 }))], [100, 250, "same", 100]);
+  eq("a price that would not move is left alone", [bulk.bulkOn(it({ priceCents: 289 }), pct(0.1, "nine")), bulk.bulkOn(it(), { kind: "margin", percent: 50, rounding: "nine" })], [{ does: "same" }, { does: "same" }]);
+
+  const why = (i: bulk.BulkItem, c: bulk.BulkChange) => { const r = bulk.bulkOn(i, c); return r.does === "skip" ? r.why : r.does; };
+  /* A share of nothing is nothing, and an amount added to it would invent a price nobody chose. */
+  eq("an item with no price is not given one by a percent or an amount", [why(it({ priceCents: 0 }), pct(10)), why(it({ priceCents: 0 }), { kind: "amount", cents: 100, rounding: "none" })], ["No price yet.", "No price yet."]);
+  eq("nor is one with no cost priced from its cost", why(it({ cost: 0 }), { kind: "margin", percent: 30, rounding: "none" }), "No cost on file to price from.");
+  eq("a price is never taken to nothing, nor past the most", [why(it({ priceCents: 20 }), { kind: "amount", cents: -20, rounding: "none" }), why(it({ priceCents: 20 }), { kind: "amount", cents: -50, rounding: "none" }), why(it({ priceCents: 90_000_00 }), pct(100)), cents({ kind: "amount", cents: -19, rounding: "none" }, it({ priceCents: 20 }))], ["That would take the price to nothing.", "That would take the price to nothing.", "That is more than any price.", 1]);
+  /* A deposit is priced by law, and Tag-alongs switches it on and off itself. */
+  const tag = it({ isTag: true });
+  eq("a charge that rings with other items is never changed here", [pct(10), { kind: "department", departmentId: "d2" } as bulk.BulkChange, { kind: "quickKey", on: true } as bulk.BulkChange, { kind: "forSale", on: false } as bulk.BulkChange].map((c) => bulk.bulkOn(tag, c).does), ["skip", "skip", "skip", "skip"]);
+  eq("what is not for sale is not repriced, nor given a button", [why(it({ forSale: false }), pct(10)), why(it({ forSale: false }), { kind: "margin", percent: 30, rounding: "none" }), why(it({ forSale: false }), { kind: "quickKey", on: true }), why(it({ forSale: false, quickKey: true }), { kind: "quickKey", on: false })], ["Not for sale.", "Not for sale.", "Not for sale.", "change"]);
+  eq("a move, a button and the switch change only what is not already so", [why(it(), { kind: "department", departmentId: "d2" }), why(it(), { kind: "department", departmentId: "d1" }), why(it({ departmentId: null }), { kind: "department", departmentId: "d1" }), why(it(), { kind: "quickKey", on: true }), why(it(), { kind: "quickKey", on: false }), why(it(), { kind: "forSale", on: false }), why(it(), { kind: "forSale", on: true }), why(it({ forSale: false }), { kind: "forSale", on: true })], ["change", "same", "change", "change", "same", "change", "same", "change"]);
+
+  const plan = bulk.bulkPlan([it(), it({ id: "b", priceCents: 0 }), it({ id: "c", isTag: true }), it({ id: "d", priceCents: 130, cost: 1.25 }), it({ id: "e", priceCents: 289 })], pct(-10, "nine"));
+  /* d: $1.30 down 10% is $1.17, up to $1.19: under its cost of $1.25. */
+  eq("a plan counts what changes, what stays, what cannot, and what would sell under cost", [plan.changing, plan.same, plan.skipped, plan.belowCost, plan.rows.map((r) => r.result.does)], [3, 0, 2, 1, ["change", "skip", "skip", "change", "change"]]);
+  eq("under cost is under, not at, and never for an item with no cost", [bulk.underCost(it(), 124), bulk.underCost(it(), 125), bulk.underCost(it({ cost: 0 }), 1), bulk.bulkPlan([it({ cost: 0 })], pct(-90)).belowCost], [true, false, false, 0]);
+  eq("the screen marks a price under cost by the same rule", /const under = r\?\.does === "change" && r\.cents !== undefined && underCost\(i, r\.cents\);/.test(readFileSync(join(findRoot(), "components/register/BulkChanges.tsx"), "utf8")), true);
+
+  eq("the change is said in a few words", [bulk.bulkWords(pct(6)), bulk.bulkWords(pct(-6, "nine")), bulk.bulkWords({ kind: "amount", cents: -25, rounding: "ninetynine" }), bulk.bulkWords({ kind: "margin", percent: 30, rounding: "none" }), bulk.bulkWords({ kind: "department", departmentId: "x" }, "Soda"), bulk.bulkWords({ kind: "quickKey", on: false }), bulk.bulkWords({ kind: "forSale", on: false })], ["up 6%", "down 6%, ending in 9", "down $0.25, ending in .99", "priced from cost at a 30% margin", "moved to Soda", "taken off the register's buttons", "marked not for sale"]);
+
+  /* What arrives from a form is not trusted to be a change. */
+  const bad = (raw: unknown) => typeof bulk.bulkChangeOf(raw) === "string";
+  eq("a change is read from what was sent", [bulk.bulkChangeOf({ kind: "percent", percent: "6", rounding: "nine" }), bulk.bulkChangeOf({ kind: "percent", percent: -12.5 }), bulk.bulkChangeOf({ kind: "amount", cents: 24.6, rounding: "x" }), bulk.bulkChangeOf({ kind: "margin", percent: 30, rounding: "ninetynine" }), bulk.bulkChangeOf({ kind: "department", departmentId: "d" }), bulk.bulkChangeOf({ kind: "forSale", on: false })], [{ kind: "percent", percent: 6, rounding: "nine" }, { kind: "percent", percent: -12.5, rounding: "none" }, { kind: "amount", cents: 25, rounding: "none" }, { kind: "margin", percent: 30, rounding: "ninetynine" }, { kind: "department", departmentId: "d" }, { kind: "forSale", on: false }]);
+  eq("and one that makes no sense is refused", [{ kind: "percent", percent: 0 }, { kind: "percent", percent: -100 }, { kind: "percent", percent: 501 }, { kind: "percent", percent: "x" }, { kind: "amount", cents: 0 }, { kind: "amount", cents: 1e12 }, { kind: "margin", percent: 0 }, { kind: "margin", percent: 100 }, { kind: "department" }, { kind: "department", departmentId: "" }, { kind: "quickKey", on: "yes" }, { kind: "delete" }, null].map(bad), [true, true, true, true, true, true, true, true, true, true, true, true, true]);
+  eq("the items are named once each, some and not too many", [bulk.bulkIdsOf(["a", "b", "a", 3, ""]), typeof bulk.bulkIdsOf([]), typeof bulk.bulkIdsOf("a"), typeof bulk.bulkIdsOf(Array.from({ length: bulk.MAX_BULK + 1 }, (_, i) => `i${i}`)), (bulk.bulkIdsOf(Array.from({ length: bulk.MAX_BULK }, (_, i) => `i${i}`)) as string[]).length], [["a", "b"], "string", "string", "string", bulk.MAX_BULK]);
+  eq("what to choose from is a department and part of a name", [bulk.bulkFilterOf({ departmentId: "d1", q: "  cola " }), bulk.bulkFilterOf({ departmentId: 5, q: null })], [{ departmentId: "d1", q: "cola" }, { departmentId: "", q: "" }]);
+
+  /* ---- The server and the screen. ---- */
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const route = read("app/api/register/bulk/route.ts");
+  const admin = read("lib/register/bulkAdmin.ts");
+  const screen = read("components/register/BulkChanges.tsx");
+  const reg = read("components/register/RegisterApp.tsx");
+
+  /* Everything under /api/register/ is reachable by a cashier. */
+  eq("both verbs ask for the owner", [(route.match(/export async function (GET|POST)\b/g) ?? []).length, (route.match(/await requireOwner\(request\)/g) ?? []).length, /requireSession/.test(route)], [2, 2, false]);
+  eq("the route reads the change and the ids through the rules, and refuses either", /const ids = bulkIdsOf\(body\?\.ids\);\s*if \(typeof ids === "string"\) return NextResponse\.json\(\{ error: ids \}, \{ status: 400 \}\);\s*const change = bulkChangeOf\(body\?\.change\);\s*if \(typeof change === "string"\) return NextResponse\.json\(\{ error: change \}, \{ status: 400 \}\);/.test(route), true);
+  eq("the items to choose from are this store's", /const where: Prisma\.ItemWhereInput = \{\s*storeId,/.test(admin) && /prisma\.department\.findMany\(\{ where: \{ storeId, active: true \}/.test(admin), true);
+  /* An id is only this store's once the store has said so. */
+  eq("the ids are asked of the store again, and one that is not its own stops everything", /const rows = await prisma\.item\.findMany\(\{ where: \{ storeId, id: \{ in: ids \} \}, select: SELECT \}\);\s*(\/\/[^\n]*\n\s*)?if \(rows\.length !== ids\.length\) return bad\(/.test(admin), true);
+  eq("a department moved to is this store's and in use", /prisma\.department\.findFirst\(\{ where: \{ id: change\.departmentId, storeId, active: true \}/.test(admin), true);
+  eq("what is written is decided by the rule the preview used, on the item as it is now", /result: bulkOn\(shape\(r\), change\)/.test(admin) && /bulkPlan\(chosen, change\)/.test(screen), true);
+  eq("the prices are written with the store named, and a dated row for each", /WHERE i\.id = v\.id AND i\."storeId" = \$\{storeId\}/.test(admin) && /prisma\.priceChange\.createMany\(\{\s*data: doing\.map\(\(p, n\) => \(\{ storeId, itemId: p\.item\.id, oldPrice: toDollars\(p\.item\.priceCents\), newPrice: prices\[n\], reason: "bulk", effectiveOn: today \}\)\),/.test(admin), true);
+  /* All of it or none: half a price rise is worse than none. */
+  eq("the prices and their history are one transaction", /await prisma\.\$transaction\(\[\s*(\/\*[\s\S]*?\*\/\s*)?prisma\.\$executeRaw`/.test(admin), true);
+  eq("the other changes name the store too, and only what changes is written", /await prisma\.item\.updateMany\(\{ where: \{ storeId, id: \{ in: changing \} \}, data \}\);/.test(admin) && /if \(doing\.length === 0\) return \{ ok: true, \.\.\.counts \};/.test(admin), true);
+  eq("a charge is known by its code or by being carried", /isTag: i\.upc\.startsWith\(TAG_CODE\) \|\| i\._count\.carriedBy > 0,/.test(admin), true);
+  eq("the arithmetic reaches no database", /prisma|node:|\.\/server|bulkAdmin/.test(read("lib/register/bulk.ts")), false);
+  eq("nor does the screen", /lib\/prisma|register\/server|bulkAdmin|lib\/auth|node:/.test(screen), false);
+
+  eq("the screen is the owner's, opened from the prices menu", /if \(office === "bulk" && boot\.role === "OWNER"\) \{/.test(reg) && /onBulk=\{\(\) => \{\s*close\(\);\s*setOffice\("bulk"\);/.test(reg), true);
+  /* Hundreds of prices on one press: it is asked twice. */
+  eq("nothing is written on the first press", /if \(!sure\) return setSure\(true\);/.test(screen) && /disabled=\{busy \|\| plan\.changing === 0\}/.test(screen), true);
+  eq("only the items still ticked are sent", /body: JSON\.stringify\(\{ ids: chosen\.map\(\(i\) => i\.id\), change \}\)/.test(screen) && /\.filter\(\(i\) => !off\.has\(i\.id\)\)/.test(screen), true);
+  eq("a price under cost is said before it is written", /\{plan\.belowCost > 0 && <p className="reg-bad">/.test(screen), true);
+  eq("the till fetches its prices again afterwards", /onChanged\(\);\s*\}/.test(screen) && /onChanged=\{\(\) => void loadBoot\(\)\}\s*\/>\s*\);\s*\}\s*if \(office === "labels"/.test(reg), true);
+  eq("bulk changes need no database update", EXPECTED_MIGRATIONS.some((m) => /bulk/i.test(m)), false);
 }

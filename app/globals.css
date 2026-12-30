@@ -4701,6 +4701,23 @@ select.reg-text{appearance:auto;}
 .reg-tagdept{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;max-width:640px;}
 .reg-tagon{max-height:none;}
 @media (max-width:520px){.reg-tagdept{grid-template-columns:minmax(0,1fr);}}
+/* Bulk changes: which items, what change, and each one before it is written. */
+.reg-bulkpick,.reg-bulkhow{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:4px 0 6px;}
+.reg-bulkpick label,.reg-bulkhow label{display:grid;gap:4px;font-size:13px;color:var(--r-soft);flex:1 1 200px;max-width:340px;}
+.reg-bulkkinds{margin:0 0 12px;flex-wrap:wrap;}
+.reg-bulksum{margin:2px 0 10px;font-size:15px;}
+.reg-receipts.reg-bulklist{margin-top:12px;}
+.reg-receipts.reg-bulklist li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 12px;align-items:center;}
+.reg-bulklist li input{width:20px;height:20px;accent-color:var(--r-gold);}
+.reg-bulklist li.out .reg-rwhat,.reg-bulklist li.out .reg-bulknow{opacity:.55;}
+.reg-bulknow{font-variant-numeric:tabular-nums;color:var(--r-soft);min-width:64px;text-align:right;}
+.reg-bulkto{font-variant-numeric:tabular-nums;font-weight:700;min-width:72px;text-align:right;}
+.reg-bulkto.under{color:var(--r-neg);}
+@media (max-width:520px){
+  .reg-receipts.reg-bulklist li{grid-template-columns:auto minmax(0,1fr) auto;}
+  .reg-bulklist li .reg-bulknow{display:none;}
+}
+
 /* Shelf labels. On screen the sheet is a preview; printed, it is all there is. */
 .reg-labelrecent{flex-wrap:wrap;margin:6px 0 4px;}
 .reg-labelsize{margin:0 0 10px;}

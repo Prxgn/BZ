@@ -267,6 +267,21 @@ the only place one shows. The number may go below zero; it is shown as
 it is, because that is a wrong count. `/api/register/stock` asks for the
 owner on every verb: a count is what a shortage is measured against.
 
+**Bulk changes** (owner only, opened from Deals & prices) make one
+change to many items: prices up or down by a percent or an amount,
+prices from cost at a margin, a move of department, the register button,
+or for sale / not for sale. There is no table and no migration.
+`lib/register/bulk.ts` (pure) decides what a change does to one item
+(`bulkOn`) and the screen previews with it; `lib/register/bulkAdmin.ts`
+writes with the same function on the item as it is now, so the preview
+and the write cannot disagree. Tag-along charges are never changed here,
+an item with no price is not given one by a percent, and an item with no
+cost is not priced from cost. A price change writes one `PriceChange`
+row per item (reason `bulk`) in the same transaction, which is how Shelf
+labels finds them. The ids sent are asked of the store again and one
+that is not the store's refuses the whole request (404). At most
+`MAX_BULK` (500) items a go.
+
 **Shelf labels** (`Labels` on the register, owner only) print a sheet of
 price labels: name, shelf price, barcode. Nothing is stored and there is
 no table — the list lives on the screen until it is printed.

@@ -16,6 +16,7 @@ import { TagAlongs } from "./TagAlongs";
 import { PriceLevels } from "./PriceLevels";
 import { Stock } from "./Stock";
 import { ShelfLabels } from "./ShelfLabels";
+import { BulkChanges } from "./BulkChanges";
 import { withTagAlongs, type TagLinks } from "@/lib/register/tagalong";
 import { atLevel, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "@/lib/register/levels";
 import {
@@ -325,7 +326,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock" | "labels">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock" | "labels" | "bulk">(null);
   /** Whose account this sale is going on, once the cashier has picked. One per sale. */
   const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
   /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
@@ -845,6 +846,20 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         }}
         // The till rings with the links it was given at the start; after
         // the owner has changed them, fetch them again.
+        onChanged={() => void loadBoot()}
+      />
+    );
+  }
+  if (office === "bulk" && boot.role === "OWNER") {
+    return (
+      <BulkChanges
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          refocus();
+        }}
+        // The till prices with the items it was given at the start;
+        // after the owner has changed them, fetch them again.
         onChanged={() => void loadBoot()}
       />
     );
@@ -1618,6 +1633,10 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
           onLevels={() => {
             close();
             setOffice("levels");
+          }}
+          onBulk={() => {
+            close();
+            setOffice("bulk");
           }}
           onClose={() => {
             // The till prices with the deals it was given at the start;

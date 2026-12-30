@@ -92,7 +92,7 @@ function when(d: Pick<DealRow, "startDate" | "endDate" | "active">, today: strin
   return d.endDate ? `Running until ${d.endDate}` : "Running";
 }
 
-export function Deals({ onClose, onTags, onLevels }: { onClose: () => void; /** Open the tag-alongs (deposits and fees). They are the owner's prices too, and live behind the same button so the till's top bar stays one row. */ onTags?: () => void; /** Open the price levels, for the same reason. */ onLevels?: () => void }) {
+export function Deals({ onClose, onTags, onLevels, onBulk }: { onClose: () => void; /** Open the tag-alongs (deposits and fees). They are the owner's prices too, and live behind the same button so the till's top bar stays one row. */ onTags?: () => void; /** Open the price levels, for the same reason. */ onLevels?: () => void; /** Open bulk changes, for the same reason. */ onBulk?: () => void }) {
   const [deals, setDeals] = useState<DealRow[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [why, setWhy] = useState<string | null>(null);
@@ -185,6 +185,11 @@ export function Deals({ onClose, onTags, onLevels }: { onClose: () => void; /** 
             {onLevels && (
               <button className="reg-key reg-totags" onClick={onLevels}>
                 Price levels — a second price for some customers
+              </button>
+            )}
+            {onBulk && (
+              <button className="reg-key reg-totags" onClick={onBulk}>
+                Bulk changes — one change to many items at once
               </button>
             )}
             {deals === null ? (
