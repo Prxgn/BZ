@@ -120,7 +120,11 @@ carries an id chosen by the till, so a retry is the same sale. A void is
 kept, never deleted, and needs an owner or the manager PIN.
 
 The close-out is filled from the register only when somebody presses the
-button (`applyToCloseOut`), never on a read and never on its own.
+button (`applyToCloseOut`), never on a read and never on its own. **For now
+even that is switched off**, on the owner's word: `REGISTER_FILLS_DAILY` in
+`lib/register/dailyLink.ts` is false, so Daily does not show the strip and
+`POST /api/register/day` refuses. The register touches nothing on Daily
+until that line is turned back on.
 
 What a cashier may not do alone is locked in `saveSale`, not on the screen:
 a **return**, or more than `CLERK_DISCOUNT_PCT` off a sale, needs an owner's

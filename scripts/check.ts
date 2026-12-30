@@ -36,6 +36,7 @@ import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import * as bulk from "../lib/register/bulk";
 import * as ring from "../lib/register/person";
+import { REGISTER_FILLS_DAILY } from "../lib/register/dailyLink";
 import * as ringSeal from "../lib/register/personSeal";
 import { createHmac as ringHmac } from "node:crypto";
 import * as recv from "../lib/invoices/receiving";
@@ -9913,6 +9914,23 @@ section("The register");
   eq("a paidout goes onto the sheet the way the sheet keeps it", /line\.department\?\.negative \? -d\.cents : d\.cents/.test(srv), true);
   eq("a tender with no line of its own is said, not dropped or invented", /skipped\.push\(label\)/.test(srv), true);
   eq("fuel and lottery are not touched", /fuel|lotteryOverride/i.test(srv.slice(srv.indexOf("export async function applyToCloseOut"))) , false);
+
+  /* For now the register and Daily are kept apart, on the owner's word. One
+     switch; the screen and the route both read it, because a page left open
+     from before still has the button. */
+  {
+    const link = readFileSync(join(findRoot(), "lib/register/dailyLink.ts"), "utf8");
+    const daily = readFileSync(join(findRoot(), "components/modules/DailyModule.tsx"), "utf8");
+    eq("the register is switched off from filling Daily", REGISTER_FILLS_DAILY, false);
+    eq("the switch reaches no database, so the Daily screen may import it", /^import /m.test(link), false);
+    eq("Daily shows the register's strip only behind the switch",
+       (daily.match(/<RegisterFigures\b/g) ?? []).length === 1 && /\{REGISTER_FILLS_DAILY && <RegisterFigures\b/.test(daily), true);
+    const post = dayRoute.slice(dayRoute.indexOf("export async function POST"));
+    const refuse = post.indexOf("if (!REGISTER_FILLS_DAILY) return NextResponse.json(");
+    eq("and the route that fills the sheet refuses before it fills anything",
+       refuse > 0 && refuse < post.indexOf("applyToCloseOut(") && /status: 409/.test(post.slice(refuse, refuse + 160)), true);
+    eq("it still asks for the owner first, so a clerk learns nothing from the refusal", post.indexOf("requireOwner(request)") < refuse, true);
+  }
 
   /* ---------------------------------------------------------
      The function bar: discounts, returns, the drawer, a shift.

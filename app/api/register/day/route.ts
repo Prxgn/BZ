@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireOwner, requireSession } from "@/lib/auth/require";
+import { REGISTER_FILLS_DAILY, REGISTER_FILLS_DAILY_OFF } from "@/lib/register/dailyLink";
 import { applyToCloseOut, daySummary } from "@/lib/register/server";
 
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -24,6 +25,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const { session, response } = await requireOwner(request);
   if (!session) return response;
+  // Switched off for now (lib/register/dailyLink.ts). Refused here as well
+  // as hidden on the screen: a page left open from before still has the
+  // button, and it must not be the way a sheet gets overwritten.
+  if (!REGISTER_FILLS_DAILY) return NextResponse.json({ error: REGISTER_FILLS_DAILY_OFF }, { status: 409 });
   const body = (await request.json().catch(() => null)) as { date?: unknown } | null;
   if (!isDay(body?.date)) return NextResponse.json({ error: "Which day?" }, { status: 400 });
   const done = await applyToCloseOut(session.storeId, body.date);

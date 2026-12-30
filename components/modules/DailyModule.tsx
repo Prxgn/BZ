@@ -9,6 +9,7 @@ import { DaySheet } from "./DaySheet";
 import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
+import { REGISTER_FILLS_DAILY } from "@/lib/register/dailyLink";
 import { RegisterFigures } from "./RegisterFigures";
 import { VendorPicker } from "./VendorPicker";
 import { NO_DAYS, readDaysWith, type DayKind, type DaysWith } from "@/lib/modules/daysWith";
@@ -94,7 +95,10 @@ export function DailyModule({ onToast, onSetup }: { onToast: (m: string) => void
               is re-read after they are brought over, by giving it a new key:
               it holds its own copy of the day and would otherwise go on
               showing what it had. */}
-          <RegisterFigures date={date} onToast={onToast} onApplied={() => setFilled((n) => n + 1)} />
+          {/* Not shown while the register is kept apart from Daily
+              (lib/register/dailyLink.ts): nothing is even asked of the
+              register for this day. */}
+          {REGISTER_FILLS_DAILY && <RegisterFigures date={date} onToast={onToast} onApplied={() => setFilled((n) => n + 1)} />}
           <DaySheet key={`${date}-${filled}`} date={date} onToast={onToast} onSetup={onSetup} />
         </>
       )}
