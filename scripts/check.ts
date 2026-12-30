@@ -35,6 +35,9 @@ import { checkDigit, checkDigitOk, expandUpcE, gtin, sameProduct } from "../lib/
 import { assertSafeDatabase, databaseOf } from "../lib/db/guard";
 import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import * as bulk from "../lib/register/bulk";
+import * as ring from "../lib/register/person";
+import * as ringSeal from "../lib/register/personSeal";
+import { createHmac as ringHmac } from "node:crypto";
 import * as recv from "../lib/invoices/receiving";
 import * as draftOf from "../lib/invoices/draft";
 import * as inv from "../lib/invoices/inventory";
@@ -10568,13 +10571,16 @@ section("The register: the time clock");
   const punch = fn("punch");
   /* One clerk login is often shared by a whole shift: who is signed in
      to the till proves nothing about whose punch it is. */
-  eq("a punch is for one of this store's employees who still works here", /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId, active: true \}/.test(punch), true);
-  eq("and is proved by their own PIN, before anything is read or written about their shift", punch.indexOf("verifyPassword(pin, person.pinHash)") > 0 && punch.indexOf("verifyPassword(pin, person.pinHash)") < punch.indexOf("prisma.timeEntry."), true);
-  eq("somebody with no PIN cannot be clocked in by anybody", punch.indexOf("if (!person.pinHash) return bad(") > 0 && punch.indexOf("if (!person.pinHash) return bad(") < punch.indexOf("verifyPassword("), true);
+  /* The PIN is tried in one place, provePin, which the clock and the
+     sign-in to ring both call: one count of wrong tries, not two. */
+  const prove = fn("provePin");
+  eq("a punch is for one of this store's employees who still works here", /prisma\.cashier\.findFirst\(\{ where: \{ id: cashierId, storeId, active: true \}/.test(prove), true);
+  eq("and is proved by their own PIN, before anything is read or written about their shift", [prove.indexOf("verifyPassword(pin, person.pinHash)") > 0, /const proved = await provePin\(storeId, body\?\.cashierId, body\?\.pin, now\);\s*if \(!proved\.ok\) return proved;/.test(punch), punch.indexOf("await provePin(") > 0 && punch.indexOf("await provePin(") < punch.indexOf("prisma.timeEntry."), /prisma\.cashier\.|verifyPassword/.test(punch)], [true, true, true, false]);
+  eq("somebody with no PIN cannot be clocked in by anybody", prove.indexOf("if (!person.pinHash) return bad(") > 0 && prove.indexOf("if (!person.pinHash) return bad(") < prove.indexOf("verifyPassword("), true);
   /* Counted on the row: memory is forgotten whenever another process
      starts, which on this host is most of the time. */
-  eq("wrong tries are counted where they survive, and lock the PIN", /const fails = person\.pinFails \+ 1;\s*const locked = fails >= PIN_TRIES;/.test(punch) && /pinLockedUntil: locked \? new Date\(now\.getTime\(\) \+ PIN_LOCK_MINUTES \* 60_000\) : null/.test(punch), true);
-  eq("a locked PIN is refused before it is even compared", punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") > 0 && punch.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") < punch.indexOf("verifyPassword("), true);
+  eq("wrong tries are counted where they survive, and lock the PIN", /const fails = person\.pinFails \+ 1;\s*const locked = fails >= PIN_TRIES;/.test(prove) && /pinLockedUntil: locked \? new Date\(now\.getTime\(\) \+ PIN_LOCK_MINUTES \* 60_000\) : null/.test(prove), true);
+  eq("a locked PIN is refused before it is even compared", prove.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") > 0 && prove.indexOf("if (person.pinLockedUntil && person.pinLockedUntil > now)") < prove.indexOf("verifyPassword("), true);
   /* A till's clock is whatever somebody set it to. */
   eq("the time of a punch is the server's, never sent", [/const now = new Date\(\);/.test(punch), /body\?\.(at|time|clockIn|clockOut|now)\b/.test(punch)], [true, false]);
   eq("what state they are in is looked up, never sent", /const open = await prisma\.timeEntry\.findFirst\(\{ where: \{ storeId, cashierId: person\.id, clockOut: null, missed: false \}/.test(punch) && !/body\?\.state/.test(punch), true);
@@ -11989,4 +11995,97 @@ section("The register: bulk changes");
   eq("a price under cost is said before it is written", /\{plan\.belowCost > 0 && <p className="reg-bad">/.test(screen), true);
   eq("the till fetches its prices again afterwards", /onChanged\(\);\s*\}/.test(screen) && /onChanged=\{\(\) => void loadBoot\(\)\}\s*\/>\s*\);\s*\}\s*if \(office === "labels"/.test(reg), true);
   eq("bulk changes need no database update", EXPECTED_MIGRATIONS.some((m) => /bulk/i.test(m)), false);
+}
+
+/* ---------------------------------------------------------
+   The register: who is ringing.
+
+   One clerk login is often the whole shift's. An employee signs in at
+   the till with the PIN they clock in with, and what is rung there
+   carries their name. The name has to be one the server put there after
+   seeing a PIN, it must grant nothing, and it must stop standing when
+   the PIN changes or the person leaves.
+--------------------------------------------------------- */
+section("The register: who is ringing");
+
+{
+  const now = 1_800_000_000;
+  const r: ring.Ringing = { storeId: "s1", cashierId: "c1", pin: "mark", exp: now + 60 };
+
+  eq("a sign-in is read only if it is the right shape", [ring.ringingOf(r), ring.ringingOf({ ...r, extra: 1 }), ring.ringingOf({ ...r, storeId: "" }), ring.ringingOf({ ...r, cashierId: 5 }), ring.ringingOf({ ...r, pin: undefined }), ring.ringingOf({ ...r, exp: "9" }), ring.ringingOf({ ...r, exp: NaN }), ring.ringingOf({ ...r, storeId: "x".repeat(101) }), ring.ringingOf(null), ring.ringingOf("x")], [r, r, null, null, null, null, null, null, null, null]);
+  /* Longer than anybody works, shorter than a day: tomorrow's opener is asked again. */
+  eq("a sign-in lasts a shift, not a week", [ring.ringingUntil(now) - now, ring.RINGING_HOURS >= 8 && ring.RINGING_HOURS < 24], [ring.RINGING_HOURS * 3600, true]);
+  eq("it stands in its own store, until it runs out, while the PIN is the one it was made with", [ring.stillRinging(r, "s1", "mark", now), ring.stillRinging(r, "s2", "mark", now), ring.stillRinging(r, "s1", "mark", now + 60), ring.stillRinging(r, "s1", "mark", now + 59), ring.stillRinging(r, "s1", "other", now), ring.stillRinging(r, "s1", null, now)], [true, false, false, true, false, false]);
+  eq("it is kept apart from the login, and sent only to the register", [readFileSync(join(findRoot(), "lib/auth/session.ts"), "utf8").includes(`"${ring.RINGING_COOKIE}"`), ring.RINGING_COOKIE.length > 0, ring.RINGING_PATH], [false, true, "/api/register"]);
+
+  /* ---- The seal: a cookie is whatever the browser sends back. ---- */
+
+  const had = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "check-secret-one-check-secret-one";
+  const sealed = ringSeal.seal(r);
+  const [json, sig] = sealed.split(".");
+  const other = Buffer.from(JSON.stringify({ ...r, cashierId: "c2" })).toString("base64url");
+  /* The login cookie is signed over its words alone. Were this one too,
+     a value signed for one purpose could be offered for the other. */
+  const asLogin = ringHmac("sha256", process.env.AUTH_SECRET).update(json).digest("base64url");
+  eq("what the server sealed is read back", ringSeal.unseal(sealed), r);
+  eq("a sign-in that was altered, or signed some other way, is not believed", [ringSeal.unseal(`${other}.${sig}`), ringSeal.unseal(`${json}.${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`), ringSeal.unseal(`${json}.${asLogin}`), ringSeal.unseal(json), ringSeal.unseal(`${json}.`), ringSeal.unseal(""), ringSeal.unseal("a.b"), ringSeal.unseal(`.${sig}`)], [null, null, null, null, null, null, null, null]);
+  const junk = Buffer.from("not json").toString("base64url");
+  const signed = (j: string) => `${j}.${ringHmac("sha256", process.env.AUTH_SECRET as string).update(`ringing.${j}`).digest("base64url")}`;
+  eq("even rightly signed, nonsense is nobody", [ringSeal.unseal(signed(junk)), ringSeal.unseal(signed(Buffer.from(JSON.stringify({ storeId: "s1" })).toString("base64url")))], [null, null]);
+  process.env.AUTH_SECRET = "check-secret-two-check-secret-two";
+  eq("nor is one sealed with another secret", ringSeal.unseal(sealed), null);
+  if (had === undefined) delete process.env.AUTH_SECRET;
+  else process.env.AUTH_SECRET = had;
+
+  const hash = "scrypt$abc$0123456789abcdef";
+  eq("the mark of a PIN says nothing of the PIN, and changes when the PIN does", [ringSeal.pinMark(hash) === ringSeal.pinMark(hash), ringSeal.pinMark(hash) === ringSeal.pinMark(`${hash}x`), ringSeal.pinMark(hash).length, hash.includes(ringSeal.pinMark(hash)) || ringSeal.pinMark(hash).includes("abc$")], [true, false, 16, false]);
+
+  /* ---- The server and the screen. ---- */
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const admin = read("lib/register/personAdmin.ts");
+  const sealSrc = read("lib/register/personSeal.ts");
+  const who = read("lib/register/who.ts");
+  const route = read("app/api/register/person/route.ts");
+  const boot = read("app/api/register/boot/route.ts");
+  const screen = read("components/register/WhoRings.tsx");
+  const reg = read("components/register/RegisterApp.tsx");
+  const fn = (name: string) => {
+    const from = admin.indexOf(`export async function ${name}(`);
+    const next = admin.indexOf("\nexport ", from + 10);
+    return from < 0 ? "" : admin.slice(from, next < 0 ? undefined : next);
+  };
+
+  const signIn = fn("signIn");
+  /* The name on a sale is the one a PIN proved, never one that was sent. */
+  eq("signing in is proved by the employee's own PIN, before anything is remembered", [/const proved = await provePin\(storeId, body\?\.cashierId, body\?\.pin, new Date\(\)\);\s*if \(!proved\.ok\) return proved;/.test(signIn), signIn.indexOf("if (!proved.ok) return proved;") < signIn.indexOf(".set(RINGING_COOKIE"), /body\?\.name/.test(signIn + route)], [true, true, false]);
+  eq("the sign-in is tied to this store and to the PIN on file", /seal\(\{ storeId, cashierId: id, pin: pinMark\(row\.pinHash\), exp: ringingUntil\(Math\.floor\(Date\.now\(\) \/ 1000\)\) \}\)/.test(signIn) && /prisma\.cashier\.findFirst\(\{ where: \{ id, storeId, active: true \}, select: \{ pinHash: true \} \}\)/.test(signIn), true);
+  /* httpOnly: a script on the page can neither read it nor write one. */
+  eq("it is kept where the page cannot touch it", /const cookie = \{ httpOnly: true, secure: process\.env\.NODE_ENV === "production", sameSite: "lax" as const, path: RINGING_PATH \};/.test(admin) && /\.set\(RINGING_COOKIE, sealed, \{ \.\.\.cookie, maxAge: RINGING_HOURS \* 3600 \}\)/.test(signIn), true);
+  eq("signing off clears it on the path it was set on", /\.set\(RINGING_COOKIE, "", \{ \.\.\.cookie, maxAge: 0 \}\)/.test(fn("signOff")), true);
+
+  const nowFn = fn("ringingNow");
+  eq("who is ringing is read from the seal, then asked of this store", [/const r = raw \? unseal\(raw\) : null;\s*if \(!r\) return null;/.test(nowFn), /prisma\.cashier\.findFirst\(\{ where: \{ id: r\.cashierId, storeId, active: true \}/.test(nowFn)], [true, true]);
+  eq("and stands only while the rules say so", /const pinNow = person\?\.pinHash \? pinMark\(person\.pinHash\) : null;\s*if \(!person \|\| !stillRinging\(r, storeId, pinNow, Math\.floor\(Date\.now\(\) \/ 1000\)\)\) return null;\s*return \{ id: person\.id, name: person\.name \};/.test(nowFn), true);
+  eq("the seal is signed under its own label, with the app's secret", /createHmac\("sha256", secret\(\)\)\.update\(`ringing\.\$\{json\}`\)/.test(sealSrc) && /timingSafeEqual\(a, b\)/.test(sealSrc) && /process\.env\.AUTH_SECRET/.test(sealSrc), true);
+  eq("whether anybody can sign in is this store's employees with a PIN", /prisma\.cashier\.count\(\{ where: \{ storeId, active: true, pinHash: \{ not: null \} \} \}\)/.test(fn("canSignIn")), true);
+
+  /* A PIN names a person. What a till may do alone is the login's. */
+  eq("the name is the employee's, the role is always the login's", [/ringingNow\(session\.storeId\)/.test(who), /cashier: person\?\.name \?\? login, role: session\.role,/.test(who), /person\.role|ringing\.role/.test(who + admin)], [true, true, false]);
+  eq("the drawer is still the login's, whoever is ringing on it", (read("lib/register/server.ts").match(/currentShift\(storeId, who\.userId\)/g) ?? []).length >= 2, true);
+
+  eq("the route is the cashiers' own: every verb asks only for a sign-in to the till", [(route.match(/export async function (GET|POST|DELETE)\b/g) ?? []).length, (route.match(/const \{ session, response \} = await requireSession\(request\);\s*if \(!session\) return response;/g) ?? []).length], [3, 3]);
+  eq("the list is names and whether there is a PIN, and nothing of the clock", /people\.map\(\(p\) => \(\{ id: p\.id, name: p\.name, hasPin: p\.hasPin \}\)\)/.test(route) && !/state|since|pinHash/.test(route), true);
+  eq("the till is told who is ringing by the server", /cashier: who\.cashier, role: who\.role, login: who\.login \?\? "", ringing: who\.ringing \?\? null, staffPins/.test(boot), true);
+
+  eq("the screen sends who and the PIN, and never a name", [/send\("POST", \{ cashierId: person\.id, pin \}\)/.test(screen), (screen.match(/send\("POST"/g) ?? []).length, (screen.match(/JSON\.stringify\(/g) ?? []).length], [true, 1, 1]);
+  eq("the PIN is typed unseen", /className="reg-pin"\s*type="password"\s*inputMode="numeric"\s*autoComplete="off"/.test(screen), true);
+  eq("the till asks the server again once somebody signs in or off", /onChanged=\{\(said\) => \{\s*close\(\);\s*note\(said\);\s*(\/\/[^\n]*\n\s*)?void loadBoot\(\);/.test(reg), true);
+  eq("the name is a button only where somebody has a PIN to sign in with", /\{boot\.staffPins \|\| boot\.ringing \? \(/.test(reg) && /<span className="reg-who">\{boot\.cashier\}<\/span>/.test(reg), true);
+  eq("the rules reach no database and no secret", /prisma|node:|next\/headers|AUTH_SECRET|personAdmin/.test(read("lib/register/person.ts")), false);
+  eq("nor does the seal reach the database", /prisma|next\/headers|personAdmin/.test(sealSrc), false);
+  eq("nor does the screen reach the server's half", /lib\/prisma|personAdmin|personSeal|lib\/auth|node:/.test(screen), false);
+  eq("signing in to ring needs no database update", EXPECTED_MIGRATIONS.some((m) => /ringing|person|signin/i.test(m)), false);
 }

@@ -17,6 +17,7 @@ import { PriceLevels } from "./PriceLevels";
 import { Stock } from "./Stock";
 import { ShelfLabels } from "./ShelfLabels";
 import { BulkChanges } from "./BulkChanges";
+import { WhoRings } from "./WhoRings";
 import { withTagAlongs, type TagLinks } from "@/lib/register/tagalong";
 import { atLevel, levelSavingCents, levelTakesManager, onLevel, type PriceLevel } from "@/lib/register/levels";
 import {
@@ -99,6 +100,11 @@ interface Boot {
   shift: { id: string; openingCents: number; openedAt: string } | null;
   cashier: string;
   role: "OWNER" | "CLERK";
+  /** The login's own name, and the employee signed in to ring on it. */
+  login?: string;
+  ringing?: { id: string; name: string } | null;
+  /** Whether any employee has a PIN to sign in with. */
+  staffPins?: boolean;
   /** The deals switched on, for pricing the sale as it is rung. */
   deals: Deal[];
   /** How many customers have an open house account. None, and "On account" is not offered. */
@@ -186,6 +192,7 @@ interface ShiftReport {
 
 type Dialog =
   | null
+  | { kind: "who" }
   | { kind: "lookup" }
   | { kind: "discount" }
   | { kind: "drawer" }
@@ -986,7 +993,15 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <span className="reg-ta" title="Tobacco and alcohol: the customer must be born on or before this date">
           21+ <strong>{bornOnOrBefore(today, 21)}</strong>
         </span>
-        <span className="reg-who">{boot.cashier}</span>
+        {/* With PINs on file the name is a button: one login is often the
+            whole shift's, and this is how a sale gets a person's name. */}
+        {boot.staffPins || boot.ringing ? (
+          <button className={`reg-link reg-whobtn${boot.ringing ? "" : " ask"}`} title="Who is ringing" onClick={() => setDialog({ kind: "who" })}>
+            {boot.ringing ? boot.ringing.name : "Who's ringing?"}
+          </button>
+        ) : (
+          <span className="reg-who">{boot.cashier}</span>
+        )}
         <button className="reg-link" onClick={openReceipts}>
           Receipts
         </button>
@@ -1620,6 +1635,20 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
             close();
             ringItem(i);
             note(`${i.description} is in the price book now, and on the sale.`);
+          }}
+        />
+      )}
+
+      {dialog?.kind === "who" && (
+        <WhoRings
+          login={boot.login ?? ""}
+          ringing={boot.ringing ?? null}
+          onClose={close}
+          onChanged={(said) => {
+            close();
+            note(said);
+            // The name on the next receipt is the server's; fetch it again.
+            void loadBoot();
           }}
         />
       )}

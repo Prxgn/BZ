@@ -64,8 +64,13 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 export interface Who {
   userId: string;
+  /** The name a receipt prints: the employee signed in to ring, or the login. */
   cashier: string;
   role: "OWNER" | "CLERK";
+  /** The login's own name, whoever is ringing on it. */
+  login?: string;
+  /** The employee signed in to ring with their PIN, if one is. */
+  ringing?: { id: string; name: string } | null;
 }
 
 /** How old a customer has to be to buy from this department, or 0. */

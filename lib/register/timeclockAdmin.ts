@@ -82,6 +82,45 @@ export async function board(storeId: string): Promise<BoardPerson[]> {
   });
 }
 
+export type Proved = { ok: true; person: { id: string; name: string } } | Fail;
+
+/**
+ * Is this PIN this employee's own?
+ *
+ * The one place a PIN is tried, for the clock and for signing in to
+ * ring: the employee is one of this store's and still works here, and
+ * wrong tries are counted on their row whichever of the two they were
+ * made at — two doors with a count each would be twice the guesses.
+ */
+export async function provePin(storeId: string, rawCashierId: unknown, rawPin: unknown, now: Date): Promise<Proved> {
+  const cashierId = typeof rawCashierId === "string" ? rawCashierId : "";
+  const person = await prisma.cashier.findFirst({ where: { id: cashierId, storeId, active: true }, select: { id: true, name: true, pinHash: true, pinFails: true, pinLockedUntil: true } });
+  if (!person) return bad("That isn't one of this store's employees.", 404);
+  if (!person.pinHash) return bad(`${person.name} has no PIN yet. The owner sets one under Employees.`, 409);
+
+  if (person.pinLockedUntil && person.pinLockedUntil > now) {
+    const wait = Math.max(1, Math.ceil((person.pinLockedUntil.getTime() - now.getTime()) / 60_000));
+    return bad(`Too many wrong PINs for ${person.name}. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, 429);
+  }
+  const pin = normalizeEmployeePin(rawPin);
+  if (!pin || !verifyPassword(pin, person.pinHash)) {
+    /* Counted on the row. The fifth wrong try locks the PIN for a while;
+       the count starts again after that, so a lock is a pause and never
+       something only the owner can undo on a busy morning. */
+    const fails = person.pinFails + 1;
+    const locked = fails >= PIN_TRIES;
+    await prisma.cashier.updateMany({
+      where: { id: person.id, storeId },
+      data: { pinFails: locked ? 0 : fails, pinLockedUntil: locked ? new Date(now.getTime() + PIN_LOCK_MINUTES * 60_000) : null },
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    return bad(locked ? `Too many wrong PINs for ${person.name}. Try again in ${PIN_LOCK_MINUTES} minutes.` : "That PIN is not right.", locked ? 429 : 403);
+  }
+  if (person.pinFails) await prisma.cashier.updateMany({ where: { id: person.id, storeId }, data: { pinFails: 0, pinLockedUntil: null } });
+  // The name and nothing of the PIN: the hash stays in here.
+  return { ok: true, person: { id: person.id, name: person.name } };
+}
+
 export type PunchResult = { ok: true; name: string; state: ClockState; at: string; minutes: number | null; leftToFix: boolean } | Fail;
 
 /**
@@ -97,31 +136,10 @@ export async function punch(storeId: string, body: Record<string, unknown> | nul
   if (!action) return bad("Clock in, clock out, or a break?");
   const date = body?.date;
   if (!isDay(date)) return bad("Which day?");
-  const cashierId = typeof body?.cashierId === "string" ? body.cashierId : "";
-  const person = await prisma.cashier.findFirst({ where: { id: cashierId, storeId, active: true }, select: { id: true, name: true, pinHash: true, pinFails: true, pinLockedUntil: true } });
-  if (!person) return bad("That isn't one of this store's employees.", 404);
-  if (!person.pinHash) return bad(`${person.name} has no clock-in PIN yet. The owner sets one under Employees.`, 409);
-
   const now = new Date();
-  if (person.pinLockedUntil && person.pinLockedUntil > now) {
-    const wait = Math.max(1, Math.ceil((person.pinLockedUntil.getTime() - now.getTime()) / 60_000));
-    return bad(`Too many wrong PINs for ${person.name}. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, 429);
-  }
-  const pin = normalizeEmployeePin(body?.pin);
-  if (!pin || !verifyPassword(pin, person.pinHash)) {
-    /* Counted on the row. The fifth wrong try locks the PIN for a while;
-       the count starts again after that, so a lock is a pause and never
-       something only the owner can undo on a busy morning. */
-    const fails = person.pinFails + 1;
-    const locked = fails >= PIN_TRIES;
-    await prisma.cashier.updateMany({
-      where: { id: person.id, storeId },
-      data: { pinFails: locked ? 0 : fails, pinLockedUntil: locked ? new Date(now.getTime() + PIN_LOCK_MINUTES * 60_000) : null },
-    });
-    await new Promise((r) => setTimeout(r, 250));
-    return bad(locked ? `Too many wrong PINs for ${person.name}. Try again in ${PIN_LOCK_MINUTES} minutes.` : "That PIN is not right.", locked ? 429 : 403);
-  }
-  if (person.pinFails) await prisma.cashier.updateMany({ where: { id: person.id, storeId }, data: { pinFails: 0, pinLockedUntil: null } });
+  const proved = await provePin(storeId, body?.cashierId, body?.pin, now);
+  if (!proved.ok) return proved;
+  const person = proved.person;
 
   const open = await prisma.timeEntry.findFirst({ where: { storeId, cashierId: person.id, clockOut: null, missed: false }, select: { id: true, clockIn: true, clockOut: true, missed: true, breaks: true } });
   const at = now.toISOString();

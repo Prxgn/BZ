@@ -267,6 +267,22 @@ the only place one shows. The number may go below zero; it is shown as
 it is, because that is a wrong count. `/api/register/stock` asks for the
 owner on every verb: a count is what a shortage is measured against.
 
+**Who is ringing.** One clerk login is often the whole shift's, so an
+employee can sign in at the till with the PIN they clock in with (the
+name button in the register's top bar, shown once anybody has a PIN).
+From then on `whoIs` gives their name as `cashier`, so sales, voids,
+refunds and no-sales carry it. It names a person and grants nothing:
+the role and the drawer are still the login's. The sign-in is a cookie
+(`tl_ringing`, httpOnly, sent only to `/api/register`), sealed in
+`lib/register/personSeal.ts` under its own label with `AUTH_SECRET`, and
+read back in `ringingNow` — which asks the store for the employee again
+and drops the sign-in if it is another store's, has run out (16 hours),
+the employee no longer works here, or their PIN has changed since. The
+PIN itself is tried in one place, `provePin` in `timeclockAdmin.ts`,
+shared with the time clock so wrong tries are one count. No table and no
+migration. A switch to make a sign-in compulsory, and roles for
+employees, are not built: both need a column.
+
 **Bulk changes** (owner only, opened from Deals & prices) make one
 change to many items: prices up or down by a percent or an amount,
 prices from cost at a margin, a move of department, the register button,
