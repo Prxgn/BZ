@@ -42,6 +42,8 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     prisma.accountEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
     // And what a gift card paid toward it goes back on the card, the same way.
     prisma.giftCardEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
+    // And its points: what it earned is taken back and what it spent is given back.
+    prisma.loyaltyEntry.updateMany({ where: { storeId: session.storeId, saleId: sale.id, voidedAt: null }, data: { voidedAt, voidedBy } }),
   ]);
   return NextResponse.json({ ok: true, number: sale.number });
 }

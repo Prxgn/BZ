@@ -12,6 +12,8 @@ import { SalesReports } from "./SalesReports";
 import { TimeClock } from "./TimeClock";
 import { AccountPick, Accounts } from "./Accounts";
 import { GiftCards, GiftPick } from "./GiftCards";
+import { Loyalty, MemberPick, PointsPick, type OnSale } from "./Loyalty";
+import { eligibleCents, usableCents, type Plan } from "@/lib/register/loyalty";
 import { TagAlongs } from "./TagAlongs";
 import { PriceLevels } from "./PriceLevels";
 import { Stock } from "./Stock";
@@ -76,6 +78,8 @@ interface Dept {
   taxClass: TaxClass;
   negative: boolean;
   minAge: number;
+  /** What is rung under it earns points and may be paid for with them. */
+  points?: boolean;
 }
 
 interface Item {
@@ -117,6 +121,8 @@ interface Boot {
   tagAlongs?: TagLinks;
   /** The store's other price lists, with what each item costs on them. None, and "Price level" is not offered. */
   levels?: PriceLevel[];
+  /** The store's points plan, where it is switched on. None, and "Customer" is not offered. */
+  loyalty?: Plan | null;
 }
 
 type Line = CartLine & { minAge: number };
@@ -142,6 +148,8 @@ interface Receipt {
   gift?: { tail: string; usedCents: number; leftCents: number };
   /** The price level it was rung on, if a level priced any of it. */
   level?: string;
+  /** The loyalty customer on it: what the sale earned and spent, and what they hold now. */
+  loyalty?: { tail: string; name: string; earned: number; spent: number; usedCents: number; points: number };
 }
 
 interface JournalRow {
@@ -210,10 +218,12 @@ type Dialog =
   | { kind: "deals" }
   | { kind: "account" }
   | { kind: "gift" }
+  | { kind: "member" }
+  | { kind: "points" }
   | { kind: "pin"; why: "return" | "discount" | "notax" | "level" | "void"; tenders?: Tender[]; row?: JournalRow }
   | { kind: "shift"; report: ShiftReport | null; closed: boolean };
 
-const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account", gift: "Gift card" };
+const TENDER_LABEL: Record<string, string> = { cash: "Cash", card: "Card", ebt: "EBT", check: "Check", account: "On account", gift: "Gift card", points: "Points" };
 const MOVE_LABEL: Record<string, string> = { DROP: "Drop to safe", PAY_OUT: "Pay out", PAY_IN: "Pay in" };
 
 async function api<T>(url: string, init?: RequestInit): Promise<{ ok: true; body: T } | { ok: false; why: string; status: number; body: Record<string, unknown> | null }> {
@@ -335,11 +345,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
   /** The owner's two back-office screens that live on the register. Held
       apart from `dialog` because both have to open before a shift has
       been started, when there is no till on screen to hang a dialog on. */
-  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock" | "labels" | "bulk">(null);
+  const [office, setOffice] = useState<null | "reports" | "deals" | "clock" | "accounts" | "gift" | "tags" | "levels" | "stock" | "labels" | "bulk" | "loyalty">(null);
   /** Whose account this sale is going on, once the cashier has picked. One per sale. */
   const [chargeTo, setChargeTo] = useState<{ id: string; name: string } | null>(null);
   /** The gift card this sale is being paid with, once it has been scanned. One per sale. */
   const [giftCard, setGiftCard] = useState<{ code: string; tail: string } | null>(null);
+  /** The loyalty customer on this sale, once their number has been looked up. */
+  const [member, setMember] = useState<OnSale | null>(null);
 
   const date = todayStr();
   const today = useMemo(() => new Date(), []);
@@ -405,6 +417,18 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     [lines, boot]
   );
   const due = dueCents(totals.totalCents, tenders);
+  /* What points could pay toward this sale: whole rewards, no more than
+     the goods that earn come to and no more than is still owed. The
+     till's guess, to decide whether the button is worth showing — the
+     server works it out again from its own departments. */
+  const pointsEligible = eligibleCents(
+    lines.map((l) => ({
+      cents: lineCents(l),
+      tag: Boolean(l.tagOf),
+      dept: !l.restricted && !l.negative && (l.departmentId ? boot?.departments.find((d) => d.id === l.departmentId)?.points !== false : true),
+    }))
+  );
+  const pointsUsable = boot?.loyalty && member?.active ? usableCents(boot.loyalty, member.points, pointsEligible, due) : 0;
   const entryCents = padCents(entry);
   // A deposit is not an item: six bottles are six items, not twelve.
   const itemCount = lines.reduce((n, l) => (l.tagOf ? n : n + l.qty), 0);
@@ -519,6 +543,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     setTenders([]);
     setChargeTo(null);
     setGiftCard(null);
+    setMember(null);
     setEntry("");
     setQty(1);
     setSelected(null);
@@ -539,7 +564,7 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
     const to = acct ?? chargeTo;
     const card = gift ?? giftCard;
     setBusy(true);
-    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } } }>(
+    const r = await api<{ sale: { number: number; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number }; loyalty?: { tail: string; name: string; earned: number; spent: number; usedCents: number; points: number } } }>(
       "/api/register/sales",
       send("POST", {
         id: saleId,
@@ -565,6 +590,8 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         priceLevelId: level && onLevel(lines) ? level.id : undefined,
         accountId: paid.some((t) => t.kind === "account") ? to?.id : undefined,
         giftCode: paid.some((t) => t.kind === "gift") ? card?.code : undefined,
+        // Whose points: the number, and nothing about what they hold or earn.
+        memberPhone: member?.phone,
         // What this till believes the sale comes to, so a deal that
         // changed under it is caught before the money is in the drawer.
         expectCents: totals.totalCents,
@@ -604,6 +631,21 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         setGiftCard(null);
         setUnsaved(null);
         setDialog(null);
+        return note(r.why, true);
+      }
+      /* Points would not pay for it: spent at another till a moment ago,
+         the plan switched off, or the customer's points turned off. What
+         points paid comes off; anything else already taken stays, and
+         what the customer holds is asked for again. Same sale id. */
+      if (r.body?.loyaltyRefused) {
+        setTenders(paid.filter((t) => t.kind !== "points"));
+        setUnsaved(null);
+        setDialog(null);
+        if (member) {
+          const again = await api<OnSale & { found: boolean }>(`/api/register/loyalty?phone=${member.phone}`);
+          setMember(again.ok && again.body.found ? { phone: again.body.phone, tail: again.body.tail, name: again.body.name, points: again.body.points, active: again.body.active } : null);
+          if (!again.ok) await loadBoot();
+        }
         return note(r.why, true);
       }
       /* The owner asks everybody to sign in, and nobody has. The sale
@@ -651,9 +693,11 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       account: s.account,
       gift: s.gift,
       level: level && onLevel(lines) ? level.name : undefined,
+      loyalty: s.loyalty,
     };
     setChargeTo(null);
     setGiftCard(null);
+    setMember(null);
     setDone(receipt);
     setPrinting({ receipt });
     // A till set to print every receipt does, once React has drawn it.
@@ -858,6 +902,19 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
       />
     );
   }
+  if (office === "loyalty" && boot.role === "OWNER") {
+    return (
+      <Loyalty
+        storeName={boot.storeName}
+        onClose={() => {
+          setOffice(null);
+          // Turning the plan on is what puts "Customer" on the pay row.
+          void loadBoot();
+          refocus();
+        }}
+      />
+    );
+  }
   if (office === "tags" && boot.role === "OWNER") {
     return (
       <TagAlongs
@@ -1034,6 +1091,13 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
         <button className="reg-link" onClick={() => setOffice("gift")}>
           Gift cards
         </button>
+        {/* The owner's alone, and locked again at the route: the plan is
+            what the store gives away, and the list is customers' numbers. */}
+        {isOwner && (
+          <button className="reg-link" onClick={() => setOffice("loyalty")}>
+            Loyalty
+          </button>
+        )}
         {isOwner && (
           <button className="reg-link" onClick={() => setOffice("reports")}>
             Reports
@@ -1400,6 +1464,19 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
                 Gift card{giftCard && tenders.some((t) => t.kind === "gift") ? ` ${giftCard.tail}` : ""}
               </button>
             )}
+            {/* Only where the store runs a points plan. The customer is
+                found by their number once a sale; paying with their
+                rewards is offered only when they have one to use here. */}
+            {lines.length > 0 && boot.loyalty && (
+              <button className={`reg-key reg-tender${member ? " reg-loymember" : ""}`} disabled={busy} onClick={() => setDialog({ kind: "member" })}>
+                {member ? `${member.name || member.tail} · ${member.points.toLocaleString("en-US")} pts` : "Customer"}
+              </button>
+            )}
+            {lines.length > 0 && boot.loyalty && member && pointsUsable > 0 && !tenders.some((t) => t.kind === "points") && (
+              <button className="reg-key reg-tender" disabled={busy} onClick={() => setDialog({ kind: "points" })}>
+                Points −{fmt(pointsUsable)}
+              </button>
+            )}
           </>
         )}
       </footer>
@@ -1428,6 +1505,41 @@ export function RegisterApp({ visitingFrom }: { visitingFrom: string | null }) {
               setGiftCard(card);
               setDialog(null);
               tender("gift", cents, undefined, card);
+            }}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === "member" && (
+        <Modal title="Loyalty customer" onClose={close}>
+          <MemberPick
+            current={member}
+            onPick={(m) => {
+              setMember({ phone: m.phone, tail: m.tail, name: m.name, points: m.points, active: m.active });
+              setDialog(null);
+              refocus();
+            }}
+            onRemove={() => {
+              // Their points go with them: a reward taken from somebody not on the sale is refused anyway.
+              setMember(null);
+              setTenders((ts) => ts.filter((t) => t.kind !== "points"));
+              setDialog(null);
+              refocus();
+            }}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === "points" && member && boot.loyalty && (
+        <Modal title="Pay with points" onClose={close}>
+          <PointsPick
+            member={member}
+            plan={boot.loyalty}
+            eligibleCents={pointsEligible}
+            dueCents={due}
+            onPick={(cents) => {
+              setDialog(null);
+              tender("points", cents);
             }}
           />
         </Modal>
@@ -2732,6 +2844,20 @@ function PrintedReceipt({ store, r }: { store: string; r: Receipt }) {
           <p>{r.gift.leftCents > 0 ? `${fmt(r.gift.leftCents)} left on the card` : "Nothing left on the card"}</p>
         </div>
       )}
+      {/* What the customer came away with: points earned, spent, and held. */}
+      {r.loyalty && (
+        <div className="reg-slipacct">
+          <p>Loyalty {r.loyalty.tail}</p>
+          {r.loyalty.spent > 0 && (
+            <p>
+              {fmt(r.loyalty.usedCents)} off for {r.loyalty.spent.toLocaleString("en-US")} points
+            </p>
+          )}
+          {r.loyalty.earned > 0 && <p>Earned {r.loyalty.earned.toLocaleString("en-US")} points</p>}
+          {r.loyalty.earned < 0 && <p>{(-r.loyalty.earned).toLocaleString("en-US")} points taken back</p>}
+          <p>You have {r.loyalty.points.toLocaleString("en-US")} points</p>
+        </div>
+      )}
       <p>Thank you</p>
     </div>
   );
@@ -2773,6 +2899,7 @@ function PrintedShift({ store, r }: { store: string; r: ShiftReport }) {
           {(r.onAccount?.card ?? 0) > 0 && row("Paid on accounts, card", fmt(r.onAccount?.card ?? 0))}
           {(r.onAccount?.check ?? 0) > 0 && row("Paid on accounts, check", fmt(r.onAccount?.check ?? 0))}
           {(r.tenders.gift ?? 0) !== 0 && row("Gift cards spent", fmt(r.tenders.gift))}
+          {(r.tenders.points ?? 0) !== 0 && row("Paid with points", fmt(r.tenders.points ?? 0))}
           {(r.giftLoads?.cash ?? 0) > 0 && row("Gift cards sold, cash", fmt(r.giftLoads?.cash ?? 0))}
           {(r.giftLoads?.card ?? 0) > 0 && row("Gift cards sold, card", fmt(r.giftLoads?.card ?? 0))}
           {(r.giftLoads?.check ?? 0) > 0 && row("Gift cards sold, check", fmt(r.giftLoads?.check ?? 0))}

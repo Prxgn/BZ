@@ -81,8 +81,10 @@ export interface Totals {
 }
 
 /** "account" is a sale put on a customer's house account: paid for, with no money in the drawer.
-    "gift" is a sale paid with a gift card: the money came in the day the card was sold. */
-export type TenderKind = "cash" | "card" | "ebt" | "check" | "account" | "gift";
+    "gift" is a sale paid with a gift card: the money came in the day the card was sold.
+    "points" is the part of a sale a customer's loyalty rewards paid: no money at all — it
+    is what the store gave back, and it is kept as a payment so that cost can be read. */
+export type TenderKind = "cash" | "card" | "ebt" | "check" | "account" | "gift" | "points";
 
 export interface Tender {
   kind: TenderKind;
@@ -389,7 +391,7 @@ export function tenderProblem(totalCents: number, tenders: readonly Tender[]): s
   if (tenders.some((t) => !Number.isFinite(t.cents) || t.cents <= 0)) return "A tender has to be more than nothing.";
   const notCash = tenders.filter((t) => t.kind !== "cash").reduce((s, t) => s + t.cents, 0);
   // More on cards than the sale came to would be change out of a card.
-  if (notCash > totalCents) return "A card, EBT, check, account or gift card can't be for more than the sale. Only cash makes change.";
+  if (notCash > totalCents) return "A card, EBT, check, account, gift card or points can't be for more than the sale. Only cash makes change.";
   if (paidCents(tenders) < totalCents) return "That doesn't cover the sale yet.";
   return null;
 }

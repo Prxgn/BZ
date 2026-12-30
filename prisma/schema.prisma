@@ -197,6 +197,9 @@ model Store {
   stockItems  StockItem[]
   stockMoves  StockMove[]
   giftCardEntries GiftCardEntry[]
+  loyaltyPlan    LoyaltyPlan?
+  loyaltyMembers LoyaltyMember[]
+  loyaltyEntries LoyaltyEntry[]
 }
 
 model User {
@@ -1959,4 +1962,73 @@ model DealItem {
 
   @@unique([storeId, dealId, itemId])
   @@index([storeId, itemId])
+}
+
+/**
+ * ---------------------------------------------------------
+ * LOYALTY
+ * Points for regular customers: earned on what they buy, spent in
+ * whole rewards as a payment at the register.
+ * ---------------------------------------------------------
+ */
+
+/// How one store's points are earned and what they are worth. No row is
+/// no loyalty.
+model LoyaltyPlan {
+  storeId String @id
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  active          Boolean @default(false)
+  pointsPerDollar Int     @default(1)
+  /// This many points is one reward, worth rewardCents off a sale.
+  rewardPoints Int @default(100)
+  rewardCents  Int @default(100)
+  updatedAt DateTime @default(now())
+}
+
+/// A customer who has joined, known by phone number.
+model LoyaltyMember {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  /// Ten digits, nothing else.
+  phone  String
+  name   String  @default("")
+  /// Off: earns nothing and spends nothing, and keeps its history.
+  active Boolean @default(true)
+  createdBy String   @default("")
+  createdAt DateTime @default(now())
+
+  entries LoyaltyEntry[]
+
+  @@unique([storeId, phone])
+}
+
+/// A point earned, spent or adjusted. Signed: earned is positive, spent
+/// is negative. Never deleted; a voided one counts for nothing.
+model LoyaltyEntry {
+  id       String        @id @default(cuid())
+  storeId  String
+  store    Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  memberId String
+  member   LoyaltyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  date   String
+  /// EARN, REDEEM or ADJUST.
+  kind   String
+  points Int     @default(0)
+  saleId String?
+  note   String  @default("")
+
+  userId  String?
+  cashier String  @default("")
+
+  voidedAt  DateTime?
+  voidedBy  String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, saleId, kind])
+  @@index([storeId, memberId, createdAt])
+  @@index([storeId, date])
 }

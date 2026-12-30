@@ -4684,6 +4684,23 @@ select.reg-text{appearance:auto;}
 .reg-giftquick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
 @media (max-width:520px){.reg-giftfind{grid-template-columns:1fr;}.reg-giftquick{grid-template-columns:repeat(2,minmax(0,1fr));}}
 
+/* Loyalty. The gift card furniture again; its own are the row of plan
+   boxes, the reward stepper, and the customer's name on the pay row. */
+.reg-loyfields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end;max-width:720px;margin:8px 0;}
+.reg-loyfields label{display:grid;gap:4px;min-width:0;}
+.reg-loyfields label span{font-size:13px;color:var(--r-soft);}
+.reg-loyfields .reg-text{min-width:0;width:100%;}
+.reg-loyname{grid-template-columns:minmax(0,1fr) auto;max-width:520px;}
+.reg-loystep{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:8px;align-items:center;max-width:320px;}
+.reg-loystep b{text-align:center;font-size:28px;font-variant-numeric:tabular-nums;}
+.reg-loystep .reg-key{font-size:24px;}
+.reg-loyon{margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--r-line);}
+.reg-loyon-tag,.reg-loyoff-tag{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:8px;vertical-align:middle;}
+.reg-loyon-tag{background:var(--r-go);color:#fff;}
+.reg-loyoff-tag{border:1px solid var(--r-line);color:var(--r-soft);}
+.reg-key.reg-loymember{border-color:var(--r-go);}
+@media (max-width:520px){.reg-loyfields,.reg-loyname{grid-template-columns:1fr;}}
+
 /* Tag-alongs. A deposit sits under the item it rides on, set in and
    quieter, and is not something to tap: it has no buttons of its own. */
 .reg-line.reg-tagline{cursor:default;padding-top:4px;padding-bottom:9px;font-size:14px;color:var(--r-mute);border-top:0;margin-top:-1px;background:none;}

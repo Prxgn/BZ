@@ -36,6 +36,8 @@ import { chargeProblem, type PayKind } from "./accounts";
 import { owedCentsOf, paymentsTaken } from "./accountBooks";
 import { cardCode, cardTail, redeemProblem, type LoadKind } from "./giftcards";
 import { giftBalanceOf, giftLoadsTaken } from "./giftBooks";
+import { deptEarns, earnedPoints, eligibleCents, phoneOf, phoneTail, pointsFor, spendProblem, type Plan } from "./loyalty";
+import { planFor, pointsOf } from "./loyaltyBooks";
 import { dealsFor } from "./dealAdmin";
 
 /**
@@ -59,7 +61,7 @@ const MAX_UNIT_CENTS = 10_000_00; // $10,000 on one line is a typo or a scanner 
 const MAX_QTY = 999;
 const MAX_LINES = 200;
 const MAX_MOVE_CENTS = 100_000_00;
-const KINDS: TenderKind[] = ["cash", "card", "ebt", "check", "account", "gift"];
+const KINDS: TenderKind[] = ["cash", "card", "ebt", "check", "account", "gift", "points"];
 export const EVENT_KINDS = ["NO_SALE", "DROP", "PAY_OUT", "PAY_IN"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -179,9 +181,18 @@ export async function currentShift(storeId: string, userId: string) {
   return prisma.registerShift.findFirst({ where: { storeId, userId, closedAt: null }, orderBy: { openedAt: "desc" } });
 }
 
+/**
+ * Whether what is rung under a department earns points and may be paid
+ * for with them. One function for the till's copy (bootFor) and for the
+ * sale as it is stored (saveSale), or a till is refused its own total.
+ */
+export function earnsPoints(d: { name: string; negative: boolean }): boolean {
+  return deptEarns({ restricted: minAgeFor(d.name) > 0, negative: d.negative, group: catalogFor(d.name)?.group ?? null });
+}
+
 /** Everything the register screen needs to start ringing. */
 export async function bootFor(storeId: string, userId: string) {
-  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs, levels] = await Promise.all([
+  const [store, departments, quick, shift, deals, houseAccounts, giftCards, tagAlongs, levels, loyalty] = await Promise.all([
     storeRates(storeId),
     prisma.department.findMany({ where: { storeId, active: true } }),
     prisma.item.findMany({ where: { storeId, active: true, quickKey: true }, select: ITEM, orderBy: { description: "asc" }, take: 240 }),
@@ -191,6 +202,7 @@ export async function bootFor(storeId: string, userId: string) {
     prisma.giftCard.count({ where: { storeId } }),
     tagLinksFor(storeId),
     levelsFor(storeId),
+    planFor(storeId),
   ]);
   const deptById = new Map(departments.map((d) => [d.id, d]));
   return {
@@ -204,6 +216,7 @@ export async function bootFor(storeId: string, userId: string) {
       taxClass: (asTaxClass(d.taxClass) ?? "STANDARD") as TaxClass,
       negative: d.negative,
       minAge: minAgeFor(d.name),
+      points: earnsPoints(d),
     })),
     quick: quick.map((i) => shapeItem(i, i.departmentId ? deptById.get(i.departmentId) ?? null : null)),
     shift: shift ? { id: shift.id, openingCents: toCents(shift.openingCash), openedAt: shift.openedAt.toISOString() } : null,
@@ -225,6 +238,10 @@ export async function bootFor(storeId: string, userId: string) {
        The till's copy, again: the server prices a sale on a level from
        its own. A store with none never sees the button. */
     levels,
+    /* The store's points plan, where it is switched on. A store without
+       one never sees "Customer" on the till. The till's copy, again: a
+       sale earns and spends by the plan the server reads then. */
+    loyalty: loyalty && loyalty.active ? loyalty : null,
   };
 }
 
@@ -387,13 +404,15 @@ export async function journal(storeId: string, q: { date?: string | null; kind?:
 }
 
 export type SaleResult =
-  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number } }; repeat: boolean }
-  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true; needsSignIn?: true };
+  | { ok: true; sale: { id: string; number: number; date: string; subtotalCents: number; taxCents: number; totalCents: number; discountCents: number; dealCents: number; changeCents: number; account?: { name: string; chargedCents: number; owedCents: number }; gift?: { tail: string; usedCents: number; leftCents: number }; loyalty?: { tail: string; name: string; earned: number; spent: number; usedCents: number; points: number } }; repeat: boolean }
+  | { ok: false; status: number; error: string; needsPin?: "return" | "discount" | "notax" | "level"; repriced?: true; accountRefused?: true; giftRefused?: true; loyaltyRefused?: true; needsSignIn?: true };
 
 /** A charge the account would not take, thrown out of the sale's transaction so nothing of the sale is kept. */
 class AccountRefusal extends Error {}
 /** The same for a gift card that does not hold what the till took from it. */
 class GiftRefusal extends Error {}
+/** The same for points a customer does not hold, or that this sale cannot be paid with. */
+class LoyaltyRefusal extends Error {}
 
 const refuse = (error: string, status = 400): SaleResult => ({ ok: false, status, error });
 
@@ -625,6 +644,31 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
   }
   let giftLeft = 0;
 
+  /* The customer on the sale, by the phone number the till looked up.
+     Nothing about points is taken from the till but that number and how
+     much of the sale they are paying: what the plan is, what the goods
+     that earn come to and what the customer holds are all read here —
+     and what they hold is read inside the transaction below, behind the
+     store's lock, or two tills would each be told the points were there.
+     A sale rung with a number while the plan is off is still a sale: it
+     earns nothing. Paying with points while it is off is refused. */
+  const pointsCents = settled.filter((t) => t.kind === "points").reduce((s, t) => s + t.amountCents, 0);
+  const memberPhone = phoneOf(body?.memberPhone);
+  let plan: Plan | null = null;
+  let member: { id: string; phone: string; name: string; active: boolean } | null = null;
+  if (memberPhone || pointsCents > 0) {
+    plan = await planFor(storeId);
+    member = memberPhone ? await prisma.loyaltyMember.findUnique({ where: { storeId_phone: { storeId, phone: memberPhone } }, select: { id: true, phone: true, name: true, active: true } }) : null;
+    if (pointsCents > 0 && (!plan || !member)) {
+      return { ok: false, status: 400, error: spendProblem(plan, null, pointsCents, 0) ?? "Look the customer up again.", loyaltyRefused: true };
+    }
+  }
+  const pointsOn = member !== null && plan !== null && plan.active;
+  const earning = eligibleCents(lines.map((l) => ({ cents: lineCents(l), tag: Boolean(l.tagOf), dept: l.departmentId ? earnsPoints(deptById.get(l.departmentId)!) : true })));
+  let pointsSpent = 0;
+  let pointsEarned = 0;
+  let pointsAfter = 0;
+
   // The shift is whichever one this cashier has open — looked up, never
   // taken from the browser, so a sale cannot be filed against somebody
   // else's drawer.
@@ -646,6 +690,17 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
         const why = redeemProblem({ active: gift.active, balanceCents: held }, giftCents);
         if (why) throw new GiftRefusal(why);
         giftLeft = held - giftCents;
+      }
+      if (member && plan && (pointsOn || pointsCents > 0)) {
+        const held = await pointsOf(tx, storeId, member.id);
+        if (pointsCents > 0) {
+          const why = spendProblem(plan, { active: member.active, points: held }, pointsCents, earning);
+          if (why) throw new LoyaltyRefusal(why);
+          pointsSpent = pointsFor(plan, pointsCents);
+        }
+        // Points do not earn points: what they paid for comes off first.
+        pointsEarned = member.active ? earnedPoints(plan, earning - pointsCents, held - pointsSpent) : 0;
+        pointsAfter = held - pointsSpent + pointsEarned;
       }
       const made = await tx.registerSale.create({
         data: {
@@ -708,6 +763,15 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
           data: { storeId, cardId: gift.id, date, kind: "REDEEM", amount: toDollars(giftCents), saleId: id, userId: who.userId, cashier: who.cashier, shiftId: shift?.id ?? null },
         });
       }
+      /* Points spent and points earned are written with the sale or not
+         at all: a sale on file that no points paid for is the goods given
+         away, and one that earned nothing is a customer short-changed. */
+      if (member && pointsSpent > 0) {
+        await tx.loyaltyEntry.create({ data: { storeId, memberId: member.id, date, kind: "REDEEM", points: -pointsSpent, saleId: id, userId: who.userId, cashier: who.cashier } });
+      }
+      if (member && pointsEarned !== 0) {
+        await tx.loyaltyEntry.create({ data: { storeId, memberId: member.id, date, kind: "EARN", points: pointsEarned, saleId: id, userId: who.userId, cashier: who.cashier } });
+      }
       return made;
     });
     return {
@@ -725,11 +789,13 @@ export async function saveSale(storeId: string, who: Who, body: Record<string, u
         changeCents: change,
         ...(account ? { account: { name: account.name, chargedCents: onAccountCents, owedCents: owedAfter } } : {}),
         ...(gift ? { gift: { tail: cardTail(gift.code), usedCents: giftCents, leftCents: giftLeft } } : {}),
+        ...(member && pointsOn ? { loyalty: { tail: phoneTail(member.phone), name: member.name, earned: pointsEarned, spent: pointsSpent, usedCents: pointsCents, points: pointsAfter } } : {}),
       },
     };
   } catch (e) {
     if (e instanceof AccountRefusal) return { ok: false, status: 409, error: e.message, accountRefused: true };
     if (e instanceof GiftRefusal) return { ok: false, status: 409, error: e.message, giftRefused: true };
+    if (e instanceof LoyaltyRefusal) return { ok: false, status: 409, error: e.message, loyaltyRefused: true };
     // The same id arriving twice at the same instant: the second insert
     // loses the race on the primary key. It is the same sale.
     const again = await prisma.registerSale.findUnique({ where: { id } });
@@ -879,7 +945,7 @@ function summarize(sales: SaleRow[], events: EventRow[], departments: DeptNamed[
   const done = sales.filter((s) => s.status === "DONE");
   const voided = sales.filter((s) => s.status !== "DONE");
   const byDept = new Map<string, number>();
-  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0 };
+  const tenders: Record<TenderKind, number> = { cash: 0, card: 0, ebt: 0, check: 0, account: 0, gift: 0, points: 0 };
   const named = new Map(departments.map((d) => [d.id, d]));
   let refunds = 0;
   let refundCents = 0;
@@ -1101,6 +1167,9 @@ export async function applyToCloseOut(storeId: string, date: string) {
     [day.tenders.account, /house|on account|receivable|\btabs?\b/i, undefined, "House accounts"],
     // Paid for on the day the card was sold, and spent today.
     [day.tenders.gift, /gift/i, undefined, "Gift cards"],
+    // Not money: what the store gave back in rewards. Sold all the same,
+    // so it belongs with how the day was paid or the sheet reads short.
+    [day.tenders.points, /loyal|reward|points/i, undefined, "Loyalty rewards"],
   ] as const) {
     if (cents === 0) continue;
     const line = moneyLine("MONEY_IN", re, not);
