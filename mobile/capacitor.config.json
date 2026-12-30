@@ -1,0 +1,21 @@
+{
+  "appId": "com.dawnpos.app",
+  "appName": "Dawn POS",
+  "webDir": "www",
+  "backgroundColor": "#16243A",
+  "server": {
+    "url": "https://ticketledger-five.vercel.app",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "allowsLinkPreview": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "appendUserAgent": "DawnPOSApp/1.0"
+}

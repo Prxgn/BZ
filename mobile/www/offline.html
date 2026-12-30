@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Dawn POS — no connection</title>
+    <style>
+      html, body { height: 100%; margin: 0; background: #16243A; color: #f2f4f7; font: 16px/1.5 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+      main { min-height: 100%; display: grid; place-items: center; text-align: center; padding: 24px; box-sizing: border-box; }
+      h1 { font-size: 22px; margin: 0 0 8px; }
+      p { color: #B9C4D4; margin: 0 0 20px; max-width: 30em; }
+      button { font: inherit; font-weight: 700; color: #16243A; background: #D9A441; border: 0; border-radius: 10px; padding: 14px 28px; }
+    </style>
+  </head>
+  <body>
+    <!-- Shown by the app itself when the live site cannot be reached, in
+         place of the phone's own blank error page. Nothing is stored on the
+         phone, so there is nothing to work on until it is back. -->
+    <main>
+      <div>
+        <h1>Can't reach Dawn POS</h1>
+        <p>This phone has no connection right now, or the connection is too weak. Nothing you already saved is lost. Check the Wi-Fi or mobile data, then try again.</p>
+        <button type="button" id="again">Try again</button>
+      </div>
+    </main>
+    <script>
+      // Back to the app's own start, which is the live site.
+      document.getElementById("again").addEventListener("click", function () {
+        window.location.replace("https://ticketledger-five.vercel.app");
+      });
+    </script>
+  </body>
+</html>

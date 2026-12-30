@@ -1,0 +1,24 @@
+{
+  "name": "dawnpos-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The phone app: a shell that opens the live Dawn POS app. Separate from the web app; nothing here is part of its build.",
+  "scripts": {
+    "sync": "cap sync",
+    "icons": "node assets/make-icons.mjs assets && capacitor-assets generate --ios --android",
+    "android": "cap open android",
+    "ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
