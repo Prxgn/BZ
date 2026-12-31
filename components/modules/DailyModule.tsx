@@ -7,6 +7,7 @@ import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { DaySheet } from "./DaySheet";
 import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
+import { cashExpenses } from "@/lib/modules/daySheet";
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
 import { REGISTER_FILLS_DAILY } from "@/lib/register/dailyLink";
@@ -123,6 +124,14 @@ function ExpensePanel({ date, onToast }: { date: string; onToast: (m: string) =>
       date={date}
       onToast={onToast}
       emptyText="No expenses recorded for this day."
+      /* The cash beside the total, as Purchases says it: it is the part the
+         close-out counts as paid out. */
+      headTotal={(rows) => (
+        <>
+          {cashExpenses(rows) > 0 && <span className="head-cash">Cash: {money(cashExpenses(rows))}</span>}
+          {money(rows.reduce((t, r) => t + (Number(r.amount) || 0), 0))}
+        </>
+      )}
       defaults={{ date, tender: "cash" }}
       required={["amount"]}
       fields={[

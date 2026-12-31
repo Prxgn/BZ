@@ -4,7 +4,7 @@ import { requireSession } from "@/lib/auth/require";
 import { refusal } from "@/lib/modules/refusal";
 import { isTooFarAhead } from "@/lib/lottery/dates";
 import { cashPaid } from "@/lib/modules/purchase";
-import { BILLS, COINS, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
+import { BILLS, COINS, cashExpenses, checkDrawer, parseSheetExtras } from "@/lib/modules/daySheet";
 import { departmentsFor, sheetLinesFor } from "@/lib/modules/sheetLines";
 import { STATE_TAX, resolveRates, taxStateOr } from "@/lib/tax/rates";
 import { FUEL_GRADES } from "@/lib/modules/fuel";
@@ -84,7 +84,7 @@ async function openDay(request: Request, storeId: string) {
   const date = new URL(request.url).searchParams.get("date") || "";
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store, cashBought] = await Promise.all([
+  const [lines, entries, sheet, checkDays, books, lottoReports, fuel, departments, store, cashBought, spent] = await Promise.all([
     sheetLinesFor(storeId),
     prisma.daySheetEntry.findMany({ where: { storeId, date } }),
     prisma.daySheet.findUnique({ where: { storeId_date: { storeId, date } } }),
@@ -113,6 +113,8 @@ async function openDay(request: Request, storeId: string) {
     // lottery: it was written down on the purchase, and a second box for it
     // here is a second figure that can disagree with the first.
     prisma.purchase.findMany({ where: { storeId, date }, select: { paidCash: true } }),
+    // And what was paid out of it for expenses, for the same reason.
+    prisma.expense.findMany({ where: { storeId, date }, select: { amount: true, tender: true } }),
   ]);
   // A store nobody picked a tax state for is taxed where its lottery is, and
   // told so, rather than shown a tax line of nothing.
@@ -143,6 +145,7 @@ async function openDay(request: Request, storeId: string) {
     },
     checks: checkDrawer(checkDays, date),
     purchaseCash: cashPaid(cashBought),
+    expenseCash: cashExpenses(spent),
     fuel,
     lottery: {
       instant: lotto?.instant ?? 0,

@@ -83,6 +83,7 @@ import {
 import { lotteryByDate, type RangeReport } from "../lib/modules/lotteryRange";
 import { departmentChange, marginChanged, marginPercent, marginShare, taxBadge, type DepartmentDraft } from "../lib/modules/departmentSetup";
 import {
+  EXPENSE_CASH_FOR_ALL_FROM, cashExpenses, expenseCashFor, expenseCashFrom, expensePayoutLine, withExpenseCashFrom,
   PURCHASE_CASH_FOR_ALL_FROM, isSheetExtra, purchaseCashFor, purchaseCashFrom, purchasePayoutLine, withPurchaseCashFrom,
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
 } from "../lib/modules/daySheet";
@@ -11617,7 +11618,7 @@ section("Daily: purchases paid in cash");
   eq("the screen counts it by the store's start day, against the sheet's own line", /purchaseCash: purchaseCashFor\(extras, date, cashBought, payoutLine\)/.test(sheet) && /const payoutLine = useMemo\(\(\) => purchasePayoutLine\(shown\)\?\.id, \[shown\]\);/.test(sheet), true);
   /* Or a day reads one way on the close-out and another on the month. */
   eq("and the month counts it the very same way", /purchaseCash: purchaseCashFor\(extras, date, cashBoughtByDate\.get\(date\), payoutLine\)/.test(month) && /const payoutLine = purchasePayoutLine\(sheetLines\)\?\.id;/.test(month) && /cashBoughtByDate\.set\(date, cashPaid\(purchases\.filter\(\(p\) => p\.date === date\)\)\)/.test(month), true);
-  eq("the line says where its figure came from, and shows it in the empty box", /bought!\.typed \? `Typed in\. Purchases has \$\{money\(bought!\.amount\)\} paid in cash` : "From Purchases, paid in cash"/.test(sheet) && /placeholder=\{standsIn\(l\) && !bought!\.typed \? bought!\.amount\.toFixed\(2\) : "0\.00"\}/.test(sheet), true);
+  eq("the line says where its figure came from, and shows it in the empty box", /x\.typed \? `Typed in\. \$\{x\.from\} has \$\{money\(x\.amount\)\} paid in cash` : `From \$\{x\.from\}, paid in cash`/.test(sheet) && /placeholder=\{standingIn\(l\)\.some\(\(x\) => !x\.typed\) \? standingIn\(l\)\.reduce\(\(a, x\) => a \+ x\.added, 0\)\.toFixed\(2\) : "0\.00"\}/.test(sheet), true);
   eq("Purchases says on top how much of the day was cash", /const dayCash = useMemo\(\(\) => cashPaid\(rows\), \[rows\]\);/.test(daily) && /\{dayCash > 0 && <span className="head-cash">Cash: \{money\(dayCash\)\}<\/span>\}/.test(daily), true);
   eq("Setup is where the start day is changed or the counting stopped", /onSave\(withPurchaseCashFrom\(extras, boughtDay\)\)/.test(setup) && /onSave\(withPurchaseCashFrom\(extras, null\)\)/.test(setup), true);
 }
@@ -12348,4 +12349,73 @@ section("Lottery: sold out is said on the day it happened");
   eq("the counter asks about the day on screen, not about now", /const out = soldOutBy\(b, selectedDate\);/.test(rows), true);
   eq("so the TO mark and the greyed row follow that day", /<tr key=\{b\.bookNumber\} className=\{out \? "row-soldout" : ""\}>/.test(rows) && /\{out \? \(\s*\/\/ Sold out:/.test(rows), true);
   eq("and nothing in the row goes by the book's status alone", /b\.status === "sold" \?/.test(rows), false);
+}
+
+section("Daily: expenses paid in cash");
+{
+  /* Asked for off an Elistars close-out, which shows "Purchase Cash PO"
+     and "Expense Cash PO" side by side. Purchases already reached the
+     close-out; an expense paid out of the till did not, unless it was
+     typed a second time. */
+  eq("only the expenses paid in cash left the till", cashExpenses([{ amount: 42.5, tender: "cash" }, { amount: 900, tender: "check" }, { amount: 60, tender: "card" }, { amount: 310, tender: "eft" }, { amount: 7.25, tender: "cash" }]), 49.75);
+  eq("and nothing that is not an amount is added", cashExpenses([{ amount: -40, tender: "cash" }, { amount: "abc", tender: "cash" }, { amount: null, tender: "cash" }, { tender: "cash" }, { amount: 5 }, { amount: 0.1, tender: "cash" }, { amount: 0.2, tender: "cash" }]), 0.3);
+
+  const mk = (id: string, section: "SALES" | "MONEY_IN" | "PAYOUT" | "OTHER_INCOME", name: string, active = true) =>
+    ({ id, section, name, active, taxable: false }) as SheetLine & { name: string };
+  const sale = mk("s", "SALES", "Grocery");
+  const cash = mk("c", "MONEY_IN", "Cash");
+  const buy = mk("p", "PAYOUT", "Purchase Payout");
+  const exp = mk("e", "PAYOUT", "Expense Payout");
+  eq("it stands in the sheet's own expense line, whatever the store calls it", [
+    expensePayoutLine([sale, cash, buy, exp])?.id,
+    expensePayoutLine([mk("x", "PAYOUT", "Store expenses")])?.id,
+    expensePayoutLine([mk("x", "SALES", "Expenses"), mk("y", "MONEY_IN", "Expense refund"), buy])?.id,
+    expensePayoutLine([mk("x", "PAYOUT", "Expense Payout", false)])?.id,
+  ], ["e", "x", undefined, undefined]);
+
+  /* $1,000 sold, $773.55 in the drawer, a $184.95 invoice and a $41.50
+     plumber both paid out of the till. */
+  const typed = { s: 1000, c: 773.55 };
+  const both = { purchaseCash: { amount: 184.95, lineId: "p" }, expenseCash: { amount: 41.5, lineId: "e" } };
+  const before = daySheetTotals([sale, cash, buy, exp], typed, { purchaseCash: both.purchaseCash });
+  const after = daySheetTotals([sale, cash, buy, exp], typed, both);
+  eq("without it the day reads short by the expense", [before.paidOut, Math.round(before.gap * 100) / 100, before.expenseCash], [184.95, -41.5, null]);
+  eq("counted, both are on the paid-out side and the day balances", [after.paidOut, after.bySection.PAYOUT, after.balanced, after.expenseCash], [226.45, 226.45, true, { amount: 41.5, added: 41.5, typed: false }]);
+  const keyed = daySheetTotals([sale, cash, buy, exp], { ...typed, e: 41.5 }, both);
+  eq("a figure typed on the expense line is used instead, never both", [keyed.paidOut, keyed.balanced, keyed.expenseCash, keyed.purchaseCash?.added], [226.45, true, { amount: 41.5, added: 0, typed: true }, 184.95]);
+  const differs = daySheetTotals([sale, cash, buy, exp], { ...typed, e: 10 }, both);
+  eq("even where the typed figure differs", [differs.paidOut, differs.expenseCash?.added], [194.95, 0]);
+  const purchaseTyped = daySheetTotals([sale, cash, buy, exp], { ...typed, p: 184.95 }, both);
+  eq("a figure on the purchase line does not switch the expenses off", [purchaseTyped.paidOut, purchaseTyped.expenseCash?.added, purchaseTyped.purchaseCash?.added], [226.45, 41.5, 0]);
+  const noLine = daySheetTotals([sale, cash, buy], typed, { ...both, expenseCash: { amount: 41.5 } });
+  eq("a sheet with no expense line still paid it out", [noLine.paidOut, noLine.expenseCash], [226.45, { amount: 41.5, added: 41.5, typed: false }]);
+  const one = mk("b", "PAYOUT", "Purchases & expenses");
+  const shared = { purchaseCash: { amount: 184.95, lineId: "b" }, expenseCash: { amount: 41.5, lineId: "b" } };
+  eq("a store with one line for the two has both stand in it", [expensePayoutLine([one])?.id, daySheetTotals([sale, cash, one], typed, shared).paidOut], ["b", 226.45]);
+  eq("and a figure typed there stands for both", [daySheetTotals([sale, cash, one], { ...typed, b: 200 }, shared).paidOut], [200]);
+  eq("a day that does not count them has nothing to say", [daySheetTotals([sale, cash, buy, exp], typed).expenseCash, daySheetTotals([sale, cash, buy, exp], typed, { expenseCash: null }).paidOut], [null, 0]);
+
+  eq("it is counted from a fixed day for a store that has said nothing", [expenseCashFrom([]), expenseCashFrom(["safe", "tax:2026-12-01", "buy:2026-12-20"])], [EXPENSE_CASH_FOR_ALL_FROM, EXPENSE_CASH_FOR_ALL_FROM]);
+  eq("so a day closed before it is left exactly as it was", [expenseCashFor([], "2026-12-30", 41.5, "e"), expenseCashFor([], EXPENSE_CASH_FOR_ALL_FROM, 41.5, "e")], [null, { amount: 41.5, lineId: "e" }]);
+  eq("that day is its own, not the day purchases began", [EXPENSE_CASH_FOR_ALL_FROM, EXPENSE_CASH_FOR_ALL_FROM > PURCHASE_CASH_FOR_ALL_FROM, expenseCashFor(["buy:2026-12-01"], "2026-12-29", 41.5, "e")], ["2026-12-31", true, null]);
+  eq("a store can say an earlier day, or never", [expenseCashFrom(["exp:2026-12-20"]), expenseCashFor(["exp:2026-12-20"], "2026-12-22", 50), expenseCashFrom(["exp:off"]), expenseCashFor(["exp:off"], "2027-03-01", 50, "e")], ["2026-12-20", { amount: 50 }, null, null]);
+  eq("saying so replaces what was said before and leaves the rest", [withExpenseCashFrom(["safe", "exp:2026-12-20", "buy:off"], "2027-01-05"), withExpenseCashFrom(["safe"], null)], [["safe", "buy:off", "exp:2027-01-05"], ["safe", "exp:off"]]);
+  eq("off is written down, or the fixed day would count the store again", expenseCashFrom(withExpenseCashFrom([], null)), null);
+  eq("the choice is one the store's settings will keep", [isSheetExtra("exp:2026-12-20"), isSheetExtra("exp:off"), isSheetExtra("exp:soon"), isSheetExtra("exp:")], [true, true, false, false]);
+  eq("no cash expenses counts as nothing, not as a refusal", [expenseCashFor(["exp:2026-12-20"], "2026-12-22", undefined), expenseCashFor(["exp:2026-12-20"], "2026-12-22", -5)], [{ amount: 0 }, { amount: 0 }]);
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const route = read("app/api/daysheet/route.ts");
+  const month = read("app/api/reports/summary/route.ts");
+  const sheet = read("components/modules/DaySheet.tsx");
+  const daily = read("components/modules/DailyModule.tsx");
+  const setup = read("components/modules/DepartmentsPanel.tsx");
+  eq("the close-out reads this store's expenses for this day", /prisma\.expense\.findMany\(\{ where: \{ storeId, date \}, select: \{ amount: true, tender: true \} \}\)/.test(route) && /expenseCash: cashExpenses\(spent\)/.test(route), true);
+  eq("the screen counts it by the store's start day, against the sheet's own line", /expenseCash: expenseCashFor\(extras, date, cashSpent, expenseLine\)/.test(sheet) && /const expenseLine = useMemo\(\(\) => expensePayoutLine\(shown\)\?\.id, \[shown\]\);/.test(sheet) && (sheet.match(/setCashSpent\(Number\(body\.expenseCash\) \|\| 0\);/g) ?? []).length === 2, true);
+  eq("and the month counts it the very same way", /expenseCash: expenseCashFor\(extras, date, cashSpentByDate\.get\(date\), expenseLine\)/.test(month) && /const expenseLine = expensePayoutLine\(sheetLines\)\?\.id;/.test(month) && /cashSpentByDate\.set\(date, cashExpenses\(expenses\.filter\(\(e\) => e\.date === date\)\)\)/.test(month), true);
+  eq("the paid-out group is told of both, each against its own line", /\.\.\.\(t\.purchaseCash \? \[\{ \.\.\.t\.purchaseCash, from: "Purchases", lineId: payoutLine \}\] : \[\]\),\s*\.\.\.\(t\.expenseCash \? \[\{ \.\.\.t\.expenseCash, from: "Expenses", lineId: expenseLine \}\] : \[\]\),/.test(sheet), true);
+  eq("a sheet with no line for it shows the figure on a row of its own", /\.filter\(\(x\) => !x\.lineId && x\.amount > 0\)\s*\.map\(\(x\) => \(\s*<div className="field-row readonly" key=\{x\.from\}>/.test(sheet), true);
+  eq("Expenses says on top how much of the day was cash", /\{cashExpenses\(rows\) > 0 && <span className="head-cash">Cash: \{money\(cashExpenses\(rows\)\)\}<\/span>\}/.test(daily), true);
+  eq("Setup is where the start day is changed or the counting stopped", /onSave\(withExpenseCashFrom\(extras, spentDay\)\)/.test(setup) && /onSave\(withExpenseCashFrom\(extras, null\)\)/.test(setup), true);
 }

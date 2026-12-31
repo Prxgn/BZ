@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { lotteryByDate } from "@/lib/modules/lotteryRange";
-import { billTotal, checkDrawer, coinTotal, daySheetTotals, fuelSaleTotal, lotteryCountedHere, ownTaxLine, parseSheetExtras, purchaseCashFor, purchasePayoutLine, taxSetupFor } from "@/lib/modules/daySheet";
+import { billTotal, cashExpenses, checkDrawer, coinTotal, daySheetTotals, expenseCashFor, expensePayoutLine, fuelSaleTotal, lotteryCountedHere, ownTaxLine, parseSheetExtras, purchaseCashFor, purchasePayoutLine, taxSetupFor } from "@/lib/modules/daySheet";
 import { cashPaid } from "@/lib/modules/purchase";
 import { sheetLinesFor } from "@/lib/modules/sheetLines";
 import { resolveRates, taxStateOr } from "@/lib/tax/rates";
@@ -120,10 +120,15 @@ export async function GET(request: Request) {
   const cashBoughtByDate = new Map<string, number>();
   for (const date of new Set(purchases.map((p) => p.date))) cashBoughtByDate.set(date, cashPaid(purchases.filter((p) => p.date === date)));
   const payoutLine = purchasePayoutLine(sheetLines)?.id;
+  // And cash paid for expenses, the same way.
+  const cashSpentByDate = new Map<string, number>();
+  for (const date of new Set(expenses.map((e) => e.date))) cashSpentByDate.set(date, cashExpenses(expenses.filter((e) => e.date === date)));
+  const expenseLine = expensePayoutLine(sheetLines)?.id;
   const sheetTotals = (date: string, amounts: Record<string, number>) =>
     daySheetTotals(sheetLines, amounts, {
       salesTax: taxSetupFor(extras, date, rates, store.taxIncludedInSales, sheetMetaByDate.get(date)?.salesTaxOverride, ownLine),
       purchaseCash: purchaseCashFor(extras, date, cashBoughtByDate.get(date), payoutLine),
+      expenseCash: expenseCashFor(extras, date, cashSpentByDate.get(date), expenseLine),
     });
   const sheetByDate = new Map(
     [...amountsByDate.entries()].map(([date, amounts]) => [

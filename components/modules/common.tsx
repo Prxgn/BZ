@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { money, todayStr } from "@/lib/lottery/logic";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 
@@ -196,6 +196,7 @@ export function CrudPanel({
   also,
   date,
   refreshKey,
+  headTotal,
 }: {
   title: string;
   endpoint: string;
@@ -216,6 +217,8 @@ export function CrudPanel({
      — the price book's scan box, for instance — left the table showing
      nothing while the tile above it counted one. */
   refreshKey?: number;
+  /** What the list comes to, said in its heading. */
+  headTotal?: (rows: Row[]) => ReactNode;
 }) {
   const { rows, loading, remove, reload } = useCollection(endpoint, onToast);
   useEffect(() => {
@@ -241,6 +244,7 @@ export function CrudPanel({
       <div className="card-head">
         <h3>{title}</h3>
         <span className="count-pill">{rows.length}</span>
+        {headTotal && <span className="head-total">{headTotal(rows)}</span>}
       </div>
 
       <div className="card-body tight">

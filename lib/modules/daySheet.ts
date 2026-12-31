@@ -74,6 +74,8 @@ export interface SheetTotals {
   /** Purchases paid in cash on this day, and how much of it this sheet
       counted. Null where the store does not count it on this day. */
   purchaseCash: SheetPurchaseCash | null;
+  /** Expenses paid in cash on this day, counted the same way. */
+  expenseCash: SheetPurchaseCash | null;
   cameIn: number;
   wentOut: number;
   /** Positive when more is accounted for than the day took. */
@@ -150,6 +152,8 @@ export interface SheetExtras {
   salesTax?: SheetTaxSetup | null;
   /** Purchases paid out of the drawer, on a day this store counts them. */
   purchaseCash?: SheetPurchaseCashSetup | null;
+  /** Expenses paid out of the drawer, on a day this store counts them. */
+  expenseCash?: SheetPurchaseCashSetup | null;
 }
 
 /* ---------------------------------------------------------
@@ -229,6 +233,64 @@ export function purchaseCashFor(
 }
 
 /* ---------------------------------------------------------
+   Expenses paid in cash.
+
+   The other half of the same thing. An expense written down under Daily ›
+   Expenses as paid in cash came out of the till exactly as a vendor's
+   invoice did, and it reached the close-out only if somebody typed it a
+   second time on the Expense Payout line. It is counted the way a cash
+   purchase is, rule for rule: on the sheet's own line where it has one, a
+   typed figure wins, cash only, and from a fixed day so that a day already
+   closed does not move.
+
+   A day of its own rather than the purchases' day: stores have been
+   closing days since that one with their cash expenses typed by hand or
+   not at all, and those days stay as they were closed.
+--------------------------------------------------------- */
+
+/** The line a store keys its cash expenses on, if its sheet has one. */
+export function expensePayoutLine<T extends { id: string; section: DaySheetSection; name: string; active: boolean }>(lines: readonly T[]): T | undefined {
+  return lines.find((l) => l.active && l.section === "PAYOUT" && /expens/i.test(l.name));
+}
+
+/** The day cash expenses began to be counted for every store. */
+export const EXPENSE_CASH_FOR_ALL_FROM = "2026-12-31";
+
+/** The day a store's cash expenses are counted from, or null if never. */
+export function expenseCashFrom(extras: string[]): string | null {
+  const said = extras.find((x) => x.startsWith("exp:"))?.slice(4);
+  if (said === "off") return null;
+  return said ?? EXPENSE_CASH_FOR_ALL_FROM;
+}
+
+/** The list with cash expenses counted from a day, or switched off. */
+export function withExpenseCashFrom(extras: string[], from: string | null): string[] {
+  return [...extras.filter((x) => !x.startsWith("exp:")), `exp:${from ?? "off"}`];
+}
+
+/** How a day's cash expenses are counted, or null if they are not. */
+export function expenseCashFor(
+  extras: string[],
+  date: string,
+  amount: number | null | undefined,
+  lineId?: string
+): SheetPurchaseCashSetup | null {
+  const from = expenseCashFrom(extras);
+  return from && date >= from ? { amount: Number(amount) > 0 ? Number(amount) : 0, ...(lineId ? { lineId } : {}) } : null;
+}
+
+/**
+ * What a day's expenses took out of the till.
+ *
+ * Cash only, for the reason `cashPaid` is: a check, a card or an EFT is the
+ * bank's business and never left this drawer.
+ */
+export function cashExpenses(expenses: readonly { [field: string]: unknown }[]): number {
+  const total = expenses.reduce<number>((t, e) => t + (e.tender === "cash" && Number(e.amount) > 0 ? Number(e.amount) : 0), 0);
+  return Math.round(total * 100) / 100;
+}
+
+/* ---------------------------------------------------------
    Sales tax on the close-out.
 
    Department sales are read off the register before tax, and the cash and
@@ -293,7 +355,7 @@ export function parseSheetExtras(raw: string | null | undefined): string[] {
 export function isSheetExtra(x: unknown): x is string {
   return (
     x === "safe" || x === "change" || x === LOTTERY_ELSEWHERE ||
-    (typeof x === "string" && /^(tax|buy):(\d{4}-\d{2}-\d{2}|off)$/.test(x))
+    (typeof x === "string" && /^(tax|buy|exp):(\d{4}-\d{2}-\d{2}|off)$/.test(x))
   );
 }
 
@@ -481,15 +543,19 @@ export function daySheetTotals(
 
   // A typed figure on the store's own line is the one that counts; the
   // purchases stand in only where that line was left alone.
-  let purchaseCash: SheetPurchaseCash | null = null;
-  if (extras.purchaseCash) {
-    const { amount, lineId } = extras.purchaseCash;
+  // Purchases and expenses alike. Where a store keeps both on one line, a
+  // figure typed there stands for both.
+  const standIn = (setup: SheetPurchaseCashSetup | null | undefined): SheetPurchaseCash | null => {
+    if (!setup) return null;
+    const { amount, lineId } = setup;
     const own = lineId ? shown.find((l) => l.id === lineId) : undefined;
     const typed = Boolean(own) && (amounts[own!.id] || 0) !== 0;
     const added = typed ? 0 : amount;
-    purchaseCash = { amount, added, typed };
     bySection.PAYOUT += added;
-  }
+    return { amount, added, typed };
+  };
+  const purchaseCash = standIn(extras.purchaseCash);
+  const expenseCash = standIn(extras.expenseCash);
   const paidOut = bySection.PAYOUT;
   const wentOut = accountedFor + paidOut;
   const gap = wentOut - cameIn;
@@ -508,6 +574,7 @@ export function daySheetTotals(
     accountedFor,
     paidOut,
     purchaseCash,
+    expenseCash,
     cameIn,
     wentOut,
     gap,

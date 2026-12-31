@@ -425,6 +425,26 @@ offers the store's **jobbers** first (`deliveredByChoices` in
 files it against the vendor of the same name, found if there is one and
 made if not. No column and no migration.
 
+## Cash paid out, on the close-out
+
+Daily's paid-out side counts two things nobody types there: purchases
+paid in cash (`cashPaid`) and expenses paid in cash (`cashExpenses`). Each
+was written down once already, on the purchase or the expense, and a
+second box for it is a second figure that can disagree. **Cash only** — a
+check, a card or an EFT never left the drawer.
+
+Both follow one rule in `daySheetTotals` (`lib/modules/daySheet.ts`): the
+figure stands in the sheet's own line where it has one
+(`purchasePayoutLine`, `expensePayoutLine`, matched by name under Paid
+out), a figure typed on that line is used instead and never as well, and a
+sheet with no such line shows it on a row of its own. Each is counted
+from a fixed day (`PURCHASE_CASH_FOR_ALL_FROM`,
+`EXPENSE_CASH_FOR_ALL_FROM`) so a day already closed does not move; a
+store changes its day or stops the counting in Setup › Departments
+(`buy:` and `exp:` in `sheetExtras`). The month report builds the same
+setup from the same functions, or a day would read one way on the
+close-out and another on the month.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

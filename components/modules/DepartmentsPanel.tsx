@@ -5,7 +5,9 @@ import {
   lotteryCountedHere,
   ownTaxLine,
   parseSheetExtras,
+  expenseCashFrom,
   purchaseCashFrom,
+  withExpenseCashFrom,
   taxCountedFrom,
   withLotteryCounted,
   withPurchaseCashFrom,
@@ -273,6 +275,8 @@ function SheetOptions({ extras, ownLine, onSave }: { extras: string[]; ownLine?:
   const [day, setDay] = useState(from ?? todayStr());
   const boughtFrom = purchaseCashFrom(extras);
   const [boughtDay, setBoughtDay] = useState(boughtFrom ?? todayStr());
+  const spentFrom = expenseCashFrom(extras);
+  const [spentDay, setSpentDay] = useState(spentFrom ?? todayStr());
   const lotteryHere = lotteryCountedHere(extras);
 
   return (
@@ -329,6 +333,25 @@ function SheetOptions({ extras, ownLine, onSave }: { extras: string[]; ownLine?:
             </button>
             {boughtFrom && (
               <button className="btn btn-sm btn-ghost" onClick={() => onSave(withPurchaseCashFrom(extras, null))}>
+                Stop counting
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="ds-option">
+          <strong>Expenses paid in cash</strong>
+          <p className="ds-lead">
+            {spentFrom ? `Counted as paid out on Daily from ${dayLabel(spentFrom)} on.` : "Not counted on Daily."} Cash only, from Daily › Expenses. A
+            figure typed on the Expense Payout line is used instead.
+          </p>
+          <div className="ds-taxrow">
+            <input type="date" value={spentDay} aria-label="Count cash expenses from this day" onChange={(e) => setSpentDay(e.target.value)} />
+            <button className="btn btn-sm btn-gold" disabled={!spentDay || spentDay === spentFrom} onClick={() => onSave(withExpenseCashFrom(extras, spentDay))}>
+              {spentFrom ? "Change the start day" : "Count from this day"}
+            </button>
+            {spentFrom && (
+              <button className="btn btn-sm btn-ghost" onClick={() => onSave(withExpenseCashFrom(extras, null))}>
                 Stop counting
               </button>
             )}
