@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
-import { TANK_GRADES } from "@/lib/modules/fuel";
+import { TANK_GRADES, boxOr, tankFacts, uncounted, type TankFacts } from "@/lib/modules/fuel";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
 import { PriceSearch } from "./PriceSearch";
@@ -244,16 +244,48 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const { rows: tanks } = useCollection("/api/setup/tanks", onToast);
   const { rows, remove, reload } = useCollection(`/api/fuel/readings?date=${date}`, onToast);
 
+  /* What each tank held at its last reading, and what the tanker left on
+     this day. Kept with the day it was asked for, so one day's figures are
+     never read as another's while the next answer is on its way. */
+  const [known, setKnown] = useState<{ date: string; facts: Record<string, TankFacts> } | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch(`/api/fuel/day?date=${date}`, { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { tanks?: { tankId: string; grade: string; carried?: number | null }[]; delivered?: Record<string, number> } | null) => {
+        const list = d?.tanks ?? [];
+        /* No answer is not a reason to stop readings being taken: the form
+           then works as it always did, from what is typed. */
+        setKnown({
+          date,
+          facts: tankFacts(list.map((t) => ({ id: t.tankId, grade: t.grade })), Object.fromEntries(list.map((t) => [t.tankId, t.carried])), d?.delivered ?? {}),
+        });
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setKnown({ date, facts: {} });
+      });
+    return () => ac.abort();
+  }, [date]);
+  const ready = known?.date === date;
+  const facts = ready ? known.facts : {};
+
   /* It files itself once the tank has been read. Without that figure there
-     is no variance, only a tank that looks empty. */
+     is no variance, only a tank that looks empty. It also waits for the
+     tank's last reading to be looked up: filed a moment early, an opening
+     left for the books to fill would go in as zero. */
   const rec = useRecordForm<Record<string, string>>({
     form: "tank-reading",
     endpoint: "/api/fuel/readings",
     date,
     empty: () => ({}),
     isBlank: (v) => Object.values(v).every((x) => !x),
-    missing: (v) => (!v.tankId ? "a tank picked" : !v.actualGallons ? "the actual gallons" : null),
-    toBody: (v) => ({ ...v, date }),
+    missing: (v) => (!v.tankId ? "a tank picked" : !v.actualGallons ? "the actual gallons" : !ready ? "the tank's last reading" : null),
+    toBody: (v) => ({
+      ...v,
+      openGallons: boxOr(v.openGallons, facts[v.tankId]?.carried),
+      deliveredGallons: boxOr(v.deliveredGallons, facts[v.tankId]?.delivered),
+      date,
+    }),
     onFiled: () => void reload(),
     onToast,
   });
@@ -261,7 +293,15 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const set = (k: string, v: string) => rec.setValue((f) => ({ ...f, [k]: v }));
 
   const n = (k: string) => Number(form[k]) || 0;
-  const book = n("openGallons") + n("deliveredGallons") - n("soldGallons");
+  const mine: TankFacts | undefined = facts[form.tankId];
+  /* What an empty box counts as, and so what it shows greyed. */
+  const fromBooks: Record<string, number | null | undefined> = { openGallons: mine?.carried, deliveredGallons: mine?.delivered };
+  const empty = (k: string) => (form[k] ?? "").trim() === "";
+  const said = [
+    mine?.carried != null && empty("openGallons") ? `Opening starts at ${mine.carried.toLocaleString()}, where the last reading left this tank.` : "",
+    mine?.delivered != null && empty("deliveredGallons") ? `Delivered starts at ${mine.delivered.toLocaleString()}, from the delivery recorded this day.` : "",
+  ].filter(Boolean);
+  const book = boxOr(form.openGallons, mine?.carried) + boxOr(form.deliveredGallons, mine?.delivered) - n("soldGallons");
   const variance = n("actualGallons") - book;
   const totalVariance = useMemo(() => rows.reduce((s, r) => s + Number(r.variance), 0), [rows]);
 
@@ -359,7 +399,16 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                               {t ? `${t.tankNumber} ${t.grade}` : "—"}
                             </td>
                             <td>{Number(r.openGallons).toLocaleString()}</td>
-                            <td>{Number(r.deliveredGallons).toLocaleString()}</td>
+                            <td>
+                              {Number(r.deliveredGallons).toLocaleString()}
+                              {/* Said, not written in: only whoever stuck the tank
+                                  knows if the stick went in before the hose. */}
+                              {uncounted({ deliveredGallons: Number(r.deliveredGallons) }, facts[String(r.tankId)]) > 0 && (
+                                <span className="badge-80" title="A delivery was recorded on this day and is not in this reading. Use Edit to add it under Delivered.">
+                                  +{uncounted({ deliveredGallons: Number(r.deliveredGallons) }, facts[String(r.tankId)]).toLocaleString()} not counted
+                                </span>
+                              )}
+                            </td>
                             <td>{Number(r.soldGallons).toLocaleString()}</td>
                             <td>{bookG.toLocaleString()}</td>
                             <td>{Number(r.actualGallons).toLocaleString()}</td>
@@ -413,19 +462,25 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
                     type="number"
                     step="0.001"
                     value={form[k] ?? ""}
-                    placeholder="0"
+                    placeholder={fromBooks[k] != null ? String(fromBooks[k]) : "0"}
                     onChange={(e) => set(k, e.target.value)}
                   />
                 </div>
               ))}
+              {/* In words as well as greyed in the box: a figure the screen
+                  supplied has to be seen to be one, or nobody checks it. */}
+              {said.length > 0 && <p className="helper-inline">{said.join(" ")} Type in a box to say otherwise.</p>}
 
               <div className="subtotal-row">
                 <span>Book gallons</span>
                 <span className="val">{book.toLocaleString(undefined, { maximumFractionDigits: 1 })}</span>
               </div>
+              {/* Nothing to compare until the tank has been stuck. With the
+                  opening now filled in, a blank stick read as the whole tank
+                  short. */}
               <div className="subtotal-row">
-                <span>{variance < 0 ? "Short" : "Over"}</span>
-                <span className="val">{Math.abs(variance).toFixed(1)}</span>
+                <span>{empty("actualGallons") ? "Over / short" : variance < 0 ? "Short" : "Over"}</span>
+                <span className="val">{empty("actualGallons") ? "—" : Math.abs(variance).toFixed(1)}</span>
               </div>
 
               <RecordBar rec={rec} what="reading" />

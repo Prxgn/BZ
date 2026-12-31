@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
+import { gallonsIn, readingEnd } from "@/lib/modules/fuel";
 
 /**
  * One day on the forecourt, gathered in one call.
@@ -50,24 +51,50 @@ export async function GET(request: Request) {
 
   const byTank = new Map(readings.map((r) => [r.tankId, r]));
 
+  /* What each tank held at its last reading before this day, and what the
+     tanker left on it. Both are on file already; without them every day
+     started from an empty tank and a delivery had to be typed twice. One
+     question a tank rather than one for the lot: a tank last read a month
+     ago must not fall off the end of a list the busy tanks filled. */
+  const [earlier, deliveries] = await Promise.all([
+    Promise.all(
+      tanks.map((t) =>
+        prisma.tankReading.findFirst({
+          where: { storeId: session.storeId, tankId: t.id, date: { lt: date } },
+          orderBy: { date: "desc" },
+          select: { openGallons: true, deliveredGallons: true, soldGallons: true, actualGallons: true },
+        })
+      )
+    ),
+    prisma.fuelPurchase.findMany({
+      where: { storeId: session.storeId, date },
+      select: { lines: { select: { grade: true, grossGallons: true, netGallons: true, amount: true, taxFreight: true } } },
+    }),
+  ]);
+
   return NextResponse.json({
     date,
     // One row per tank, with the day's reading folded in — zeroed where
     // nobody has read it, and flagged so the screen can say which it is.
-    tanks: tanks.map((t) => {
+    tanks: tanks.map((t, i) => {
       const r = byTank.get(t.id);
+      const before = earlier[i];
       return {
         tankId: t.id,
         tankNumber: t.tankNumber,
         grade: t.grade,
         capacity: t.capacity,
         read: Boolean(r),
+        // Null when it has never been read: unknown, which is not empty.
+        carried: before ? readingEnd(before) : null,
         openGallons: r?.openGallons ?? 0,
         deliveredGallons: r?.deliveredGallons ?? 0,
         soldGallons: r?.soldGallons ?? 0,
         actualGallons: r?.actualGallons ?? 0,
       };
     }),
+    // Gallons the day's deliveries put in the ground, by grade.
+    delivered: gallonsIn(deliveries),
     // What went through the pump, by grade, for the price per gallon.
     pump: pump.map((p) => ({ grade: p.grade, gallons: p.gallons, amount: p.amount })),
   });

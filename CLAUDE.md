@@ -397,6 +397,34 @@ here. Do not tidy them away until the owner says the new screen has
 settled; then the switch, the list, the old screen and the package go
 together.
 
+## Fuel
+
+A tank reading (`Fuel`) is somebody's count: opening, delivered, sold and
+the stick. The first two are already on file — the tank's last reading
+and the day's deliveries under Daily — so a box left empty counts as what
+the books say (`boxOr` in `lib/modules/fuel.ts`), shown greyed in the box
+and said in words under it. Anything typed, a zero included, is the
+person's. The figure is **not** copied into the form: worked out from the
+empty box each time, it is always the one for the tank and the day on
+screen, and a draft kept for a week holds only what was typed.
+`/api/fuel/day` returns the pieces (`carried` per tank, `delivered` per
+grade) and the arithmetic stays in `lib/modules/fuel.ts`, pure.
+
+A tank is carried at what it *ended* on (`readingEnd`: the stick, or the
+book figure when nobody stuck it). A delivery goes in at **gross** gallons
+— the fuel as it lies, which is what a stick measures — and is handed to a
+tank only when it is the one tank of its grade (`tankFacts`): a bill of
+lading never says which tank the hose went into. A reading on file is
+never rewritten from the books; a delivery it left out is *said* beside it
+(`uncounted`), because only whoever stuck the tank knows if the stick went
+in before the hose.
+
+A delivery is filed against a `Vendor` — that is its column — but the form
+offers the store's **jobbers** first (`deliveredByChoices` in
+`lib/modules/vendors.ts`). Picking one sends `jobber:<id>`; the route
+files it against the vendor of the same name, found if there is one and
+made if not. No column and no migration.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

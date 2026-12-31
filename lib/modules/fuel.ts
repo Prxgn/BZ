@@ -276,6 +276,124 @@ export function gradeDay(
   };
 }
 
+/**
+ * ---------------------------------------------------------
+ * WHAT A TANK IS KNOWN TO HOLD BEFORE ANYBODY READS IT
+ * ---------------------------------------------------------
+ *
+ * A reading used to start from nothing every morning: opening gallons were
+ * typed again from yesterday's sheet, and a delivery recorded under Daily
+ * was typed a second time as "delivered". Left blank, both counted as zero,
+ * and a tank that opened at "zero" and sticks at 5,740 reads 5,740 gallons
+ * over — a figure that looks like an alarm and means nobody typed a box.
+ * Both are already on file, so the screen starts from them.
+ */
+
+interface ReadingGallons {
+  openGallons: number;
+  deliveredGallons: number;
+  soldGallons: number;
+  actualGallons: number;
+}
+
+/**
+ * What a tank held when its reading was done.
+ *
+ * The stick when somebody used one, the book figure when nobody did — the
+ * same rule `gradeDay` reads an end by, so the next day opens on the number
+ * the day before closed on, whichever kind it was.
+ */
+export function readingEnd(r: ReadingGallons): number {
+  const actual = Number(r.actualGallons) || 0;
+  if (actual > 0) return actual;
+  return round3((Number(r.openGallons) || 0) + (Number(r.deliveredGallons) || 0) - (Number(r.soldGallons) || 0));
+}
+
+/**
+ * Gallons a day's deliveries put in the ground, by grade.
+ *
+ * GROSS where the bill gave one: that is what came off the truck, and a
+ * stick measures the fuel as it lies, not corrected to 60 degrees. Net only
+ * when gross was never keyed — a delivery files itself on net alone — since
+ * a figure a few gallons out is better than a tank that took no fuel.
+ */
+export function gallonsIn(deliveries: readonly { lines: readonly DeliveryLine[] }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const d of deliveries) {
+    for (const l of d.lines) {
+      const g = (Number(l.grossGallons) || 0) > 0 ? Number(l.grossGallons) : Number(l.netGallons) || 0;
+      if (g > 0) out[l.grade] = round3((out[l.grade] ?? 0) + g);
+    }
+  }
+  return out;
+}
+
+export interface TankFacts {
+  /** What it held at its last reading before this day. Null when it has
+      never been read: nothing is known, which is not the same as empty. */
+  carried: number | null;
+  /** What came in on this day, when that can be said of this tank. */
+  delivered: number | null;
+}
+
+/**
+ * The two figures, tank by tank.
+ *
+ * A bill of lading prices a grade and never says which tank the hose went
+ * into. So a delivery is handed to a tank only when it is the one tank of
+ * its grade; with two tanks of regular the split is the driver's, and
+ * giving the whole load to each would count it twice.
+ */
+export function tankFacts(
+  tanks: readonly { id: string; grade: string }[],
+  carried: Record<string, number | null | undefined>,
+  inByGrade: Record<string, number>
+): Record<string, TankFacts> {
+  const out: Record<string, TankFacts> = {};
+  for (const t of tanks) {
+    const alone = tanks.filter((x) => x.grade === t.grade).length === 1;
+    const came = inByGrade[t.grade] ?? 0;
+    out[t.id] = { carried: carried[t.id] ?? null, delivered: alone && came > 0 ? came : null };
+  }
+  return out;
+}
+
+/** A tank on a day nobody has read it yet: it still holds what it held,
+    plus whatever the tanker left. Read tanks are returned as they were —
+    a reading is somebody's count and is never rewritten from the books. */
+export function standingTank<T extends TankDay & { read: boolean }>(t: T, facts: TankFacts | undefined): T {
+  if (t.read || !facts) return t;
+  return { ...t, openGallons: facts.carried ?? 0, deliveredGallons: facts.delivered ?? 0, soldGallons: 0, actualGallons: 0 };
+}
+
+/**
+ * What a box on a reading counts as.
+ *
+ * Left empty it says what the books say; anything typed in it, a zero
+ * included, is the person's and is never replaced. The figure is NOT copied
+ * into the form: a copy outlives the tank and the day it was looked up for
+ * — pick the other tank, or fix the date, and yesterday's opening would
+ * follow along and be filed. Worked out from the empty box each time, it is
+ * always the one for the tank and the day on the screen.
+ */
+export function boxOr(typed: string | null | undefined, known: number | null | undefined): number {
+  if (typed !== null && typed !== undefined && String(typed).trim() !== "") return Number(typed) || 0;
+  return Number(known) || 0;
+}
+
+/**
+ * Gallons that came in on a reading's day and are not in it.
+ *
+ * A reading taken before the tanker came, or before the bill was keyed, has
+ * nothing under delivered, and reads that many gallons over. It is said
+ * beside the reading rather than written into it: only the person who stuck
+ * the tank knows whether the stick went in before the hose or after.
+ */
+export function uncounted(r: { deliveredGallons: number }, facts: TankFacts | undefined): number {
+  const came = facts?.delivered ?? 0;
+  return came > 0 && (Number(r.deliveredGallons) || 0) === 0 ? came : 0;
+}
+
 /** Gallons are read to three places; two would lose a tenth of a cent. */
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;

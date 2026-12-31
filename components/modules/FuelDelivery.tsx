@@ -11,10 +11,13 @@ import {
   gradeName,
   lastCostPerGallon,
   paymentGap,
+  standingTank,
+  tankFacts,
   type DeliveryLine,
   type GradeDay,
   type TankDay,
 } from "@/lib/modules/fuel";
+import { deliveredByChoices, pickedFor } from "@/lib/modules/vendors";
 
 interface Line extends DeliveryLine {
   id?: string;
@@ -70,10 +73,17 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
   const [rows, setRows] = useState<Delivery[]>([]);
   const [history, setHistory] = useState<Delivery[]>([]);
   const [tanks, setTanks] = useState<Tank[]>([]);
-  const [day, setDay] = useState<{ tanks: (TankDay & { tankNumber: number; read: boolean })[]; pump: { grade: string; gallons: number; amount: number }[] } | null>(null);
+  const [day, setDay] = useState<{
+    tanks: (TankDay & { tankId: string; tankNumber: number; read: boolean; carried?: number | null })[];
+    delivered?: Record<string, number>;
+    pump: { grade: string; gallons: number; amount: number }[];
+  } | null>(null);
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const { rows: vendors } = useCollection("/api/setup/vendors", onToast);
+  /* The people who actually deliver fuel. The form used to offer only the
+     vendors, which is the grocery suppliers. */
+  const { rows: jobbers } = useCollection("/api/setup/jobbers", onToast);
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -131,12 +141,23 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
      readings say what was in them, the day sheet says what went through
      the pump, and the deliveries say what the last gallon cost. What was
      missing was the one place they sit next to each other. */
+  /* A tank nobody has read today still holds what it held, plus what the
+     tanker left: it used to be drawn as empty with nothing delivered, on
+     the very day a delivery was recorded on this screen. */
+  const facts = day
+    ? tankFacts(
+        day.tanks.map((t) => ({ id: t.tankId, grade: t.grade })),
+        Object.fromEntries(day.tanks.map((t) => [t.tankId, t.carried])),
+        day.delivered ?? {}
+      )
+    : {};
+  const standing = day ? day.tanks.map((t) => standingTank(t, facts[t.tankId])) : [];
   const strip: GradeDay[] = day
     ? TANK_GRADES.map(([grade]) => grade)
-        .filter((grade) => day.tanks.some((t) => t.grade === grade))
+        .filter((grade) => standing.some((t) => t.grade === grade))
         .map((grade) => {
           const p = day.pump.find((x) => x.grade === grade);
-          return gradeDay(grade, day.tanks, p ? p.amount : null, costByGrade.get(grade)?.perGallon ?? null);
+          return gradeDay(grade, standing, p ? p.amount : null, costByGrade.get(grade)?.perGallon ?? null);
         })
     : [];
 
@@ -211,6 +232,7 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
         <DeliveryForm
           date={date}
           vendors={vendors}
+          jobbers={jobbers}
           onToast={onToast}
           onDone={() => {
             setEditing(null);
@@ -232,6 +254,7 @@ export function FuelDeliveryPanel({ date, onToast }: { date: string; onToast: (m
             key={d.id}
             date={date}
             vendors={vendors}
+            jobbers={jobbers}
             existing={d}
             onToast={onToast}
             onDone={() => {
@@ -388,12 +411,14 @@ function deliveryForm(d?: Delivery): DeliveryFormValue {
 function DeliveryForm({
   date,
   vendors,
+  jobbers,
   existing,
   onToast,
   onDone,
 }: {
   date: string;
   vendors: Row[];
+  jobbers: Row[];
   existing?: Delivery;
   onToast: (m: string) => void;
   onDone: () => void;
@@ -425,6 +450,7 @@ function DeliveryForm({
 
   const t = deliveryTotals(lines);
   const gap = paymentAmount ? paymentGap(t.total, paymentAmount) : 0;
+  const who = deliveredByChoices(jobbers, vendors);
 
   const edit = (grade: string, key: keyof DeliveryLine, v: number) =>
     rec.setValue((f) => ({ ...f, lines: f.lines.map((l) => (l.grade === grade ? { ...l, [key]: v } : l)) }));
@@ -433,13 +459,34 @@ function DeliveryForm({
     <div className="bol bol-edit">
       <div className="bol-head">
         <div className="bol-ident">
-          <select value={vendorId} onChange={(e) => set({ vendorId: e.target.value })} aria-label="Jobber">
+          <select value={pickedFor(vendorId, jobbers, vendors)} onChange={(e) => set({ vendorId: e.target.value })} aria-label="Jobber">
             <option value="">Who delivered it</option>
-            {vendors.map((v) => (
-              <option key={String(v.id)} value={String(v.id)}>
-                {String(v.name)}
-              </option>
-            ))}
+            {who.jobbers.length > 0 ? (
+              <>
+                <optgroup label="Jobbers">
+                  {who.jobbers.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {who.others.length > 0 && (
+                  <optgroup label="Other vendors">
+                    {who.others.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </>
+            ) : (
+              who.others.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.name}
+                </option>
+              ))
+            )}
           </select>
           <input
             value={invoiceNo}

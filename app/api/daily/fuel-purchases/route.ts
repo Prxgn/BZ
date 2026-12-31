@@ -5,6 +5,7 @@ import { isTooFarAhead } from "@/lib/lottery/dates";
 import { recordId } from "@/lib/recordId";
 import { refusal } from "@/lib/modules/refusal";
 import { deliveryTotals, FUEL_GRADES, type DeliveryLine } from "@/lib/modules/fuel";
+import { JOBBER_PICK, cleanVendorName, vendorNamed } from "@/lib/modules/vendors";
 
 // A fuel delivery, grade by grade.
 //
@@ -173,9 +174,30 @@ export async function DELETE(request: Request) {
 }
 
 /** `false` means "named something this store doesn't own" — not the same as
-    "didn't name one", which is allowed. */
+    "didn't name one", which is allowed.
+
+    A jobber can be named instead of a vendor (`jobber:<id>`). The delivery
+    is still filed against a vendor, because that is the column it has: the
+    one with the jobber's name, made here the first time it is needed. Found
+    by name on every later save, so a form that saves itself ten times makes
+    one vendor and not ten. */
 async function resolveVendor(raw: unknown, storeId: string): Promise<string | null | false> {
   if (typeof raw !== "string" || !raw) return null;
+  if (raw.startsWith(JOBBER_PICK)) {
+    const jobber = await prisma.jobber.findFirst({
+      where: { id: raw.slice(JOBBER_PICK.length), storeId },
+      select: { name: true, accountNo: true },
+    });
+    if (!jobber) return false;
+    const name = cleanVendorName(jobber.name);
+    // A jobber nobody named is nobody to file a delivery against.
+    if (!name) return null;
+    const vendors = await prisma.vendor.findMany({ where: { storeId }, select: { id: true, name: true } });
+    const known = vendorNamed(vendors, name);
+    if (known) return known.id;
+    const made = await prisma.vendor.create({ data: { storeId, name, accountNo: jobber.accountNo }, select: { id: true } });
+    return made.id;
+  }
   const v = await prisma.vendor.findFirst({ where: { id: raw, storeId }, select: { id: true } });
   return v ? v.id : false;
 }

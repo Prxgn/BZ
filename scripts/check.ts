@@ -11,7 +11,7 @@ import { ingest } from "../lib/pos/detect";
 import { analyzeInvoice, type InvoiceLineForAnalysis } from "../lib/insights/analyze";
 import { SKIP_SECONDS, arrowSkip, seekTarget, type ArrowContext } from "../lib/demo/skip";
 import { STATE_TAX, backOutTax, rateForClass, resolveRates, taxOn, taxStateOr } from "../lib/tax/rates";
-import { MAX_VENDOR_NAME, cleanVendorName, vendorNamed } from "../lib/modules/vendors";
+import { JOBBER_PICK, MAX_VENDOR_NAME, cleanVendorName, deliveredByChoices, pickedFor, vendorNamed } from "../lib/modules/vendors";
 import { MAX_DAY_WINDOW, dayWindow, daysOf, isIsoDay, readDaysWith } from "../lib/modules/daysWith";
 import { canAccess, canSeeModule } from "../lib/auth/policy";
 import { isPublicFrontPage, isPublicHost } from "../lib/site/hosts";
@@ -97,6 +97,7 @@ import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/man
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
+import { boxOr, gallonsIn, readingEnd, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
@@ -12262,4 +12263,71 @@ section("Invoices: the margin beside the price");
   eq("New from invoices prices against what the item costs", /<PriceBox cost=\{r\.unitCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/ToPrice.tsx")), true);
   eq("a cost change prices against what it costs now, not what it did", /<PriceBox cost=\{r\.newCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/PriceUpdates.tsx")), true);
   eq("the box reaches no database", /lib\/prisma|invoices\/server|node:/.test(box), false);
+}
+
+section("Fuel: a day starts from the books");
+{
+  /* Found by running a store's day through the screens: every reading
+     started from an empty tank, a delivery had to be typed twice, and the
+     delivery form offered the grocery vendors instead of the jobbers. */
+  const gallons = (open: number, delivered: number, sold: number, actual: number) => ({ openGallons: open, deliveredGallons: delivered, soldGallons: sold, actualGallons: actual });
+  eq("a tank ends on its stick when it was stuck", readingEnd(gallons(4000, 3000, 1250.5, 5740)), 5740);
+  eq("and on the book figure when it was not", readingEnd(gallons(4000, 3000, 1250.5, 0)), 5749.5);
+
+  const line = (grade: string, grossGallons: number, netGallons: number) => ({ grade, grossGallons, netGallons, amount: 0, taxFreight: 0 });
+  eq("what went in the ground is gross, the fuel as it lies", gallonsIn([{ lines: [line("REG", 3010, 3000)] }]), { REG: 3010 });
+  eq("net when gross was never keyed, rather than a tank that took nothing", gallonsIn([{ lines: [line("DSL", 0, 500)] }]), { DSL: 500 });
+  eq("two drops of a grade on one day are one figure", gallonsIn([{ lines: [line("REG", 3010, 3000), line("DSL", 0, 500)] }, { lines: [line("REG", 1000.5, 990)] }]), { REG: 4010.5, DSL: 500 });
+  eq("a line with no gallons puts nothing in", gallonsIn([{ lines: [line("PRE", 0, 0)] }]), {});
+
+  const tanks = [{ id: "t1", grade: "REG" }, { id: "t2", grade: "DSL" }];
+  const facts = tankFacts(tanks, { t1: 5740 }, { REG: 3010 });
+  eq("a tank is known by its last reading and the day's delivery", facts.t1, { carried: 5740, delivered: 3010 });
+  eq("a tank never read is unknown, which is not empty", facts.t2, { carried: null, delivered: null });
+  const twin = tankFacts([{ id: "a", grade: "REG" }, { id: "b", grade: "REG" }, { id: "c", grade: "DSL" }], {}, { REG: 3010, DSL: 500 });
+  eq("with two tanks of a grade the load is nobody's: not counted twice", [twin.a.delivered, twin.b.delivered, twin.c.delivered], [null, null, 500]);
+
+  eq("an empty box says what the books say", [boxOr("", 5740), boxOr(undefined, 5740), boxOr("  ", 5740), boxOr(null, 3010)], [5740, 5740, 5740, 3010]);
+  eq("anything typed is the person's, a zero included", [boxOr("0", 5740), boxOr("5700", 5740), boxOr("12.5", null)], [0, 5700, 12.5]);
+  eq("with nothing typed and nothing known it is zero", [boxOr("", null), boxOr(undefined, undefined)], [0, 0]);
+
+  const unread = { grade: "REG", capacity: 10000, openGallons: 0, deliveredGallons: 0, soldGallons: 0, actualGallons: 0, read: false };
+  const stood = standingTank(unread, facts.t1);
+  eq("a tank nobody read today still holds what it held, plus the load", [stood.openGallons, stood.deliveredGallons, stood.soldGallons, stood.actualGallons], [5740, 3010, 0, 0]);
+  const day = gradeDay("REG", [stood], null, null);
+  eq("so the day's card begins there and ends on the book figure", [day.begin, day.delivered, day.end, day.endMeasured], [5740, 3010, 8750, false]);
+  const taken = { ...unread, read: true, openGallons: 100, actualGallons: 90 };
+  eq("a reading is somebody's count and is never rewritten from the books", standingTank(taken, facts.t1), taken);
+  eq("with nothing known a tank is left as it came", standingTank(unread, undefined), unread);
+
+  eq("a delivery a reading left out is said", [uncounted({ deliveredGallons: 0 }, facts.t1), uncounted({ deliveredGallons: 3010 }, facts.t1), uncounted({ deliveredGallons: 0 }, facts.t2), uncounted({ deliveredGallons: 0 }, undefined)], [3010, 0, 0, 0]);
+
+  const jobbers = [{ id: "j1", name: "Sunoco  LP", active: true }, { id: "j2", name: "Old Jobber", active: false }, { id: "j3", name: " " }];
+  const vendors = [{ id: "v1", name: "Fresh Dairy Co" }, { id: "v2", name: "sunoco lp" }, { id: "v3", name: "Old Jobber" }];
+  const who = deliveredByChoices(jobbers, vendors);
+  eq("the delivery form offers the jobbers the store runs", who.jobbers, [{ value: `${JOBBER_PICK}j1`, name: "Sunoco LP" }]);
+  eq("and a vendor with a jobber's name is that jobber, shown once", who.others.map((o) => o.value), ["v1", "v3"]);
+  eq("a delivery on file against that vendor shows the jobber picked", [pickedFor("v2", jobbers, vendors), pickedFor("v1", jobbers, vendors), pickedFor("v3", jobbers, vendors), pickedFor("", jobbers, vendors), pickedFor(`${JOBBER_PICK}j1`, jobbers, vendors)], [`${JOBBER_PICK}j1`, "v1", "v3", "", `${JOBBER_PICK}j1`]);
+
+  const read = (f: string) => readFileSync(join(findRoot(), f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const screen = read("components/modules/ShiftModule.tsx");
+  eq("a reading is filed with the books' opening and delivery where the box was left empty", /toBody: \(v\) => \(\{\s*\.\.\.v,\s*openGallons: boxOr\(v\.openGallons, facts\[v\.tankId\]\?\.carried\),\s*deliveredGallons: boxOr\(v\.deliveredGallons, facts\[v\.tankId\]\?\.delivered\),\s*date,\s*\}\)/.test(screen), true);
+  eq("the book figure on the form is worked out the same way", /const book = boxOr\(form\.openGallons, mine\?\.carried\) \+ boxOr\(form\.deliveredGallons, mine\?\.delivered\) - n\("soldGallons"\);/.test(screen), true);
+  eq("the figures are only used for the day they were asked for", /const ready = known\?\.date === date;\s*const facts = ready \? known\.facts : \{\};/.test(screen), true);
+  eq("and a reading waits for them before it files itself", /!v\.actualGallons \? "the actual gallons" : !ready \? "the tank's last reading" : null/.test(screen), true);
+  eq("with no answer, readings can still be taken", /\.catch\(\(\) => \{\s*if \(!ac\.signal\.aborted\) setKnown\(\{ date, facts: \{\} \}\);/.test(screen), true);
+  eq("the box shows the figure it will count as", /placeholder=\{fromBooks\[k\] != null \? String\(fromBooks\[k\]\) : "0"\}/.test(screen), true);
+
+  const dayRoute = read("app/api/fuel/day/route.ts");
+  eq("the last reading is the tank's own, this store's, from before the day", /prisma\.tankReading\.findFirst\(\{\s*where: \{ storeId: session\.storeId, tankId: t\.id, date: \{ lt: date \} \},\s*orderBy: \{ date: "desc" \},/.test(dayRoute), true);
+  eq("it is carried at what the tank ended on, or said to be unknown", /carried: before \? readingEnd\(before\) : null,/.test(dayRoute), true);
+  eq("the day's deliveries are this store's and this day's", /prisma\.fuelPurchase\.findMany\(\{\s*where: \{ storeId: session\.storeId, date \},/.test(dayRoute) && /delivered: gallonsIn\(deliveries\),/.test(dayRoute), true);
+
+  const panel = read("components/modules/FuelDelivery.tsx");
+  eq("Daily's fuel cards are drawn from the tanks as they stand", /const standing = day \? day\.tanks\.map\(\(t\) => standingTank\(t, facts\[t\.tankId\]\)\) : \[\];/.test(panel) && /return gradeDay\(grade, standing, /.test(panel) && !/gradeDay\(grade, day\.tanks/.test(panel), true);
+  eq("the form's list is the jobbers, then everybody else", /const who = deliveredByChoices\(jobbers, vendors\);/.test(panel) && /<select value=\{pickedFor\(vendorId, jobbers, vendors\)\}/.test(panel) && /<optgroup label="Jobbers">\s*\{who\.jobbers\.map/.test(panel), true);
+
+  const save = read("app/api/daily/fuel-purchases/route.ts");
+  eq("a jobber named on a delivery has to be this store's", /prisma\.jobber\.findFirst\(\{\s*where: \{ id: raw\.slice\(JOBBER_PICK\.length\), storeId \},/.test(save) && /if \(!jobber\) return false;/.test(save), true);
+  eq("the vendor of that name is found before one is made, so ten saves make one", /const vendors = await prisma\.vendor\.findMany\(\{ where: \{ storeId \}, select: \{ id: true, name: true \} \}\);\s*const known = vendorNamed\(vendors, name\);\s*if \(known\) return known\.id;\s*const made = await prisma\.vendor\.create\(\{ data: \{ storeId, name, accountNo: jobber\.accountNo \}/.test(save), true);
 }
