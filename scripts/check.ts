@@ -10549,7 +10549,7 @@ section("The register: sales reports");
     { cashier: "Dana", sales: 1, salesCents: 1010, discountCents: 0, refunds: 0, refundCents: 0, voids: 0, voidCents: 0, noSales: 4 },
   ]);
   eq("and they add up to the store's", [T.refunds, T.refundCents, T.noSales, T.dropCents, T.payOutCents, T.payInCents], [1, 249, 4, 30000, 3550, 0]);
-  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0, gift: 0 });
+  eq("a way of paying the till does not have is not counted", week.tenders, { cash: 3001, card: 1250, ebt: 0, check: 0, account: 0, gift: 0, points: 0 });
   eq("it is compared with the stretch before", week.previous, { from: "2026-12-13", to: "2026-12-19", sales: 9, salesCents: 3208, changePct: 25 });
   /* "Up 100%" from nothing reads like good news and means nothing. */
   eq("against nothing there is no percentage", shapeReport(IN({ days: [{ date: "2026-12-20", ...G({ subtotal: 50 }) }] })).previous.changePct, null);
@@ -11019,7 +11019,7 @@ section("The register: gift cards");
   /* A till that could list cards could be used to find one to spend. */
   eq("a card is only ever found by its whole number", /prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(fn(admin, "lookUp")) && !/findMany|contains|startsWith/.test(fn(admin, "lookUp")), true);
   /* There is no route that spends a card: only a sale does. */
-  eq("a card is spent by saving a sale, and nowhere else", [/kind: "REDEEM"/.test(admin), (server.match(/kind: "REDEEM"/g) ?? []).length], [false, 1]);
+  eq("a card is spent by saving a sale, and nowhere else", [/kind: "REDEEM"/.test(admin), (server.match(/cardId: gift\.id, date, kind: "REDEEM"/g) ?? []).length], [false, 1]);
 
   const sale = fn(server, "saveSale");
   eq("the card a sale is paid with has to be this store's", /const code = cardCode\(body\?\.giftCode\);\s*gift = code \? await prisma\.giftCard\.findUnique\(\{ where: \{ storeId_code: \{ storeId, code \} \}/.test(sale) && /if \(!gift\) return \{ ok: false, status: 400, error: "[^"]+", giftRefused: true \};/.test(sale), true);
@@ -11033,7 +11033,7 @@ section("The register: gift cards");
   eq("a card that will not cover it stores nothing, and the till is told why", /if \(e instanceof GiftRefusal\) return \{ ok: false, status: 409, error: e\.message, giftRefused: true \};/.test(sale), true);
   eq("one sale spends a card once, and the database keeps it so", /CREATE UNIQUE INDEX IF NOT EXISTS "GiftCardEntry_storeId_saleId_key" ON "GiftCardEntry"\("storeId", "saleId"\);/.test(sql), true);
   /* The goods went back on the shelf and the card stayed empty. */
-  eq("voiding a sale puts its money back on the card, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),[\s\S]*?prisma\.giftCardEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),\s*\]\);/.test(voidRoute), true);
+  eq("voiding a sale puts its money back on the card, in the same breath", /await prisma\.\$transaction\(\[\s*prisma\.registerSale\.update\(\{ where: \{ id: sale\.id \}, data: \{ status: "VOID", voidedAt, voidedBy \} \}\),[\s\S]*?prisma\.giftCardEntry\.updateMany\(\{ where: \{ storeId: session\.storeId, saleId: sale\.id, voidedAt: null \}, data: \{ voidedAt, voidedBy \} \}\),[^\]]*\]\);/.test(voidRoute), true);
   eq("the till can take a gift card at all", /const KINDS: TenderKind\[\] = \[[^\]]*"gift"[^\]]*\];/.test(server), true);
 
   const put = fn(admin, "loadCard");
@@ -11333,7 +11333,7 @@ section("The register: price levels");
   /* A price row hangs off its level by a plain foreign key. */
   eq("their prices are asked of this store too, not only of the level", /where: \{ storeId, levelId: \{ in: levels\.map\(\(l\) => l\.id\) \}, \.\.\.\(itemIds \? \{ itemId: \{ in: itemIds \} \} : \{\}\) \},/.test(lf), true);
   /* Two copies of the rule would drift, and the till would be refused its own total. */
-  eq("the till is handed the same levels the server prices with", (server.match(/levelsFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /levelsFor\(storeId\),\n  \]\);/.test(fn(server, "bootFor")) && /\n    levels,\n/.test(fn(server, "bootFor")), true);
+  eq("the till is handed the same levels the server prices with", (server.match(/levelsFor\(storeId(, itemIds)?\)/g) ?? []).length === 2 && /levelsFor\(storeId\),\n(    planFor\(storeId\),\n)?  \]\);/.test(fn(server, "bootFor")) && /\n    levels,\n/.test(fn(server, "bootFor")), true);
 
   /* Kept at the level's price, a held sale comes back cheap with nothing
      to say why, and is rung that way with no manager asked. */
