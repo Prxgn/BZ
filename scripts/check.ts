@@ -4796,6 +4796,18 @@ section("Security headers");
   const scriptSrc = directives.get("script-src") ?? "";
   const styleSrc = directives.get("style-src") ?? "";
 
+  /* Next takes the nonce for its own scripts from the policy on the REQUEST.
+     A local server copies the response's headers onto the request, the host
+     does not, so without this the app works here and is dead on live: every
+     script refused, nothing on the page answering (30 Dec 2026). Looked for
+     in the code with its comments taken out, so prose cannot pass it. */
+  const proxyCode = proxy.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const onRequest = proxyCode.indexOf('requestHeaders.set("Content-Security-Policy", csp);');
+  const handedOn = proxyCode.indexOf("NextResponse.next({ request: { headers: requestHeaders } })");
+  if (onRequest !== -1 && handedOn !== -1 && onRequest < handedOn)
+    ok("the policy is put on the request, where Next reads the nonce for its own scripts");
+  else fail("proxy.ts", "the policy is not on the request headers handed on — on the host every script is refused and no button works");
+
   // The script policy is the one that matters: it stands between a single
   // injected script and a signed-in session holding a store's books.
   if (/'nonce-\$\{nonce\}'/.test(scriptSrc) && scriptSrc.includes("'strict-dynamic'")) ok("scripts require a per-request nonce");

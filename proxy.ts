@@ -52,6 +52,15 @@ export function proxy(request: NextRequest) {
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
+  // The policy goes on the REQUEST as well as the response. Next reads the
+  // nonce for its own script tags from the request's policy header, and
+  // nowhere else. A local server happens to copy this file's response headers
+  // onto the request, so leaving this line out works on a laptop and fails on
+  // the host: there the page arrives with scripts that carry no nonce, the
+  // policy below refuses every one of them, and the app is a picture of
+  // itself, no button on it doing anything. That took live down on
+  // 30 Dec 2026.
+  requestHeaders.set("Content-Security-Policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
 
