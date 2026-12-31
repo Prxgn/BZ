@@ -37,6 +37,7 @@ import { EXPECTED_MIGRATIONS } from "../lib/db/expectedMigrations";
 import * as bulk from "../lib/register/bulk";
 import * as ring from "../lib/register/person";
 import { REGISTER_FILLS_DAILY } from "../lib/register/dailyLink";
+import appManifest from "../app/manifest";
 import * as ringSeal from "../lib/register/personSeal";
 import { createHmac as ringHmac } from "node:crypto";
 import * as recv from "../lib/invoices/receiving";
@@ -12262,4 +12263,33 @@ section("Invoices: the margin beside the price");
   eq("New from invoices prices against what the item costs", /<PriceBox cost=\{r\.unitCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/ToPrice.tsx")), true);
   eq("a cost change prices against what it costs now, not what it did", /<PriceBox cost=\{r\.newCost\} price=\{price\} onPrice=\{setPrice\}/.test(read("components/modules/invoices/PriceUpdates.tsx")), true);
   eq("the box reaches no database", /lib\/prisma|invoices\/server|node:/.test(box), false);
+}
+
+/* ---------------------------------------------------------
+   The site as an app a computer can install
+--------------------------------------------------------- */
+section("Installable app");
+
+{
+  const m = appManifest();
+  const root = findRoot();
+  /* A PNG says its own size in bytes 16 to 23. Read from the file, not
+     from the manifest: a browser refuses to install when the picture is
+     not the size the manifest promised, and says nothing about why. */
+  const sizeOf = (src: string) => {
+    const file = join(root, "public", src);
+    if (!existsSync(file)) return "missing";
+    const b = readFileSync(file);
+    return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`;
+  };
+  const icons = m.icons ?? [];
+  const plain = icons.filter((i) => (i.purpose ?? "any") === "any");
+
+  eq("it opens in a window of its own, not a browser tab", m.display, "standalone");
+  eq("under the app's name", [m.name, m.short_name], ["Dawn POS", "Dawn POS"]);
+  eq("on the address it was installed from, whichever that is", [m.start_url, m.scope, m.id], ["/", "/", "/"]);
+  eq("with the two sizes of icon a browser asks for before it offers to install", plain.map((i) => i.sizes).sort(), ["192x192", "512x512"]);
+  eq("every icon is a picture that exists, at the size it claims", icons.map((i) => sizeOf(i.src)), icons.map((i) => i.sizes));
+  eq("the icon made to be cut to a shape is not also the one shown whole", icons.filter((i) => /maskable/.test(i.purpose ?? "")).every((i) => i.purpose === "maskable"), true);
+  eq("it names no store and reads nothing: the same for everybody, signed in or not", /headers\(|cookies\(|prisma|session/i.test(readFileSync(join(root, "app/manifest.ts"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")), false);
 }

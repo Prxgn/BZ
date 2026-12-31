@@ -397,6 +397,16 @@ here. Do not tidy them away until the owner says the new screen has
 settled; then the switch, the list, the old screen and the package go
 together.
 
+## The app on a computer
+
+There is no installer. `app/manifest.ts` and the icons in `public/` make
+the site something Chrome and Edge offer to install: its own window, its
+own taskbar icon, no address bar. That is the PC app, and deliberately so
+— it prints, saves exports and updates exactly as the site does, because
+it is the site. The manifest is the same for everybody and reads nothing:
+a browser asks for it before anybody has signed in. The phone app is a
+separate shell in `mobile/` and does not use any of this.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will
