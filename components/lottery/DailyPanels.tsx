@@ -18,6 +18,7 @@ import {
   bookLabel,
   bySlot,
   counterBooks,
+  soldOutBy,
   fmtDate,
   freeBooks,
   freeSalesTodayTotal,
@@ -785,8 +786,11 @@ function TicketTableRows({
         const start = startFor(b, selectedDate);
         const endVal = readingOn(b, selectedDate);
         const sold = soldFor(b, selectedDate);
+        // By this day, not by now: a book that ran out later was still
+        // selling on the day on screen, and shows the number it ended on.
+        const out = soldOutBy(b, selectedDate);
         return (
-          <tr key={b.bookNumber} className={b.status === "sold" ? "row-soldout" : ""}>
+          <tr key={b.bookNumber} className={out ? "row-soldout" : ""}>
             <td className="left slot-cell">
               {isWholeBook(b) ? (
                 // No box to type: it never sat in one. The mark stands where
@@ -887,7 +891,7 @@ function TicketTableRows({
               </button>
             </td>
             <td>
-              {b.status === "sold" ? (
+              {out ? (
                 // Sold out: the count and the money still show, but there is
                 // nothing left to read, so the field would only invite a
                 // number that can't be true.

@@ -818,6 +818,24 @@ export function soldOutProblem(status: BookStatus): string | null {
   return null;
 }
 
+/**
+ * Whether a book had sold out by the day on screen.
+ *
+ * A book that has since sold out is still listed on every earlier day it
+ * was selling, because that row is where the day's count and dollars are
+ * shown. But it was marked "TO" on all of them: a book that ended the 22nd
+ * on ticket 23 and ran out on the 24th read as sold out on the 22nd, with
+ * its ending number gone. The count and the money beside it were right,
+ * which is what made the mark look random.
+ *
+ * So the mark belongs to the day it sold out, not to the book. A book with
+ * no day on file keeps the mark: there is nothing to say it was earlier.
+ */
+export function soldOutBy(b: Pick<LotteryBook, "status" | "dateSoldOut">, on?: string): boolean {
+  if (b.status !== "sold") return false;
+  return !on || !b.dateSoldOut || b.dateSoldOut <= on;
+}
+
 /** Kept for the screens that ask the question directly. */
 export function returnedOnDate(b: LotteryBook, on?: string): boolean {
   return b.status === "returned" && !!on && b.dateReturned === on;

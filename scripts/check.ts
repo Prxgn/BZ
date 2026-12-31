@@ -70,6 +70,7 @@ import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesToday
 import { displayTiles, displayPriceTiers, digitsOnly, fitColumns, rackSlots } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
+import { soldOutBy } from "../lib/lottery/logic";
 import { isWholeBook, soldOutProblem, wholeBookProblem } from "../lib/lottery/logic";
 import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
@@ -12330,4 +12331,21 @@ section("Fuel: a day starts from the books");
   const save = read("app/api/daily/fuel-purchases/route.ts");
   eq("a jobber named on a delivery has to be this store's", /prisma\.jobber\.findFirst\(\{\s*where: \{ id: raw\.slice\(JOBBER_PICK\.length\), storeId \},/.test(save) && /if \(!jobber\) return false;/.test(save), true);
   eq("the vendor of that name is found before one is made, so ten saves make one", /const vendors = await prisma\.vendor\.findMany\(\{ where: \{ storeId \}, select: \{ id: true, name: true \} \}\);\s*const known = vendorNamed\(vendors, name\);\s*if \(known\) return known\.id;\s*const made = await prisma\.vendor\.create\(\{ data: \{ storeId, name, accountNo: jobber\.accountNo \}/.test(save), true);
+}
+
+section("Lottery: sold out is said on the day it happened");
+{
+  /* Reported from the stores: books "randomly" showing TO on days they
+     were still selling. A book that had since run out wore the mark on
+     every earlier day it was listed, in place of the number it ended on. */
+  const book = { status: "sold" as const, dateSoldOut: "2026-12-24" };
+  eq("a book that ran out later was not sold out on an earlier day", [soldOutBy(book, "2026-12-22"), soldOutBy(book, "2026-12-23")], [false, false]);
+  eq("it is sold out on the day it ran out, and after", [soldOutBy(book, "2026-12-24"), soldOutBy(book, "2026-12-25"), soldOutBy(book, "2027-01-02")], [true, true, true]);
+  eq("a book still selling is never marked, whatever day is on file", [soldOutBy({ status: "counter", dateSoldOut: null }, "2026-12-22"), soldOutBy({ status: "counter", dateSoldOut: "2026-12-01" }, "2026-12-22"), soldOutBy({ status: "returned", dateSoldOut: "2026-12-01" }, "2026-12-22")], [false, false, false]);
+  eq("with no day on file, or no day asked about, the mark stays", [soldOutBy({ status: "sold", dateSoldOut: null }, "2026-12-22"), soldOutBy(book)], [true, true]);
+
+  const rows = readFileSync(join(findRoot(), "components/lottery/DailyPanels.tsx"), "utf8");
+  eq("the counter asks about the day on screen, not about now", /const out = soldOutBy\(b, selectedDate\);/.test(rows), true);
+  eq("so the TO mark and the greyed row follow that day", /<tr key=\{b\.bookNumber\} className=\{out \? "row-soldout" : ""\}>/.test(rows) && /\{out \? \(\s*\/\/ Sold out:/.test(rows), true);
+  eq("and nothing in the row goes by the book's status alone", /b\.status === "sold" \?/.test(rows), false);
 }
