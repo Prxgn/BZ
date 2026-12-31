@@ -17,5 +17,10 @@
     "allowsLinkPreview": false,
     "webContentsDebuggingEnabled": false
   },
-  "appendUserAgent": "DawnPOSApp/1.0"
+  "appendUserAgent": "DawnPOSApp/1.0",
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
 }

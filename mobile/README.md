@@ -33,9 +33,14 @@ address it opens.
   (`AndroidManifest.xml`), because the only thing kept on the phone is the
   sign-in to a store's books.
 
-Known gap: **printing**. The web app prints with the browser's print
-dialog, which the in-app browser on a phone does not have. Receipts, labels
-and reports still print from a computer or from the phone's own browser.
+- Android: the clock and battery icons at the top are drawn **light**
+  (`SystemBars.style` in `capacitor.config.json`), because the strip behind
+  them is the app's navy whatever the phone's own theme is.
+
+Known gaps: **printing** and **saving a file**. The web app prints with the
+browser's print dialog and saves an export as a download, and the in-app
+browser on a phone has neither. Receipts, labels, reports and CSV exports
+still work from a computer or from the phone's own browser.
 
 ## Building
 
@@ -64,7 +69,14 @@ The file is `android/app/build/outputs/apk/debug/app-debug.apk`.
 A build for Google Play has to be signed with a key that is kept for the
 life of the app. Make it once, keep the file and its password somewhere
 safe that is not this repository, and write `android/keystore.properties`
-(git-ignored):
+(git-ignored). The one command that makes the key (it asks for a password
+and a name; Java comes with Android Studio):
+
+```bash
+keytool -genkeypair -v -keystore dawnpos-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Then:
 
 ```
 storeFile=/absolute/path/to/dawnpos-upload.jks
@@ -94,6 +106,13 @@ In Xcode: pick the team under Signing & Capabilities, choose "Any iOS
 Device", then Product → Archive → Distribute App → App Store Connect. The
 build appears under TestFlight a few minutes later. Raise the build number
 for every upload.
+
+## The store listing
+
+`store/` holds what the two stores ask for beside the app itself: the text,
+the screenshots, Google Play's banner and icon, the answers to the privacy
+forms, the notes for the reviewers and a draft privacy policy. Start at
+`store/listing.md`.
 
 ## Icons
 
