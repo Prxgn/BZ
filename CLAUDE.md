@@ -529,6 +529,35 @@ day back into the steps. A closed day shows no Scan mode and no Finish
 Day, its starting screen says "See the day", and Re-open brings all of
 that back. Nothing is locked by closing, as before.
 
+## The price book
+
+`lib/pricebook/book.ts` (pure) holds the rules the Price Book's screens
+and routes share. Four of them are each a fault that was live:
+
+- **Every price that moves leaves a `PriceChange` row**, whichever screen
+  moved it (`priceMove`). The list's add and edit go through the shared
+  crud handlers, which know nothing about history, so
+  `/api/pricebook/items` wraps them: look before, let the handler write,
+  look after. An invoice's cost change is "waiting" for as long as it is
+  the item's newest row, and Shelf labels reads the same table; an edit
+  that left no row kept the invoice asking.
+- **An item with a past is not deleted** (`deleteProblem`): one that came
+  in on an invoice, was sold, is on a deal or price list, is counted, or
+  is a charge other items carry. It is switched off instead. The × used
+  to take the history with it in one click.
+- **A blank row or a negative price is refused on the server**
+  (`itemProblem`), not only by the form.
+- **A margin needs a cost.** With none on file an item worked out at 100%
+  and dragged the book's average up; `bookFigures` leaves those out and
+  counts them (`noCost`), and the lists say "No cost" (`marginText`).
+  Tag-along charges are in none of the tiles.
+
+A tile that counts something opens Search on that question (`QUESTIONS`),
+and the list it opens must be as long as the figure: the filters there
+and `bookFigures` are held together by a check. Search results are
+edited in place (`EditRow` in `PriceSearch.tsx`) through the list's own
+PATCH, with the same price-and-margin box as the invoice screens.
+
 ## Appearance
 
 How the app looks is chosen in **Setup › Appearance** (and on Account, so

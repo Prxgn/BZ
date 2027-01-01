@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { money } from "./common";
 import { gtin } from "@/lib/pricebook/upc";
+import { marginPercent, priceAtMargin } from "@/lib/invoices/receiving";
 
 const CameraScanner = dynamic(() => import("../lottery/CameraScanner").then((m) => m.CameraScanner), {
   ssr: false,
@@ -53,6 +54,11 @@ export function ScanPrice({
   const [cameraOpen, setCameraOpen] = useState(false);
   const boxRef = useRef<HTMLInputElement | null>(null);
 
+  /** A margin as it was typed, kept for as long as the price it set stands:
+      worked back from the rounded price, 30 would turn into 30.1 under the
+      cursor. */
+  const [typedMargin, setTypedMargin] = useState<string | null>(null);
+
   /** Added to the book just now, so its name can still be typed. */
   const [added, setAdded] = useState(false);
 
@@ -63,6 +69,7 @@ export function ScanPrice({
     setAdded(false);
     setPrice("");
     setCost("");
+    setTypedMargin(null);
     setDescription("");
     setDepartmentId("");
     // Straight back to waiting for the next barcode.
@@ -141,6 +148,7 @@ export function ScanPrice({
       // takes no typing to confirm and a wrong one is edited, not retyped.
       setPrice(d.item ? String(d.item.retailPrice) : "");
       setCost(d.item ? String(d.item.unitCost) : "");
+      setTypedMargin(null);
       setDescription(d.item?.description ?? "");
       setDepartmentId(d.item?.departmentId ?? "");
     } catch {
@@ -159,8 +167,10 @@ export function ScanPrice({
     void save();
   };
 
-  const margin =
-    Number(price) > 0 ? ((Number(price) - Number(cost || 0)) / Number(price)) * 100 : null;
+  const costNow = Number(cost || 0);
+  const made = marginPercent(costNow, Number(price));
+  // Said only where there is a cost: without one it read "100.0% margin".
+  const margin = costNow > 0 && Number(price) > 0 ? ((Number(price) - costNow) / Number(price)) * 100 : null;
 
   return (
     <div className="card sp-card">
@@ -237,7 +247,35 @@ export function ScanPrice({
                   inputMode="decimal"
                   value={price}
                   placeholder="0.00"
-                  onChange={(e) => setPrice(e.target.value)}
+                  onChange={(e) => {
+                    setTypedMargin(null);
+                    setPrice(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && price !== "") void save().then((ok) => ok && reset());
+                  }}
+                />
+              </div>
+              {/* The other way to say a price: "thirty percent on this".
+                  With no cost there is nothing to take a margin of. */}
+              <div className="form-field">
+                <label>
+                  Margin %<span className="hint">{costNow > 0 ? "Type one to set the price" : "Needs a cost first"}</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="99"
+                  inputMode="decimal"
+                  aria-label="Margin, percent"
+                  disabled={!(costNow > 0)}
+                  value={typedMargin ?? (made === null ? "" : String(made))}
+                  onChange={(e) => {
+                    setTypedMargin(e.target.value);
+                    const next = e.target.value.trim() === "" ? null : priceAtMargin(costNow, Number(e.target.value));
+                    if (next !== null) setPrice(next.toFixed(2));
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && price !== "") void save().then((ok) => ok && reset());
                   }}

@@ -311,16 +311,30 @@ export function RowActs({ onEdit, onDelete }: { onEdit: () => void; onDelete?: (
   );
 }
 
-export function Tiles({ items }: { items: { label: string; value: string; sub?: string; hero?: boolean }[] }) {
+export function Tiles({ items }: { items: { label: string; value: string; sub?: string; hero?: boolean; onClick?: () => void }[] }) {
   return (
     <div className="tiles">
-      {items.map((t, i) => (
-        <div key={i} className={`tile${t.hero ? " hero" : ""}`}>
-          <span className="lbl">{t.label}</span>
-          <span className="val">{t.value}</span>
-          {t.sub && <span className="sub">{t.sub}</span>}
-        </div>
-      ))}
+      {items.map((t, i) => {
+        const inside = (
+          <>
+            <span className="lbl">{t.label}</span>
+            <span className="val">{t.value}</span>
+            {t.sub && <span className="sub">{t.sub}</span>}
+          </>
+        );
+        /* A figure that is a count of something is a way in to the list of
+           it: a tile that says "3 priced below cost" and leads nowhere
+           leaves somebody hunting three items in a book of thousands. */
+        return t.onClick ? (
+          <button key={i} type="button" className={`tile tap${t.hero ? " hero" : ""}`} onClick={t.onClick}>
+            {inside}
+          </button>
+        ) : (
+          <div key={i} className={`tile${t.hero ? " hero" : ""}`}>
+            {inside}
+          </div>
+        );
+      })}
     </div>
   );
 }

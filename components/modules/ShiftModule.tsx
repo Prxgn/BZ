@@ -12,7 +12,8 @@ import { monthDays, monthName, monthStep } from "@/lib/modules/fuelBook";
 import { TankGauge } from "./charts";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
-import { PriceSearch } from "./PriceSearch";
+import { PriceSearch, type BookQuestion } from "./PriceSearch";
+import { isCharge, marginText } from "@/lib/pricebook/book";
 import { NewFromInvoices } from "./invoices/ToPrice";
 import { bookFigures } from "@/lib/invoices/inventory";
 import type { ToPrice } from "@/lib/invoices/receiving";
@@ -536,7 +537,14 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
      never moves a screen somebody has already chosen a tab on. */
   const tab = picked ?? (!fresh.loading && waiting.length > 0 ? "new" : "scan");
   const depts = departments.map((d) => ({ id: String(d.id), name: String(d.name) }));
-  const book = bookFigures(items.map((i) => ({ unitCost: Number(i.unitCost), retailPrice: Number(i.retailPrice), forSale: i.active !== false })));
+  const book = bookFigures(items.map((i) => ({ unitCost: Number(i.unitCost), retailPrice: Number(i.retailPrice), forSale: i.active !== false, charge: isCharge(String(i.upc)) })));
+  /* A tile pressed: Search, already asked the tile's question. The number
+     is only so that pressing the same tile twice asks again. */
+  const [preset, setPreset] = useState<{ n: number; ask: BookQuestion } | null>(null);
+  const ask = (q: BookQuestion) => {
+    setPreset((p) => ({ n: (p?.n ?? 0) + 1, ask: q }));
+    setTab("search");
+  };
   const changed = () => {
     void reload();
     void fresh.reload();
@@ -548,9 +556,9 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
       <Tiles
         items={[
           { label: "Items for sale", value: String(book.forSale), hero: true, sub: book.ownUse ? `${book.ownUse} not for sale` : undefined },
-          { label: "Average margin", value: `${book.avgMargin.toFixed(1)}%` },
-          { label: "Waiting for a price", value: String(book.unpriced), sub: waiting.length ? `${waiting.length} new from invoices` : book.unpriced ? "the register asks each time" : "none" },
-          { label: "Priced below cost", value: String(book.belowCost), sub: book.belowCost ? "needs attention" : "none" },
+          { label: "Average margin", value: `${book.avgMargin.toFixed(1)}%`, sub: book.noCost ? `${book.noCost} left out: no cost on file` : "on what has a cost", onClick: book.noCost ? () => ask("noCost") : undefined },
+          { label: "Waiting for a price", value: String(book.unpriced), sub: waiting.length ? `${waiting.length} new from invoices` : book.unpriced ? "the register asks each time" : "none", onClick: book.unpriced ? () => ask("unpriced") : undefined },
+          { label: "Priced below cost", value: String(book.belowCost), sub: book.belowCost ? "needs attention" : "none", onClick: book.belowCost ? () => ask("belowCost") : undefined },
         ]}
       />
       <div className="pb-tabs">
@@ -578,7 +586,7 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
 
       {tab === "scan" && <ScanPrice departments={depts} onToast={onToast} onChanged={changed} />}
 
-      {tab === "search" && <PriceSearch departments={depts} onToast={onToast} />}
+      {tab === "search" && <PriceSearch departments={depts} onToast={onToast} onChanged={changed} preset={preset} />}
 
       {tab === "list" && (
       <CrudPanel
@@ -606,16 +614,14 @@ export function PriceBookModule({ onToast }: { onToast: (m: string) => void }) {
         columns={[
           { key: "description", label: "Item" },
           { key: "upc", label: "UPC" },
+          { key: "department", label: "Department", format: (r) => String((r.department as { name?: string } | null)?.name ?? "—") },
           { key: "unitCost", label: "Cost", format: (r) => money(Number(r.unitCost)) },
           { key: "retailPrice", label: "Retail", format: (r) => (r.active === false ? "Not for sale" : Number(r.retailPrice) > 0 ? money(Number(r.retailPrice)) : "No price yet") },
           {
             key: "margin",
             label: "Margin",
-            format: (r) => {
-              const c = Number(r.unitCost);
-              const p = Number(r.retailPrice);
-              return p > 0 && r.active !== false ? `${(((p - c) / p) * 100).toFixed(1)}%` : "—";
-            },
+            // No cost on file is said, not shown as a hundred percent.
+            format: (r) => marginText(Number(r.unitCost), Number(r.retailPrice), r.active !== false),
           },
         ]}
       />

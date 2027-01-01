@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
 import { gtin } from "@/lib/pricebook/upc";
+import { CHARGE_CODE } from "@/lib/pricebook/book";
 
 /**
  * Finding one line in a price book of several thousand.
@@ -43,6 +44,10 @@ export async function GET(request: Request) {
   if (departmentId) where.departmentId = departmentId;
   if (active === "yes") where.active = true;
   if (active === "no") where.active = false;
+  /* The tiles above the book count goods, not the charges that ring with
+     them, so the list a tile opens has to leave those out or it shows one
+     more row than the tile said. */
+  if (q.get("charges") === "no") where.NOT = { upc: { startsWith: CHARGE_CODE } };
 
   /* "UPC starts with" is how somebody searches from a printed label, but
      the same product is stored in several renderings — so a search for

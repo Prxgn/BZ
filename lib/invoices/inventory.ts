@@ -174,8 +174,10 @@ export interface BookFigures {
   unpriced: number;
   /** For sale at a price under what it costs. */
   belowCost: number;
-  /** Over what is for sale and priced, in percent. */
+  /** Over what is for sale, priced, and has a cost on file, in percent. */
   avgMargin: number;
+  /** For sale at a price with no cost on file: no margin can be said. */
+  noCost: number;
 }
 
 /**
@@ -184,16 +186,26 @@ export interface BookFigures {
  * Only what is for sale at a price has a margin. Counting the rest made a
  * box of till rolls, or a new item nobody had priced yet, read as something
  * sold at a loss, and pulled the average down to match.
+ *
+ * And only what has a cost. An item with none on file worked out at a
+ * hundred percent, so a few cartons nobody had costed put the whole book's
+ * average in the sixties; they are counted apart and said.
+ *
+ * A charge that rings with another item (a bottle deposit) is not
+ * something the store sells, and is in none of these.
  */
-export function bookFigures(items: { unitCost: number; retailPrice: number; forSale: boolean }[]): BookFigures {
-  const selling = items.filter((i) => i.forSale);
+export function bookFigures(items: { unitCost: number; retailPrice: number; forSale: boolean; charge?: boolean }[]): BookFigures {
+  const goods = items.filter((i) => !i.charge);
+  const selling = goods.filter((i) => i.forSale);
   const priced = selling.filter((i) => i.retailPrice > 0);
-  const margins = priced.map((i) => ((i.retailPrice - i.unitCost) / i.retailPrice) * 100);
+  const costed = priced.filter((i) => i.unitCost > 0);
+  const margins = costed.map((i) => ((i.retailPrice - i.unitCost) / i.retailPrice) * 100);
   return {
     forSale: selling.length,
-    ownUse: items.length - selling.length,
+    ownUse: goods.length - selling.length,
     unpriced: selling.length - priced.length,
-    belowCost: priced.filter((i) => i.retailPrice < i.unitCost).length,
+    belowCost: costed.filter((i) => i.retailPrice < i.unitCost).length,
     avgMargin: margins.length ? margins.reduce((s, m) => s + m, 0) / margins.length : 0,
+    noCost: priced.length - costed.length,
   };
 }

@@ -4107,6 +4107,21 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   text-transform:uppercase;letter-spacing:.04em;color:var(--ink-soft);
 }
 .ps-tag.bad{color:var(--red);}
+/* A found line being changed: the invoice screens' price-and-margin row,
+   in the table where the line was found. */
+.ps-editing td{background:var(--gold-bg);}
+/* On a phone the table scrolls sideways and the editor would be a row
+   wider than the screen: it is held to the part that shows, and wraps. */
+.ps-edit{flex-wrap:wrap;align-items:flex-end;justify-content:flex-start;gap:10px;position:sticky;left:12px;width:min(100%, calc(100vw - 96px));}
+.ps-edit label.ps-edit-name{flex:1 1 220px;}
+.ps-edit label.ps-edit-name input{width:100%;text-align:left;font-family:var(--sans);}
+.ps-edit label.ps-edit-sale{display:inline-flex;flex-direction:row;align-items:center;gap:6px;padding-bottom:7px;white-space:nowrap;}
+.ps-edit label.ps-edit-sale input{width:auto;margin:0;flex:none;}
+/* A tile that opens the list it counts. */
+button.tile{font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%;}
+button.tile:hover{border-color:var(--gold);}
+button.tile:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+button.tile .sub::after{content:" \203A";font-weight:700;}
 
 /* ---------- The employee centre ----------
 

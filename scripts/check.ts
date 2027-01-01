@@ -103,6 +103,8 @@ import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBo
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { bookDays, bookRows, daysBetween, fuelBook, gradeNow, marginOf, monthDays, monthName, monthStep } from "../lib/modules/fuelBook";
 import { BOOT_LOOK, LOOKS, LOOK_KEY, attrOf, lookOf } from "../lib/appearance";
+import { CHARGE_CODE, QUESTIONS, deleteProblem, isCharge, itemProblem, marginText, priceMove, type BookQuestion } from "../lib/pricebook/book";
+import { bookFigures as bookTiles } from "../lib/invoices/inventory";
 import { blankReading, boxOr, boxesOf, dayVariance, gallonsIn, gradesOnHand, readingEnd, readingNow, readingSaid, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -11990,8 +11992,8 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("a count of singles reads in cases where the item comes by the case", [inv.inCases(84, 24), inv.inCases(48, 24), inv.inCases(24, 24), inv.inCases(10, 24), inv.inCases(10, 1), inv.inCases(2.5, 2), inv.inCases(0, 12)], ["3 cases + 12", "2 cases", "1 case", "", "", "", ""]);
 
   /* The price book's tiles. */
-  eq("only what is for sale at a price has a margin", inv.bookFigures([{ unitCost: 1, retailPrice: 2, forSale: true }, { unitCost: 3, retailPrice: 2, forSale: true }, { unitCost: 1, retailPrice: 0, forSale: true }, { unitCost: 5, retailPrice: 0, forSale: false }, { unitCost: 5, retailPrice: 1, forSale: false }]), { forSale: 3, ownUse: 2, unpriced: 1, belowCost: 1, avgMargin: 0 });
-  eq("an empty book is all zeroes", inv.bookFigures([]), { forSale: 0, ownUse: 0, unpriced: 0, belowCost: 0, avgMargin: 0 });
+  eq("only what is for sale at a price has a margin", inv.bookFigures([{ unitCost: 1, retailPrice: 2, forSale: true }, { unitCost: 3, retailPrice: 2, forSale: true }, { unitCost: 1, retailPrice: 0, forSale: true }, { unitCost: 5, retailPrice: 0, forSale: false }, { unitCost: 5, retailPrice: 1, forSale: false }]), { forSale: 3, ownUse: 2, unpriced: 1, belowCost: 1, avgMargin: 0, noCost: 0 });
+  eq("an empty book is all zeroes", inv.bookFigures([]), { forSale: 0, ownUse: 0, unpriced: 0, belowCost: 0, avgMargin: 0, noCost: 0 });
 
   /* ---- The server and the screens. ---- */
 
@@ -12033,7 +12035,7 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("the box on a line is the draft's rule, locked where an item is selling, and absent on a charge", /locked=\{lockedOnSale\(l, known\)\}/.test(draftScreen) && /onOwnUse=\{\(on\) => onChange\(\(x\) => setNotForSale\(x, l\.key, on, known\)\)\}/.test(draftScreen) && /\{!l\.charge && \(\s*<label\s+className=\{`inv-own/.test(draftScreen) && /checked=\{Boolean\(l\.notForSale\) && !out\} disabled=\{locked !== null \|\| out !== null\}/.test(draftScreen), true);
   const book2 = read("components/modules/ShiftModule.tsx");
   eq("the price book lists what is new from invoices, and lands there when there is some", /useCollection\("\/api\/pricebook\/unpriced", onToast\)/.test(book2) && /const tab = picked \?\? \(!fresh\.loading && waiting\.length > 0 \? "new" : "scan"\);/.test(book2) && /\{tab === "new" && <NewFromInvoices rows=\{waiting\}/.test(book2), true);
-  eq("its tiles are the figures the checks above hold, and the list has the switch", /bookFigures\(items\.map\(\(i\) => \(\{ unitCost: Number\(i\.unitCost\), retailPrice: Number\(i\.retailPrice\), forSale: i\.active !== false \}\)\)\)/.test(book2) && /\{ key: "active", label: "For sale", type: "checkbox" \},/.test(book2), true);
+  eq("its tiles are the figures the checks above hold, and the list has the switch", /bookFigures\(items\.map\(\(i\) => \(\{ unitCost: Number\(i\.unitCost\), retailPrice: Number\(i\.retailPrice\), forSale: i\.active !== false, charge: isCharge\(String\(i\.upc\)\) \}\)\)\)/.test(book2) && /\{ key: "active", label: "For sale", type: "checkbox" \},/.test(book2), true);
   const fresh = read("components/modules/invoices/ToPrice.tsx");
   eq("pricing a new item goes to the route that leaves a dated row, and marking it to the switch", /send\("\/api\/invoices\/prices", \{ itemId: r\.id, price: asked \}/.test(fresh) && /send\("\/api\/pricebook\/forsale", \{ itemId: r\.id, forSale: false \}/.test(fresh) && /disabled=\{busy \|\| !\(asked > 0\)\}/.test(fresh), true);
   eq("a price under cost is said before it is saved", /\{asked > 0 && cost > 0 && asked < cost && <span className="badge-80">below cost<\/span>\}/.test(read("components/modules/invoices/PriceBox.tsx")), true);
@@ -12785,4 +12787,102 @@ section("Appearance: the looks, chosen in Setup");
   eq("choosing one puts it on the page and keeps it on this device",
      /if \(attr\) root\.setAttribute\("data-theme", attr\);\s*else root\.removeAttribute\("data-theme"\);/.test(panel) && /if \(attr\) localStorage\.setItem\(LOOK_KEY, attr\);\s*else localStorage\.removeItem\(LOOK_KEY\);/.test(panel), true);
   eq("nothing changes the look by itself", /prefers-color-scheme|matchMedia/.test(panel + read("lib/appearance.ts")), false);
+}
+
+section("The price book, sorted out");
+{
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+
+  /* What may be kept. The list's form asked for a barcode and a name; the
+     server took a blank row, and a price below zero, from anything else. */
+  const good = { upc: "049000028911", description: "Coke 20oz", retailPrice: 2.59, unitCost: 1.25 };
+  eq("an ordinary item is kept", itemProblem(good), null);
+  eq("one with no barcode is not", typeof itemProblem({ ...good, upc: "  " }), "string");
+  eq("nor one with no name", typeof itemProblem({ ...good, description: "" }), "string");
+  eq("a price below zero is refused", itemProblem({ ...good, retailPrice: -5 }), "A price can't be below zero.");
+  eq("and a cost below zero", itemProblem({ ...good, unitCost: -1 }), "A cost can't be below zero.");
+  eq("no price yet is not a problem: the register asks", itemProblem({ ...good, retailPrice: 0 }), null);
+
+  /* Every price that moves leaves a row of history, whichever screen moved
+     it. An invoice's cost change waits for as long as it is the item's
+     newest row, so a price changed in the list with no row left it asking. */
+  eq("a save that moved nothing leaves no history", priceMove({ retailPrice: 2.59, unitCost: 1.25 }, { retailPrice: 2.59, unitCost: 1.25 }), null);
+  eq("nor does a stray fraction of a cent", priceMove({ retailPrice: 2.59, unitCost: 1.25 }, { retailPrice: 2.5904, unitCost: 1.25 }), null);
+  eq("a price that moved leaves what it was and what it is", priceMove({ retailPrice: 2.59, unitCost: 1.25 }, { retailPrice: 2.79, unitCost: 1.25 }), { oldPrice: 2.59, newPrice: 2.79, oldCost: 1.25, newCost: 1.25 });
+  eq("a cost that moved alone leaves one too", priceMove({ retailPrice: 2.59, unitCost: 1.25 }, { retailPrice: 2.59, unitCost: 1.4 }), { oldPrice: 2.59, newPrice: 2.59, oldCost: 1.25, newCost: 1.4 });
+  eq("a new item at a price starts its history, with nothing before", priceMove(null, { retailPrice: 1.99, unitCost: 0 }), { oldPrice: null, newPrice: 1.99, oldCost: null, newCost: 0 });
+  eq("a new item with no price and no cost has none to start", priceMove(null, { retailPrice: 0, unitCost: 0 }), null);
+
+  /* Deleting. One click took an item's history with it. */
+  const unused = { invoices: 0, sales: 0, deals: 0, carriers: 0, stock: 0, levels: 0 };
+  eq("an item never used can be deleted", deleteProblem("Typo", unused), null);
+  for (const k of Object.keys(unused) as (keyof typeof unused)[]) {
+    const why = deleteProblem("Coke 20oz", { ...unused, [k]: 1 });
+    eq(`one with ${k} cannot, and is told what to do instead`, typeof why === "string" && why.startsWith("Coke 20oz ") && /Untick For sale instead/.test(why), true);
+  }
+
+  /* A margin needs a cost. */
+  eq("a margin is said to the tenth", marginText(1.25, 2.5, true), "50.0%");
+  eq("no cost on file is said, not shown as a hundred percent", marginText(0, 10.25, true), "No cost");
+  eq("nothing for what is not for sale, or has no price", [marginText(1, 2, false), marginText(1, 0, true)], ["—", "—"]);
+  eq("a charge is known by its code, the one the register files it under", [isCharge("TAG-5692A0CA7C"), isCharge("049000028911"), new RegExp(`export const TAG_CODE = "${CHARGE_CODE}";`).test(read("lib/register/tagAdmin.ts"))], [true, false, true]);
+
+  /* The tiles. */
+  const shelf = [
+    { unitCost: 1, retailPrice: 2, forSale: true },                 // 50%
+    { unitCost: 3, retailPrice: 4, forSale: true },                 // 25%
+    { unitCost: 0, retailPrice: 10.25, forSale: true },             // no cost
+    { unitCost: 3, retailPrice: 2, forSale: true },                 // below cost, -50%
+    { unitCost: 3.5, retailPrice: 0, forSale: true },               // no price yet
+    { unitCost: 0.4, retailPrice: 0, forSale: false },              // the store's own
+    { unitCost: 0, retailPrice: 0.05, forSale: true, charge: true },// a bottle deposit
+  ];
+  const tiles = bookTiles(shelf);
+  eq("an item with no cost is not a hundred percent margin: it is left out and counted", [Math.round(tiles.avgMargin * 10) / 10, tiles.noCost], [8.3, 1]);
+  eq("a charge that rings with other items is not something for sale", [tiles.forSale, tiles.ownUse, tiles.unpriced, tiles.belowCost], [5, 1, 1, 1]);
+
+  /* A tile opens Search on its own question. Answered here the way the
+     search route answers it, the list is as long as the tile's figure. */
+  const answers = (ask: BookQuestion) => {
+    const f = QUESTIONS[ask].filters;
+    const cmp = (op: string | undefined, v: string | undefined, actual: number) => (v === undefined ? true : op === "lt" ? actual < Number(v) : actual > Number(v));
+    return shelf.filter((i) => {
+      if (f.active === "yes" && !i.forSale) return false;
+      if (f.charges === "no" && i.charge) return false;
+      const margin = i.retailPrice > 0 ? ((i.retailPrice - i.unitCost) / i.retailPrice) * 100 : 0;
+      return cmp(f.priceOp, f.price, i.retailPrice) && cmp(f.costOp, f.cost, i.unitCost) && cmp(f.marginOp, f.margin, margin);
+    }).length;
+  };
+  eq("each tile's list is as long as its figure", [answers("unpriced"), answers("belowCost"), answers("noCost")], [tiles.unpriced, tiles.belowCost, tiles.noCost]);
+  const search = read("app/api/pricebook/search/route.ts");
+  eq("the search can leave the charges out, as the tiles do", /if \(q\.get\("charges"\) === "no"\) where\.NOT = \{ upc: \{ startsWith: CHARGE_CODE \} \};/.test(search), true);
+
+  /* The list's own save and delete. */
+  const route = read("app/api/pricebook/items/route.ts");
+  eq("the list refuses what may not be kept", /refuse: itemProblem,/.test(route), true);
+  eq("an edit looks at the item before and after, as the signed-in store's",
+     /const before = id \? await prisma\.item\.findFirst\(\{ where: \{ id, storeId: session\.storeId \}, select: FIGURES \}\) : null;\s*const res = await h\.PATCH\(request\);\s*if \(!res\.ok \|\| !id \|\| !before\) return res;\s*const after = await prisma\.item\.findFirst\(\{ where: \{ id, storeId: session\.storeId \}, select: FIGURES \}\);\s*const move = after \? priceMove\(before, after\) : null;\s*if \(move\) await record\(session\.storeId, id, move\);/.test(route), true);
+  eq("the history it leaves is the scan box's kind", /data: \{ storeId, itemId, \.\.\.move, reason: "manual", effectiveOn: todayStr\(\) \},/.test(route), true);
+  eq("a new item's history starts once, even when the add is sent twice", /const move = item && has === 0 \? priceMove\(null, item\) : null;/.test(route), true);
+  eq("a delete is asked about first, of the signed-in store, and refused before anything goes",
+     /where: \{ id, storeId: session\.storeId \},\s*select: \{ description: true, _count:/.test(route) && /if \(why\) return NextResponse\.json\(\{ error: why \}, \{ status: 409 \}\);\s*\}\s*\}\s*return h\.DELETE\(request\);/.test(route), true);
+  eq("sales count against a delete, of this store's sales", /prisma\.registerSaleLine\.count\(\{ where: \{ storeId: session\.storeId, itemId: id \} \}\)/.test(route), true);
+
+  /* The screens. */
+  const screen = read("components/modules/ShiftModule.tsx");
+  const found = read("components/modules/PriceSearch.tsx");
+  const scan = read("components/modules/ScanPrice.tsx");
+  const common = read("components/modules/common.tsx");
+  eq("a tile with something to show opens the list of it", /onClick: book\.unpriced \? \(\) => ask\("unpriced"\) : undefined/.test(screen) && /onClick: book\.belowCost \? \(\) => ask\("belowCost"\) : undefined/.test(screen) && /onClick: book\.noCost \? \(\) => ask\("noCost"\) : undefined/.test(screen), true);
+  eq("and a tile that can be pressed is a button", /t\.onClick \? \(\s*<button key=\{i\} type="button" className=\{`tile tap/.test(common), true);
+  eq("Search is opened on the tile's question and tells the screen when it saves", /<PriceSearch departments=\{depts\} onToast=\{onToast\} onChanged=\{changed\} preset=\{preset\} \/>/.test(screen), true);
+  eq("the question goes in the boxes and is answered without a second press", /const filters = \{ \.\.\.BLANK, \.\.\.QUESTIONS\[presetAsk\]\.filters \};/.test(found) && /void ask\(filters\)\.then\(/.test(found), true);
+  eq("a found line can be changed where it was found, through the list's own save", /<EditRow/.test(found) && /fetch\("\/api\/pricebook\/items", \{\s*method: "PATCH",/.test(found), true);
+  eq("with the price and the margin it makes, each typed from the other", /<PriceBox cost=\{Number\(cost\) \|\| 0\} price=\{price\} onPrice=\{setPrice\} label="Price each" name=\{name\} \/>/.test(found), true);
+  eq("a charge is not edited from Search", /\{!isCharge\(r\.upc\) && \(\s*<button className="btn btn-ghost btn-sm" onClick=\{\(\) => setEditing\(r\.id\)\}>/.test(found), true);
+  eq("switched off is called not for sale, on every screen", /discontinued|Discontinued/.test(found), false);
+  eq("the list says the department, and no margin without a cost", /\{ key: "department", label: "Department",/.test(screen) && /format: \(r\) => marginText\(Number\(r\.unitCost\), Number\(r\.retailPrice\), r\.active !== false\),/.test(screen), true);
+  eq("Scan & price takes a margin and sets the price that makes it", /const next = e\.target\.value\.trim\(\) === "" \? null : priceAtMargin\(costNow, Number\(e\.target\.value\)\);\s*if \(next !== null\) setPrice\(next\.toFixed\(2\)\);/.test(scan), true);
+  eq("and says a margin only where there is a cost", /const margin = costNow > 0 && Number\(price\) > 0 \?/.test(scan), true);
 }
