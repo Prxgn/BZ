@@ -16,6 +16,7 @@ import {
   activatedTodayCount,
   beginForDate,
   bookLabel,
+  matchesGameSearch,
   bySlot,
   counterBooks,
   soldOutBy,
@@ -1052,15 +1053,8 @@ export function CounterPanel({
         : view === "free"
           ? freeBooks(data)
           : vendingBooks(data, activeMachine, selectedDate);
-    if (term) {
-      b = b.filter(
-        (bk) =>
-          bookLabel(bk).toLowerCase().includes(term) ||
-          bk.bookNumber.toLowerCase().includes(term) ||
-          (bk.gameNumber || "").toLowerCase().includes(term) ||
-          (bk.gameName || "").toLowerCase().includes(term)
-      );
-    }
+    // By game number, from its first digit: see matchesGameSearch.
+    if (term) b = b.filter((bk) => matchesGameSearch(bk, term));
     // Box number first, so the on-screen list runs in the same order as the
     // rack the person is walking. Anything not placed yet falls to the bottom
     // in the old order (dearest first) rather than scattering through it.
@@ -1266,9 +1260,9 @@ export function CounterPanel({
         <div className="list-toolbar">
           <input
             className="search-input"
-            placeholder="Search any book"
-            aria-label="Search every book — returned and sold out included"
-            title="Searches every book in the store, wherever it is — counter, vending, safe, returned and sold out alike."
+            placeholder="Search by game number"
+            aria-label="Search every book by game number — returned and sold out included"
+            title="Type a game number. Finds every book of that game, wherever it is — counter, vending, safe, returned and sold out alike. A game's name works too."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

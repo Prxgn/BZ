@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { resolveTicketScan } from "@/lib/lottery/scan/parse";
-import { bookLabel, fmtDate, lottoMoney, safeBooks, tierClass, wholeBookProblem } from "@/lib/lottery/logic";
+import { bookLabel, fmtDate, lottoMoney, matchesGameSearch, safeBooks, tierClass, wholeBookProblem } from "@/lib/lottery/logic";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
 
@@ -39,13 +39,7 @@ export function WholeBookModal({ open, onClose }: { open: boolean; onClose: () =
       const hit = here.filter((b) => b.bookNumber === scanned.bookNumber);
       if (hit.length) return hit;
     }
-    return here.filter(
-      (b) =>
-        bookLabel(b).toLowerCase().includes(term) ||
-        b.bookNumber.toLowerCase().includes(term) ||
-        (b.gameNumber || "").toLowerCase().includes(term) ||
-        (b.gameName || "").toLowerCase().includes(term)
-    );
+    return here.filter((b) => matchesGameSearch(b, term));
   }, [data, search, selectedDate]);
 
   const book = chosen ? data.books.find((b) => b.bookNumber === chosen) ?? null : null;
@@ -110,7 +104,7 @@ export function WholeBookModal({ open, onClose }: { open: boolean; onClose: () =
       </p>
       <input
         className="search-input"
-        placeholder="Search the safe, or scan the book"
+        placeholder="Game number, or scan the book"
         aria-label="Search the safe for the book that was sold"
         style={{ width: "100%", marginBottom: 10 }}
         value={search}

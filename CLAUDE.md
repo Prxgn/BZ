@@ -476,6 +476,18 @@ Cash, Tab, Tab, Check used to leave the balance in Card as well, and a
 $384.95 invoice was saved as settled by $584.95. An offer that was typed
 over or changed at all is the person's own and stays.
 
+## Lottery search
+
+The search boxes on the lottery day screens (the counter, the safe, the
+return list, picking a whole book) go by one rule, `matchesGameSearch` in
+`lib/lottery/logic.ts`: a number typed is the **start of a game number**,
+and nothing else. It used to be looked for anywhere in the game, the pack
+and the name, so "17" found most of a store. Typed past the game number,
+the rest is the start of the pack, so a whole ticket number still lands on
+its book; words are a game's name. Lottery Office › Manage books keeps its
+own search, by book number or game, because that is where a pack is looked
+up by its own number.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

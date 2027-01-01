@@ -923,6 +923,33 @@ export function bookLabel(book: { gameNumber?: string; bookNumber: string }): st
   return book.gameNumber ? `${book.gameNumber}-${book.bookNumber}` : book.bookNumber;
 }
 
+/**
+ * What a lottery search box finds a book by: its game number, read from
+ * the first digit.
+ *
+ * It used to look for what was typed anywhere in the game number, the pack
+ * number and the name. Somebody after game 1763 typed "17" and got most of
+ * the store: every game of the 17-hundreds, and every pack that happened to
+ * have a 17 somewhere in it. A number typed here is the start of a game
+ * number and nothing else.
+ *
+ * Typed past the end of the game number, the rest is the start of the pack,
+ * so the whole number off a ticket still lands on its one book. Words are a
+ * game's name; a number is never looked for in a name, or "500" would find
+ * "$500 Blowout".
+ */
+export function matchesGameSearch(book: { gameNumber?: string; bookNumber: string; gameName?: string }, typed: string): boolean {
+  const term = typed.trim().toLowerCase();
+  if (!term) return true;
+  if (!/^[\d\s-]+$/.test(term)) return (book.gameName || "").toLowerCase().includes(term);
+  const digits = digitsOnly(term);
+  const game = digitsOnly(book.gameNumber || "");
+  if (digits.length <= game.length) return game.startsWith(digits);
+  // The label is game then pack, with the game written once.
+  const pack = digitsOnly(bookLabel(book)).slice(game.length);
+  return digits.startsWith(game) && pack.startsWith(digits.slice(game.length));
+}
+
 // Where a book physically is. One definition, because three panels were each
 // deciding it with their own ternary and a free book came out labelled
 // "Counter" in two of them.

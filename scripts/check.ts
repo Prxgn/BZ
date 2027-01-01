@@ -66,7 +66,7 @@ import { clampToToday, isFutureDate, isTooFarAhead, maxAcceptableDate } from "..
 import { bookNumberForScan, parseTicketBarcode, resolveTicketScan } from "../lib/lottery/scan/parse";
 import { SCAN_PROFILES, deriveProfile, effectiveProfile, learnLayout, looksLikeRetailBarcode, parseLayouts, profileForDigits, serializeLayouts } from "../lib/lottery/scan/profiles";
 import { soldFor, dollarsFor, remainingValue, currentPosition, computeWeekTotals, money, lottoMoney, bySlot, readingHistory } from "../lib/lottery/logic";
-import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, onlineNetForDate } from "../lib/lottery/logic";
+import { bookLabel, booksMissingReading, counterBooks, freeBooks, freeSalesTodayTotal, matchesGameSearch, onlineNetForDate } from "../lib/lottery/logic";
 import { displayTiles, displayPriceTiers, digitsOnly, fitColumns, rackSlots } from "../lib/lottery/logic";
 import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paArtwork";
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
@@ -9060,7 +9060,7 @@ section("One way through the day");
   // The placeholder used to run off the end of its own box mid-sentence.
   const placeholder = tsx.match(/placeholder="(Search[^"]*)"/)?.[1] ?? "";
   eq("the search box asks something short enough to read", placeholder.length <= 24, true);
-  eq("and says the rest where there is room for it", /title="Searches every book in the store/.test(tsx), true);
+  eq("and says the rest where there is room for it", /title="Type a game number\. Finds every book of that game, wherever it is/.test(tsx), true);
   eq("a search shows game names whole", /table\.data-table\.searching \.book-cell \.book-game\{max-width:none/.test(css), true);
 }
 
@@ -12490,4 +12490,41 @@ section("Three faults a full store day turned up");
   eq("and the count of what is marked leaves those lines out", /ownUseCount\(d, known\) > 0 && ` \$\{ownUseCount\(d, known\)\} marked not for sale\.`/.test(screen), true);
   const stock = read("components/modules/StoreInventory.tsx");
   eq("Inventory gives them a heading that says what is wrong", /\{g\.key === "nobook" && ": no barcode that checks out on the invoice"\}/.test(stock), true);
+}
+
+section("Lottery search goes by game number");
+{
+  /* It looked for what was typed anywhere in the game, the pack and the
+     name, so "17" found most of a store. */
+  const shelf = [
+    { gameNumber: "1763", bookNumber: "0182941", gameName: "$500,000 a Year for Life" },
+    { gameNumber: "1774", bookNumber: "0062045", gameName: "$500 Blowout" },
+    { gameNumber: "1774", bookNumber: "0062046", gameName: "$500 Blowout" },
+    { gameNumber: "1790", bookNumber: "0017630", gameName: "Super Star" },
+    // Filed with its game already on it, because another game had the same pack.
+    { gameNumber: "1775", bookNumber: "1775-0077311", gameName: "Win It All" },
+    { gameNumber: "", bookNumber: "0317740", gameName: "" },
+  ];
+  const found = (typed: string) => shelf.filter((b) => matchesGameSearch(b, typed)).map((b) => bookLabel(b));
+  eq("a game number finds that game's books and no other", found("1774"), ["1774-0062045", "1774-0062046"]);
+  eq("a pack that happens to hold the same digits is not found", [found("1763"), found("0062")], [["1763-0182941"], []]);
+  eq("it is read from the first digit, so it narrows as it is typed", [found("1").length, found("17").length, found("177"), found("79")], [5, 5, ["1774-0062045", "1774-0062046", "1775-0077311"], []]);
+  eq("a number is never looked for in a name", found("500"), []);
+  eq("typed on past the game, the rest is the start of the pack", [found("1774-00620"), found("17740062046"), found("1774 0062046"), found("1774-9")], [["1774-0062045", "1774-0062046"], ["1774-0062046"], ["1774-0062046"], []]);
+  eq("and the game still has to be the book's own", [found("1790-0062046"), found("1763-0062")], [[], []]);
+  eq("a book filed with its game on it is found the same way", [found("1775"), found("1775-0077311"), found("17750077311")], [["1775-0077311"], ["1775-0077311"], ["1775-0077311"]]);
+  eq("a book whose game nobody knows is found by the start of its own number", [found("0317"), found("1774").includes("0317740")], [["0317740"], false]);
+  eq("words are a game's name", [found("blowout"), found("  Super "), found("$500 b")], [["1774-0062045", "1774-0062046"], ["1790-0017630"], ["1774-0062045", "1774-0062046"]]);
+  eq("nothing typed is every book", found("  ").length, shelf.length);
+
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  const panel = read("components/lottery/DailyPanels.tsx");
+  const modals = read("components/lottery/Modals.tsx");
+  const whole = read("components/lottery/WholeBook.tsx");
+  eq("the lottery page searches by the rule", /if \(term\) b = b\.filter\(\(bk\) => matchesGameSearch\(bk, term\)\);/.test(panel), true);
+  eq("and says so in the box", /placeholder="Search by game number"/.test(panel), true);
+  eq("the safe and the return list go by it too", (modals.match(/if \(term\) b = b\.filter\(\(bk\) => matchesGameSearch\(bk, term\)\);/g) ?? []).length, 2);
+  eq("and so does picking a whole book, after a scan has had its turn", /if \(hit\.length\) return hit;\s*\}\s*return here\.filter\(\(b\) => matchesGameSearch\(b, term\)\);/.test(whole), true);
+  eq("no lottery day screen still looks inside the pack number", [panel, modals, whole].map((f) => /bookNumber\.toLowerCase\(\)\.includes\(term\)/.test(f)), [false, false, false]);
 }

@@ -8,7 +8,7 @@ import { bookNumberForScan, resolveTicketScan, sameGame } from "@/lib/lottery/sc
 import { lookupPaGame } from "@/lib/lottery/scan/paGames";
 import { useLottery } from "./context";
 import { Overlay } from "./primitives";
-import { bookLabel, digitsOnly, fmtDate, isWholeBook, lottoMoney, safeBooks, soldOutProblem, tierClass } from "@/lib/lottery/logic";
+import { bookLabel, digitsOnly, fmtDate, isWholeBook, lottoMoney, matchesGameSearch, safeBooks, soldOutProblem, tierClass } from "@/lib/lottery/logic";
 import { localToday } from "@/lib/lottery/dates";
 import type { LotteryStateCode } from "@/lib/lottery/types";
 
@@ -259,14 +259,7 @@ export function ActivateModal({
   const books = useMemo(() => {
     const term = search.toLowerCase();
     let b = safeBooks(data);
-    if (term)
-      b = b.filter(
-        (bk) =>
-          bookLabel(bk).toLowerCase().includes(term) ||
-          bk.bookNumber.toLowerCase().includes(term) ||
-          (bk.gameNumber || "").toLowerCase().includes(term) ||
-          (bk.gameName || "").toLowerCase().includes(term)
-      );
+    if (term) b = b.filter((bk) => matchesGameSearch(bk, term));
     return b;
   }, [data, search]);
 
@@ -306,7 +299,7 @@ export function ActivateModal({
         <>
           <input
             className="search-input"
-            placeholder="Search safe inventory..."
+            placeholder="Search the safe by game number"
             style={{ width: "100%", marginBottom: 10 }}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -460,13 +453,13 @@ export function ReturnModal({ open, onClose }: { open: boolean; onClose: () => v
   const books = useMemo(() => {
     const term = search.toLowerCase();
     let b = data.books.filter((bk) => bk.status === "safe" || bk.status === "counter" || bk.status === "vending" || bk.status === "free");
-    if (term) b = b.filter((bk) => bk.bookNumber.toLowerCase().includes(term) || (bk.gameNumber || "").toLowerCase().includes(term) || (bk.gameName || "").toLowerCase().includes(term));
+    if (term) b = b.filter((bk) => matchesGameSearch(bk, term));
     return b.slice().sort((a, b2) => a.bookNumber.localeCompare(b2.bookNumber));
   }, [data, search]);
 
   return (
     <Overlay open={open} onClose={onClose} title="Return a Book">
-      <input className="search-input" placeholder="Search any book that is still out..." style={{ width: "100%", marginBottom: 10 }} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input className="search-input" placeholder="Search by game number" style={{ width: "100%", marginBottom: 10 }} value={search} onChange={(e) => setSearch(e.target.value)} />
       <ul className="row-list">
         {books.map((b) => (
           <BookRow
