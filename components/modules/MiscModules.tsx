@@ -5,6 +5,7 @@ import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } f
 import { LOTTERY_STATES } from "@/lib/lottery/types";
 import { MIN_PASSWORD } from "@/lib/auth/passwordRules";
 import { RecordBar, useRecordForm } from "../useRecordForm";
+import { AppearancePanel } from "./AppearancePanel";
 
 /* ---------------------------------------------------------
    Bank — pending in/out, cleared by ticking a row.
@@ -793,6 +794,11 @@ export function AccountModule({ userEmail, onToast }: { userEmail: string; onToa
           </div>
         </div>
       </div>
+
+      {/* Here as well as in Setup, because Setup is the owner's and the look
+          is the device's: a till signed in as a clerk would otherwise have
+          no way to change it, and one left dark would stay dark. */}
+      <AppearancePanel />
     </div>
   );
 }

@@ -529,6 +529,21 @@ day back into the steps. A closed day shows no Scan mode and no Finish
 Day, its starting screen says "See the day", and Re-open brings all of
 that back. Nothing is locked by closing, as before.
 
+## Appearance
+
+How the app looks is chosen in **Setup › Appearance** (and on Account, so
+a till signed in as a clerk is not stuck with what it has): Navy & gold,
+Dawn, or Dark. There is no switch in the side bar any more. `LOOKS` in
+`lib/appearance.ts` (pure) is the one list. The stylesheet has a block a
+look, the script in `app/layout.tsx` is built from the list (`BOOT_LOOK`)
+so the saved look is on in the first paint, and the panel draws each look
+from the list's own colours. It is the **device's**, in localStorage under
+the key the Night switch used, so a device that was dark stays dark. A
+store-wide look would need a column. A light look is **tokens only** — no
+selector of its own — and its block goes above the night theme, because
+the older checks read everything from the night selector down as night.
+Nothing changes the look by itself, not the monitor and not the clock.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

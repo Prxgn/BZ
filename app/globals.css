@@ -2728,6 +2728,44 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 }
 
 /* ============================================================
+   DAWN
+   ------------------------------------------------------------
+   A second light look, picked in Setup under Appearance: dusk
+   purple where the navy is, sunrise orange where the ochre is,
+   on a warm page. Light in every other respect, so it is only
+   the tokens: every rule written for the default serves it, and
+   nothing here may be a selector of its own. A token this block
+   leaves out keeps the default's value, which is how the money
+   colours and the price tiers stay what the stores have learned.
+
+   It sits above the night theme and not at the end of the file:
+   the checks read everything from the night selector down as
+   night, and a light palette down there was taken for a dark one.
+   ============================================================ */
+:root[data-theme="dawn"]{
+  color-scheme:light;
+  --paper:#FAF6F1;
+  --sunken:#FAF6F1;
+  --paper-dim:#F0E9E0;
+  --ink:#2B2340;
+  --ink-soft:#6E6480;
+  --ink-strong:#2B2340;
+  --green:#2B2340;
+  --green-soft:#43385F;
+  --gold:#F4A259;
+  /* Orange dark enough to be read as text on a card: the fill is 2:1
+     there, as the ochre it replaces was. */
+  --gold-ink:#A4561A;
+  --gold-soft:#FDF0E3;
+  --gold-bg:#FDF0E3;
+  --line:#E6DDD2;
+  --rule-strong:#CDBFAF;
+  --table-head-bg:#F3ECE4;
+  --chart-1:#43385F;
+  --chart-2:#F4A259;
+}
+
+/* ============================================================
    NIGHT THEME
    ------------------------------------------------------------
    Applied only when someone turns it on — there is no
@@ -2850,37 +2888,26 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
   .loc-vending{background:var(--paper-dim);color:var(--ink);}
 }
 
-/* The Night switch. A switch, not a cycle — one setting that is on or off,
-   which is what it is. It sits on the navy chrome in every placement, so it
-   keeps the chrome's cream-on-navy colouring in both themes. */
-.night-switch{
-  display:inline-flex;align-items:center;gap:8px;
-  background:transparent;border:0;cursor:pointer;padding:4px 2px;
-  font-family:var(--sans);font-size:11px;font-weight:700;letter-spacing:0.3px;
-  color:rgba(247,244,236,0.72);
+/* Appearance, in Setup: a look a card, each drawn in its own colours
+   (inline, from lib/appearance.ts) so all of them can be seen while only
+   one is on. The frame around them is the current look's. */
+.looks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px;}
+.look{
+  display:flex;flex-direction:column;gap:6px;text-align:left;cursor:pointer;
+  background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px;
+  font-family:var(--sans);color:var(--ink);
 }
-.night-switch:hover{color:var(--gold-soft);}
-.night-switch:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px;}
-.night-track{
-  position:relative;flex:none;width:30px;height:17px;border-radius:999px;
-  background:rgba(247,244,236,0.18);transition:background .15s ease;
-}
-.night-knob{
-  position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
-  background:var(--gold-soft);transition:transform .15s ease;
-}
-.night-switch.on .night-track{background:var(--gold);}
-.night-switch.on .night-knob{transform:translateX(13px);background:var(--green);}
-.night-switch.on{color:var(--gold-soft);}
-.side-nav-footer .night-switch{align-self:flex-start;margin-bottom:10px;}
-/* On the module sheet it sits on paper rather than on the rail. */
-.module-menu-list ~ div .night-switch{color:var(--ink-soft);}
-.module-menu-list ~ div .night-track{background:rgba(22,36,58,0.18);}
-.module-menu-list ~ div .night-knob{background:var(--card);}
-.module-menu-list ~ div .night-switch.on{color:var(--ink);}
-@media (prefers-reduced-motion: reduce){
-  .night-track,.night-knob{transition:none;}
-}
+.look:hover{border-color:var(--rule-strong);}
+.look:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.look.on{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-bg);}
+.look-pic{display:flex;height:84px;border-radius:8px;overflow:hidden;border:1px solid var(--line);}
+.look-rail{flex:none;width:26%;display:flex;align-items:flex-start;padding:10px 0 0 6px;}
+.look-rail i{display:block;width:3px;height:16px;border-radius:2px;}
+.look-card{flex:1;margin:10px;border-radius:6px;padding:9px;display:flex;flex-direction:column;gap:6px;box-shadow:0 1px 2px rgba(0,0,0,.12);}
+.look-card b{display:block;height:5px;border-radius:3px;width:86%;}
+.look-card em{display:block;height:9px;width:34%;border-radius:5px;margin-top:auto;}
+.look-name{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--ink-strong);}
+.look-blurb{font-size:12px;color:var(--ink-soft);line-height:1.35;}
 
 /* ---------------------------------------------------------
    The demo beside the sign-in box.

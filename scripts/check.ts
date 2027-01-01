@@ -102,6 +102,7 @@ import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parse
 import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { bookDays, bookRows, daysBetween, fuelBook, gradeNow, marginOf, monthDays, monthName, monthStep } from "../lib/modules/fuelBook";
+import { BOOT_LOOK, LOOKS, LOOK_KEY, attrOf, lookOf } from "../lib/appearance";
 import { blankReading, boxOr, boxesOf, dayVariance, gallonsIn, gradesOnHand, readingEnd, readingNow, readingSaid, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -7704,8 +7705,8 @@ section("Reading a month");
 
   // Both themes define the rule it is drawn with, or dark mode draws it in
   // whatever the browser falls back to.
-  eq("the strong rule is defined twice, once per theme",
-     (css.match(/--rule-strong:/g) ?? []).length, 2);
+  eq("the strong rule is defined once per look",
+     (css.match(/--rule-strong:/g) ?? []).length, LOOKS.length);
 
   // The month grid shows what a day looks like, not only what the month did.
   const money = readFileSync(join(findRoot(), "components/modules/monthly/panels.tsx"), "utf8");
@@ -12716,4 +12717,91 @@ section("Invoices by day, and a PDF said first");
   eq("an empty day says how to find one that is not", /No invoice is dated this day\. Shaded days on the strip have one\./.test(screen), true);
   eq("the scan screen says a PDF is read, before it says how to photograph paper", scan.indexOf("Have the invoice as a PDF?") > 0 && scan.indexOf("Have the invoice as a PDF?") < scan.indexOf("For paper, take one photo a page"), true);
   eq("and its button names the PDF", /Choose a PDF or photos/.test(scan) && /const ACCEPT = "image\/\*,application\/pdf,/.test(scan), true);
+}
+
+section("Appearance: the looks, chosen in Setup");
+{
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const css = read("app/globals.css");
+
+  /* What a saved value means. */
+  eq("a device that never chose wears the default", lookOf(null), "classic");
+  eq("a device that was on Night stays dark, under the key the switch used", [LOOK_KEY, lookOf("dark")], ["theme", "dark"]);
+  eq("Dawn is a look", lookOf("dawn"), "dawn");
+  eq("a value nobody offers is the default, never an unstyled page", [lookOf("light"), lookOf("purple"), lookOf("")], ["classic", "classic", "classic"]);
+  eq("what is saved for a look is what reads back as it", LOOKS.map((l) => lookOf(attrOf(l.id))), LOOKS.map((l) => l.id));
+  eq("the default carries no attribute at all", attrOf("classic"), null);
+
+  /* The page-load script is built from the list. Run it, against a browser
+     that is two objects, for every look and for a value nobody offers. */
+  const boot = (savedValue: string | null) => {
+    let set: string | null = null;
+    const d = { setAttribute: (_: string, v: unknown) => { set = String(v); } };
+    const localStorage = { getItem: (k: string) => (k === LOOK_KEY ? savedValue : null) };
+    new Function("d", "localStorage", BOOT_LOOK)(d, localStorage);
+    return set;
+  };
+  eq("the first paint wears the saved look, whichever it is", LOOKS.map((l) => boot(l.attr)), LOOKS.map((l) => l.attr));
+  eq("and a value nobody offers is not put on the page", [boot("light"), boot("zzz")], [null, null]);
+  eq("the page itself runs that script", /\$\{BOOT_LOOK\}/.test(read("app/layout.tsx")), true);
+
+  /* Every look offered is a block of the stylesheet, or choosing it changes
+     nothing; and its little picture is in the block's own colours. */
+  const blockOf = (attr: string | null) => {
+    const sel = attr === null ? ":root{" : `:root[data-theme="${attr}"]{`;
+    const at = css.indexOf(sel);
+    return at < 0 ? null : css.slice(at, css.indexOf("\n}", at));
+  };
+  const tok = (block: string | null, name: string) => ((block ?? "").match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`)) ?? [])[1]?.toUpperCase() ?? null;
+  eq("every look has its colours in the stylesheet", LOOKS.map((l) => blockOf(l.attr) !== null), LOOKS.map(() => true));
+  for (const l of LOOKS) {
+    const b = blockOf(l.attr);
+    eq(`the picture of ${l.name} is drawn in its own colours`,
+       [l.swatch.rail, l.swatch.page, l.swatch.accent, l.swatch.ink].map((c) => c.toUpperCase()),
+       [tok(b, "green"), tok(b, "paper"), tok(b, "gold"), tok(b, "ink")]);
+  }
+
+  /* Dawn has to read. It is tokens only, so the figures that matter are
+     the pairs the default's own rules put together. */
+  const srgb = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => srgb(v / 255));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const dawn = blockOf("dawn");
+  const D = (name: string) => tok(dawn, name) ?? "#000000";
+  const card = "#FFFFFF";
+  const pairs: [string, string, string, number][] = [
+    ["body text on a card", D("ink"), card, 7],
+    ["body text on the page", D("ink"), D("paper"), 7],
+    ["muted text on a card", D("ink-soft"), card, 4.5],
+    ["muted text on a chip", D("ink-soft"), D("paper-dim"), 4.5],
+    ["accent text on a card", D("gold-ink"), card, 4.5],
+    ["accent text on a pale badge", D("gold-ink"), D("gold-bg"), 4.5],
+    ["dark type on the accent fill", D("green"), D("gold"), 4.5],
+    ["cream type on the side bar", D("gold-soft"), D("green"), 7],
+    ["the accent on the side bar", D("gold"), D("green"), 4.5],
+  ];
+  for (const [what, a, b, min] of pairs) eq(`Dawn: ${what} reads (${contrast(a, b).toFixed(1)}:1, needs ${min})`, contrast(a, b) >= min, true);
+  eq("Dawn is a light look to the browser's own controls", /data-theme="dawn"\]\{\s*color-scheme:\s*light\s*;/.test(css), true);
+  eq("Dawn is tokens and nothing else: no rule is written for it alone", (css.match(/data-theme="dawn"/g) ?? []).length, 1);
+  eq("Dawn is not the default wearing another name", [D("green"), D("gold")].some((c, i) => c !== [tok(blockOf(null), "green"), tok(blockOf(null), "gold")][i]), true);
+
+  /* Where it is chosen. */
+  const setup = read("components/modules/SetupModule.tsx");
+  const shell = read("components/lottery/AppShell.tsx");
+  const panel = read("components/modules/AppearancePanel.tsx");
+  eq("Setup has an Appearance section", /\{ id: "appearance", label: "Appearance",/.test(setup) && /\{tab === "appearance" && <AppearancePanel \/>\}/.test(setup), true);
+  eq("the Night switch is off every screen's side bar", /ThemeToggle|night-switch/.test(shell) || existsSync(join(root, "components/lottery/ThemeToggle.tsx")) || /\.night-switch/.test(css), false);
+  eq("a clerk's device can still be changed, from Account", /<AppearancePanel \/>/.test(read("components/modules/MiscModules.tsx")), true);
+  eq("the panel offers every look on the list", /\{LOOKS\.map\(\(l\) => \(/.test(panel), true);
+  eq("choosing one puts it on the page and keeps it on this device",
+     /if \(attr\) root\.setAttribute\("data-theme", attr\);\s*else root\.removeAttribute\("data-theme"\);/.test(panel) && /if \(attr\) localStorage\.setItem\(LOOK_KEY, attr\);\s*else localStorage\.removeItem\(LOOK_KEY\);/.test(panel), true);
+  eq("nothing changes the look by itself", /prefers-color-scheme|matchMedia/.test(panel + read("lib/appearance.ts")), false);
 }

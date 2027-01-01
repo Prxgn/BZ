@@ -7,7 +7,6 @@ import type { LotteryData } from "@/lib/lottery/types";
 import { LotteryApp } from "./LotteryApp";
 import { Overlay, Toast } from "./primitives";
 import { MODULE_GROUPS, MODULES } from "@/lib/lottery/modules";
-import { ThemeToggle } from "./ThemeToggle";
 import { canSeeModule } from "@/lib/auth/policy";
 import { LockedModule } from "../modules/LockedModule";
 import { useLotteryStore } from "@/lib/lottery/store";
@@ -399,7 +398,6 @@ export function AppShell({
             <div className="side-nav-footer">
               {layoutToggle}
               {panelToggle}
-              <ThemeToggle />
               {signedIn}
             </div>
           </div>
@@ -414,7 +412,6 @@ export function AppShell({
             <div className="top-nav-right">
               {layoutToggle}
             {panelToggle}
-              <ThemeToggle />
               <a
                 href="#"
                 className="top-logout"
@@ -483,7 +480,6 @@ export function AppShell({
         <div style={{ padding: "12px 4px 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
           {layoutToggle}
             {panelToggle}
-          <ThemeToggle />
         </div>
         <p className="footer-note">
           Signed in as {userEmail} ·{" "}

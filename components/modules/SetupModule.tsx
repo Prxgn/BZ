@@ -8,6 +8,7 @@ import { StorePanel } from "./StorePanel";
 import { ScannerPanel } from "./ScannerPanel";
 import { StaffPanel } from "./StaffPanel";
 import { LayoutPanel } from "./LayoutPanel";
+import { AppearancePanel } from "./AppearancePanel";
 import { FuelSetupPanel } from "./FuelSetupPanel";
 
 export function SetupModule({ onToast, start }: { onToast: (m: string) => void; start?: string }) {
@@ -38,6 +39,7 @@ export function SetupModule({ onToast, start }: { onToast: (m: string) => void; 
     { id: "banks", label: "Banks", icon: "\u2616", count: banks.rows.length },
     { id: "fuel", label: "Fuel", icon: "\u26FD", count: tanks.rows.length },
     { id: "layout", label: "Layout", icon: "\u25EB" },
+    { id: "appearance", label: "Appearance", icon: "\u25D0" },
     { id: "scanner", label: "Scanner", icon: "\u2016" },
   ];
 
@@ -60,6 +62,8 @@ export function SetupModule({ onToast, start }: { onToast: (m: string) => void; 
       {tab === "staff" && <StaffPanel onToast={onToast} />}
 
       {tab === "layout" && <LayoutPanel onToast={onToast} />}
+
+      {tab === "appearance" && <AppearancePanel />}
 
       {tab === "scanner" && <ScannerPanel onToast={onToast} />}
 
