@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { money } from "../common";
 import { DayBars, GraphPanel, TankGauge } from "../charts";
+import { FuelBookPanel } from "./FuelBook";
 
 interface GradeRow {
   grade: string;
@@ -95,12 +96,17 @@ export function MonthlyFuelPanel({
 
   if (!d || loadedRange !== range) return <div className="empty-state">Building the month…</div>;
 
+  /* A store with no tanks on file still buys and sells fuel, and the book
+     is built from the deliveries and the close-out: it is shown either way. */
   if (d.tanks.length === 0) {
     return (
-      <div className="empty-state">
-        <p style={{ fontWeight: 700, marginBottom: 6 }}>No tanks set up</p>
-        <p>Add each underground tank under Fuel → Tanks, and this fills in from the readings taken against them.</p>
-      </div>
+      <>
+        <FuelBookPanel start={start} end={end} onToast={onToast} />
+        <div className="empty-state">
+          <p style={{ fontWeight: 700, marginBottom: 6 }}>No tanks set up</p>
+          <p>Add each underground tank under Fuel → Tanks, and what is in the ground fills in from the readings taken against them.</p>
+        </div>
+      </>
     );
   }
 
@@ -116,6 +122,10 @@ export function MonthlyFuelPanel({
 
   return (
     <>
+      {/* The book first: what fuel made is what the month is opened for.
+          The gauges and the reading figures under it are the tanks' side. */}
+      <FuelBookPanel start={start} end={end} onToast={onToast} />
+
       <div className="tanks">
         {d.tanks.map((t) => (
           <TankGauge

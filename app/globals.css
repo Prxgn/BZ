@@ -2696,6 +2696,32 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .fuel-tank-body .tank-tube{height:150px;}
 .fuel-tank .count-pill.on{background:var(--green);color:#fff;}
 .fuel-left{color:var(--ink-strong);}
+
+/* The fuel book. A card a grade, then one narrow table: it replaced a grid
+   ten columns a grade wide, which is why nothing here scrolls sideways on
+   a laptop. */
+.fuel-grades{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px;}
+.fuel-grade{
+  display:flex;flex-direction:column;gap:2px;text-align:left;cursor:pointer;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 15px 12px;
+  font:inherit;color:var(--ink);
+}
+.fuel-grade:hover{border-color:var(--gold);}
+.fuel-grade.on{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold-bg);}
+.fuel-grade .lbl{font-size:11.5px;font-weight:700;letter-spacing:0.2px;color:var(--ink-soft);text-transform:uppercase;}
+.fuel-grade .val{font-family:var(--mono);font-size:23px;font-weight:700;letter-spacing:-0.5px;color:var(--ink-strong);}
+.fuel-grade .val.neg{color:var(--red);}
+.fuel-grade .sub{font-size:11.5px;color:var(--ink-soft);margin-bottom:7px;}
+.fuel-grade .row{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding-top:5px;border-top:1px dashed var(--line);margin-top:3px;color:var(--ink-soft);}
+.fuel-grade .row b{font-family:var(--mono);font-weight:700;color:var(--ink);}
+.fuel-book table.data-table{min-width:0;}
+.fuel-book td.fb-book{color:var(--ink-soft);}
+.fuel-book td.fb-note{font-family:inherit;color:var(--ink-soft);}
+/* The day the truck came is the row the eye is looking for. */
+.fuel-book table.grid-table tbody tr.fb-drop td{background:var(--gold-bg);}
+.fuel-book table.grid-table tbody tr.fb-drop td.fb-note{color:var(--ink-strong);font-weight:700;}
+.month-step{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink-strong);}
+.month-step span{min-width:128px;text-align:center;}
 @media (max-width:520px){
   .fuel-tank-body{grid-template-columns:1fr;}
   .fuel-tank-body .tank-tube{height:84px;}

@@ -7,6 +7,8 @@ import {
   type ReadingBoxes, type TankFacts,
 } from "@/lib/modules/fuel";
 import { DayPicker } from "./DayPicker";
+import { FuelBookPanel } from "./monthly/FuelBook";
+import { monthDays, monthName, monthStep } from "@/lib/modules/fuelBook";
 import { TankGauge } from "./charts";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
@@ -254,7 +256,11 @@ const READING_BOXES = [
 
 export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const [date, setDate] = useState(todayStr());
-  const [tab, setTab] = useState<"readings" | "tanks">("readings");
+  const [tab, setTab] = useState<"readings" | "month" | "tanks">("readings");
+  // The month the book is open on. It follows the day being read until
+  // somebody steps it themselves.
+  const [stepped, setStepped] = useState<string | null>(null);
+  const month = stepped ?? date.slice(0, 7);
   const { rows: tanks, loading: tanksLoading } = useCollection("/api/setup/tanks", onToast);
   const { rows, loading: readingsLoading, reload } = useCollection(`/api/fuel/readings?date=${date}`, onToast);
 
@@ -310,6 +316,9 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
           <button className={tab === "readings" ? "active" : ""} onClick={() => setTab("readings")}>
             Readings
           </button>
+          <button className={tab === "month" ? "active" : ""} onClick={() => setTab("month")}>
+            Month
+          </button>
           <button className={tab === "tanks" ? "active" : ""} onClick={() => setTab("tanks")}>
             Tanks
           </button>
@@ -317,9 +326,28 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
         {/* The same strip of days as Daily: a reading is taken every day,
             and the native date box is three gestures to go back one. */}
         {tab === "readings" && <DayPicker date={date} onChange={setDate} />}
+        {tab === "month" && (
+          <div className="month-step">
+            <button type="button" className="btn btn-ghost btn-sm" aria-label="The month before" onClick={() => setStepped(monthStep(month, -1))}>
+              &#8249;
+            </button>
+            <span>{monthName(month)}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="The month after"
+              disabled={month >= todayStr().slice(0, 7)}
+              onClick={() => setStepped(monthStep(month, 1))}
+            >
+              &#8250;
+            </button>
+          </div>
+        )}
       </div>
 
-      {tab === "tanks" ? (
+      {tab === "month" && <FuelBookPanel {...monthDays(month)} onToast={onToast} />}
+
+      {tab === "month" ? null : tab === "tanks" ? (
         <CrudPanel
           title="Tanks"
           endpoint="/api/setup/tanks"

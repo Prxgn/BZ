@@ -101,6 +101,7 @@ import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/man
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
+import { bookDays, bookRows, daysBetween, fuelBook, gradeNow, marginOf, monthDays, monthName, monthStep } from "../lib/modules/fuelBook";
 import { blankReading, boxOr, boxesOf, dayVariance, gallonsIn, gradesOnHand, readingEnd, readingNow, readingSaid, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
@@ -12595,4 +12596,103 @@ section("The Fuel page: a card a tank");
   /* "Next reading" would leave an empty card over a reading still on file. */
   eq("a card's save bar offers no next one", /<RecordBar rec=\{rec\} what="reading" single \/>/.test(page), true);
   eq("which the bar leaves out when it is told there is only one", /\{single \? \(\s*editing && \(\s*<button type="button" className="btn btn-ghost btn-sm" onClick=\{\(\) => void rec\.discard\(\)\}>\s*Delete it/.test(bar), true);
+}
+
+section("The fuel book: a month of fuel, a day a row");
+{
+  /* Bought, sold, in the ground and what a gallon made were on four
+     screens. The book lays them on one, and stores nothing. */
+  const days = daysBetween("2026-12-01", "2026-12-05");
+  const book = fuelBook({
+    days,
+    share: 0.35,
+    tanks: [{ id: "t1", grade: "REG" }, { id: "t2", grade: "PRE" }, { id: "t3", grade: "DSL" }],
+    carried: { t1: 5000, t2: 1000, t3: null },
+    costBefore: { REG: 3.293, PRE: 4.317, DSL: null },
+    sales: [
+      { date: "2026-12-01", grade: "REG", gallons: 1000, amount: 3470 },
+      { date: "2026-12-01", grade: "MID", gallons: 100, amount: 387 },
+      { date: "2026-12-01", grade: "PRE", gallons: 50, amount: 222 },
+      { date: "2026-12-01", grade: "DSL", gallons: 100, amount: 399 },
+      { date: "2026-12-02", grade: "REG", gallons: 1000, amount: 3470 },
+      { date: "2026-12-04", grade: "REG", gallons: 1000, amount: 3470 },
+      { date: "2026-12-04", grade: "MID", gallons: 100, amount: 387 },
+    ],
+    deliveries: [
+      { date: "2026-12-02", lines: [{ grade: "REG", grossGallons: 7800, netGallons: 7759, amount: 24000, taxFreight: 675.33 }] },
+      { date: "2026-12-03", lines: [{ grade: "DSL", grossGallons: 500, netGallons: 500, amount: 0, taxFreight: 0 }] },
+    ],
+    readings: [
+      { tankId: "t1", date: "2026-12-03", openGallons: 0, deliveredGallons: 0, soldGallons: 0, actualGallons: 10650 },
+      { tankId: "t3", date: "2026-12-05", openGallons: 400, deliveredGallons: 0, soldGallons: 50, actualGallons: 0 },
+    ],
+  });
+  const of = (g: string) => book.grades.find((x) => x.grade === g)!;
+  const reg = of("REG"), mid = of("MID"), pre = of("PRE"), dsl = of("DSL");
+
+  eq("every grade the store has, in the order the pump lists them", book.grades.map((g) => [g.grade, g.inGround]), [["REG", true], ["MID", false], ["PRE", true], ["DSL", true]]);
+  eq("a day is a cell, for every grade", book.grades.map((g) => g.cells.length), [5, 5, 5, 5]);
+  eq("a sale is priced at its money over its gallons", [reg.cells[0].sold, pre.cells[0].sold], [{ gallons: 1000, amount: 3470, price: 3.47 }, { gallons: 50, amount: 222, price: 4.44 }]);
+  eq("a gallon costs what the last delivery came to, from before the month if need be", [reg.cells[0].cost, pre.cells[0].cost, pre.cells[4].cost], [3.293, 4.317, 4.317]);
+  eq("a delivery is the gallons billed and the whole of what they cost", reg.cells[1].bought, { gallons: 7759, amount: 24675.33, price: 24675.33 / 7759 });
+  eq("and re-prices its grade from the day it lands", [reg.cells[1].cost, reg.cells[2].cost, reg.cells[4].cost], [3.18, 3.18, 3.18]);
+  eq("a load with no dollars on it yet is a delivery with no price", dsl.cells[2].bought, { gallons: 500, amount: 0, price: null });
+  eq("and leaves the cost where it was, which for diesel is unknown", [dsl.cells[2].cost, dsl.cells[4].cost], [null, null]);
+  eq("nor does it wipe a cost that was known: the last priced load still stands",
+     fuelBook({ days, share: null, tanks: [{ id: "t1", grade: "REG" }], carried: {}, costBefore: { REG: 3.293 }, sales: [], readings: [],
+       deliveries: [{ date: days[1], lines: [{ grade: "REG", grossGallons: 6200, netGallons: 6200, amount: 0, taxFreight: 0 }] }] }).grades[0].cells.map((c) => c.cost),
+     [3.293, 3.293, 3.293, 3.293, 3.293]);
+  eq("margin is the price less the cost, and the day's profit its gallons times that", [reg.cells[0].margin, reg.cells[0].profit, reg.cells[1].margin, reg.cells[1].profit], [0.177, 177, 0.29, 290]);
+  eq("with no cost there is no margin: not a zero", [dsl.cells[0].margin, dsl.cells[0].profit, marginOf(3.5, null), marginOf(null, 3)], [null, null, null, null]);
+  eq("mid grade is costed from the regular and premium it is blended from", [mid.cells[0].cost, mid.cells[3].cost], [3.651, 3.578]);
+  eq("and makes what it sold for less that", [mid.cells[0].margin, mid.cells[0].profit, mid.cells[3].margin, mid.cells[3].profit], [0.219, 21.9, 0.292, 29.2]);
+  eq("mid has no tank, so nothing in the ground and nothing bought", [mid.cells.map((c) => c.end), mid.cells.map((c) => c.bought)], [[null, null, null, null, null], [null, null, null, null, null]]);
+
+  eq("the ground is walked from the last reading: less what sold and its share of every blended gallon", [reg.cells[0].end, pre.cells[0].end], [3935, 915]);
+  eq("a delivery goes in at the gallons that came off the truck", reg.cells[1].end, 10735);
+  eq("a stick replaces the arithmetic, and says it is a stick", [reg.cells[2].end, reg.cells[2].endMeasured, reg.cells[1].endMeasured], [10650, true, false]);
+  eq("and the days after walk on from the stick", [reg.cells[3].end, reg.cells[4].end, pre.cells[3].end, pre.cells[4].end], [9585, 9585, 880, 880]);
+  eq("a tank never read is unknown, not empty, until it is", dsl.cells.map((c) => c.end), [null, null, null, null, 350]);
+  eq("a reading with no stick is the book figure, and does not claim to be one", dsl.cells[4].endMeasured, false);
+  eq("where fuel was not keyed on the close-out the reading still knows the gallons", [dsl.cells[4].sold, dsl.cells[4].soldFromReadings, reg.cells[2].sold], [{ gallons: 50, amount: 0, price: null }, true, null]);
+
+  eq("a grade's month: sold, and what it made over the gallons that could be costed", [reg.total.sold, reg.total.profit, reg.total.margin, reg.total.uncosted], [{ gallons: 3000, amount: 10410, price: 3.47 }, 757, 0.252, 0]);
+  eq("gallons with no cost are counted apart, and in no margin", [dsl.total.sold.gallons, dsl.total.uncosted, dsl.total.margin, dsl.total.profit], [150, 150, null, 0]);
+  eq("what was bought is priced over the gallons that came with a cost", [dsl.total.bought, book.total.bought.gallons, book.total.bought.amount, book.total.bought.price], [{ gallons: 500, amount: 0, price: null }, 8259, 24675.33, 24675.33 / 7759]);
+  eq("the whole month", [book.total.sold.gallons, book.total.sold.amount, book.total.profit, book.total.uncosted], [3400, 11805, 814.25, 150]);
+  eq("its margin is the profit over the costed gallons, not a mean of the grades'", book.total.margin, Math.round((814.25 / 3250) * 1000) / 1000);
+
+  const all = bookDays(book);
+  eq("the grades added together, one line a day", all[0], { date: "2026-12-01", sold: { gallons: 1250, amount: 4478 }, profit: 205.05, bought: null });
+  eq("a delivery day says what the truck left", [all[1].bought, all[2].bought], [{ gallons: 7759, amount: 24675.33 }, { gallons: 500, amount: 0 }]);
+  eq("a day nothing could be costed made an unknown amount, not nothing", [all[2].profit, all[4].profit], [null, null]);
+
+  eq("a grade's card is where it stands on the last day looked at", gradeNow(book, reg, "2026-12-04"), { cost: 3.18, end: 9585, endMeasured: false, stuckOn: "2026-12-03" });
+  eq("and says nothing before the window opens", gradeNow(book, reg, "2026-11-30"), { cost: null, end: null, endMeasured: false, stuckOn: null });
+
+  eq("a store is only shown the grades it has", fuelBook({ days, share: null, tanks: [{ id: "t1", grade: "REG" }], carried: {}, costBefore: {}, sales: [], deliveries: [], readings: [] }).grades.map((g) => g.grade), ["REG"]);
+  eq("a sale line keyed as nothing does not make a grade", fuelBook({ days, share: null, tanks: [], carried: {}, costBefore: {}, sales: [{ date: days[0], grade: "DSL", gallons: 0, amount: 0 }], deliveries: [], readings: [] }).grades.length, 0);
+
+  const sheet = bookRows(book);
+  eq("the spreadsheet has every column of every grade, and none mid grade cannot have", [sheet.columns.length, sheet.columns.filter((c) => c.key.startsWith("MID_")).map((c) => c.key)], [37, ["MID_sg", "MID_sp", "MID_sa", "MID_cost", "MID_margin", "MID_profit"]]);
+  eq("blank where the page shows a dash, so a sum adds what is there", [sheet.rows[2].REG_sg, sheet.rows[2].REG_end, sheet.rows[2].DSL_bg, sheet.rows[2].DSL_bp, sheet.rows[4].DSL_sa, sheet.rows[0].DSL_margin], ["", 10650, 500, "", "", ""]);
+
+  eq("every day of a window, across a year's end", daysBetween("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  eq("a window that is not two days is no days, and a huge one stops", [daysBetween("x", "2026-12-01"), daysBetween("2026-12-05", "2026-12-01"), daysBetween("2020-01-01", "2026-12-01").length], [[], [], 400]);
+  eq("a month's first and last day, a leap year included", [monthDays("2027-02"), monthDays("2028-02").end, monthDays("2026-12")], [{ start: "2027-02-01", end: "2027-02-28" }, "2028-02-29", { start: "2026-12-01", end: "2026-12-31" }]);
+  eq("stepping a month crosses the year", [monthStep("2027-01", -1), monthStep("2026-12", 1), monthName("2026-12")], ["2026-12", "2027-01", "December 2026"]);
+
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const route = read("app/api/reports/fuel-book/route.ts");
+  const screen = read("components/modules/monthly/FuelBook.tsx");
+  eq("the route only reads", /\.(create|update|upsert|delete|createMany|updateMany|deleteMany)\(/.test(route), false);
+  eq("it asks for two real days, the right way round", /if \(!isDay\(start\) \|\| !isDay\(end\) \|\| end < start\)/.test(route), true);
+  eq("what the window opens on is asked from before it", (route.match(/date: \{ lt: start \}/g) ?? []).length, 2);
+  eq("the blend is the store's own", /share: store\?\.midPremiumShare \?\? null,/.test(route), true);
+  eq("days that have not happened are not rows", /filter\(\(d\) => d\.date <= today\)/.test(screen), true);
+  eq("a delivery is only given a column where a grade can have one", (screen.match(/\(!grade \|\| grade\.inGround\) &&/g) ?? []).length, 2);
+  eq("a margin worked out on part of the gallons says so on its card", /g\.total\.uncosted > 0\.5\s*\? `made a gallon, on the/.test(screen), true);
+  eq("the month report opens on it, with or without tanks", (read("components/modules/monthly/FuelPanel.tsx").match(/<FuelBookPanel start=\{start\} end=\{end\} onToast=\{onToast\} \/>/g) ?? []).length, 2);
+  eq("and the Fuel page has it as a tab", /\{tab === "month" && <FuelBookPanel \{\.\.\.monthDays\(month\)\} onToast=\{onToast\} \/>\}/.test(read("components/modules/ShiftModule.tsx")), true);
 }

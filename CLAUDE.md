@@ -439,6 +439,20 @@ never rewritten from the books; a delivery it left out is *said* beside it
 (`uncounted`), because only whoever stuck the tank knows if the stick went
 in before the hose.
 
+**The fuel book** (Fuel › Month, and Monthly › Fuel) is a month of fuel
+on one page: bought, sold, in the ground and what a gallon made. It stores
+nothing. `/api/reports/fuel-book` gathers what is on file and `fuelBook`
+in `lib/modules/fuelBook.ts` (pure) does the arithmetic. A gallon costs
+what the **last priced delivery** of its grade came to, looked up from
+before the window if need be; a load keyed with no dollars changes
+nothing. Mid grade is costed and drawn from regular and premium by the
+store's blend. In the ground is walked from the last reading and replaced
+by every stick; a tank never read is **unknown, not zero** — the grid this
+was modelled on opens at nothing and runs thousands of gallons negative.
+No cost means no margin, never a zero, and those gallons are counted
+apart (`uncosted`). The screen is a card a grade and one narrow table, on
+purpose: ten columns a grade had to be scrolled sideways to read a day.
+
 A delivery is filed against a `Vendor` — that is its column — but the form
 offers the store's **jobbers** first (`deliveredByChoices` in
 `lib/modules/vendors.ts`). Picking one sends `jobber:<id>`; the route
