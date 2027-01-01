@@ -86,6 +86,8 @@ import {
   EXPENSE_CASH_FOR_ALL_FROM, cashExpenses, expenseCashFor, expenseCashFrom, expensePayoutLine, withExpenseCashFrom,
   PURCHASE_CASH_FOR_ALL_FROM, isSheetExtra, purchaseCashFor, purchaseCashFrom, purchasePayoutLine, withPurchaseCashFrom,
   billTotal, checkDrawer, coinTotal, daySheetTotals, fuelPricePerGallon, fuelSaleTotal, type SheetLine, resolveSheetLine, taxSetupFor, parseSheetExtras, withTaxFrom, departmentKey, ownTaxLine, TAX_FOR_ALL_FROM, lotteryCountedHere, withLotteryCounted,
+  checkDrawerNow,
+  isCheckDrawerField,
 } from "../lib/modules/daySheet";
 import { CODE_MAX, cleanDepartmentCode, compareDepartments, moveInOrder, orderDepartments, orderFromCodes } from "../lib/modules/departments";
 import { actingStore } from "../lib/auth/acting";
@@ -102,7 +104,7 @@ import { gradeDay, type TankDay } from "../lib/modules/fuel";
 import { boxOr, gallonsIn, readingEnd, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
-import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "../lib/modules/purchase";
+import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost, tenderOffer, tenderTyped } from "../lib/modules/purchase";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 import { beginForDate, endForDate, inventoryStartDate, openingStockTodayCount, openingStockTodayValue,
   receivedTodayValue, receivedIntoStockTodayValue, partialReturnTodayValue, fullReturnTodayValue,
@@ -8139,7 +8141,7 @@ section("Entering a delivery");
 
   /* Reaching for a tender box means "this is where the rest of it went". */
   eq("a tender box fills with what is still owed", /onFocus=\{\(e\) => \{/.test(mod), true);
-  eq("but never over a figure already in it", /if \(already !== 0\) return;/.test(mod), true);
+  eq("but never over a figure already in it", /const made = tenderOffer\(totals\.cost, pay, key\);\s*if \(!made\) return;/.test(mod), true);
   eq("and the rest buttons it replaces are gone", /pay-fill/.test(mod), false);
 
   // One number does not need a tile the height of six rows.
@@ -11944,7 +11946,7 @@ section("Invoices: not for sale, new items to price, store inventory");
   /* The list of price questions. */
   const change = (active: boolean | undefined): recv.ChangeRow => ({
     itemId: "i", oldCost: null, newCost: 0.4, newPrice: 0, reason: "vendor_invoice:a", effectiveOn: "2026-12-28",
-    item: { upc: "071100000011", description: "Cups", unitCost: 0.4, retailPrice: 0, packSize: 50, active, department: null },
+    item: { upc: "071100000016", description: "Cups", unitCost: 0.4, retailPrice: 0, packSize: 50, active, department: null },
   });
   eq("nothing the store keeps for itself is asked for a price", [recv.openPriceUpdates([change(false)]).length, recv.openPriceUpdates([change(true)]).length, recv.openPriceUpdates([change(undefined)]).length], [0, 1, 1]);
 
@@ -11955,9 +11957,9 @@ section("Invoices: not for sale, new items to price, store inventory");
 
   /* The draft on screen. */
   const d = draftOf.blankDraft({ lines: [
-    draftOf.blankLine({ key: "a", upc: "071100000011", name: "Cups" }), draftOf.blankLine({ key: "b", upc: "071100000011", name: "Cups again" }),
+    draftOf.blankLine({ key: "a", upc: "071100000016", name: "Cups" }), draftOf.blankLine({ key: "b", upc: "071100000016", name: "Cups again" }),
     draftOf.blankLine({ key: "c", upc: "049000028911", name: "Coke" }), draftOf.blankLine({ key: "d", upc: "", name: "No barcode" }), // A charge that somehow carries the cups' barcode is still a charge.
-    draftOf.blankLine({ key: "e", charge: true, name: "Fee", upc: "071100000011" }),
+    draftOf.blankLine({ key: "e", charge: true, name: "Fee", upc: "071100000016" }),
     draftOf.blankLine({ key: "f", upc: "", name: "Another with none" }),
   ] });
   const book = { "049000028911": selling };
@@ -11966,10 +11968,11 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("marking a line marks every line of the same product, and no other", marked.lines.map((l) => Boolean(l.notForSale)), [true, true, false, false, false, false]);
   eq("and unmarking it unmarks them", draftOf.setNotForSale(marked, "b", false, book).lines.map((l) => Boolean(l.notForSale)), [false, false, false, false, false, false]);
   eq("a selling item cannot be marked, and says why", [draftOf.setNotForSale(d, "c", true, book).lines[2].notForSale, draftOf.lockedOnSale(d.lines[2], book), draftOf.lockedOnSale(d.lines[0], book)], [false, "On sale at $2.59. To stop selling it, change it in Price book.", null]);
-  eq("a line with no barcode is only itself, and a charge is never marked", [draftOf.setNotForSale(d, "d", true, book).lines.map((l) => Boolean(l.notForSale)), draftOf.setNotForSale(d, "e", true, book) === d], [[false, false, false, true, false, false], true]);
+  /* It has no item in the price book to switch off, so the mark is not taken. */
+  eq("a line with no barcode is not marked at all, and a charge is never marked", [draftOf.setNotForSale(d, "d", true, book).lines.map((l) => Boolean(l.notForSale)), draftOf.setNotForSale(d, "e", true, book) === d], [[false, false, false, false, false, false], true]);
   eq("the count of what is marked is over goods", draftOf.ownUseCount(marked), 2);
   eq("the mark is sent with the line, and never with a charge", [draftOf.asReceived(marked.lines[0]).notForSale, draftOf.asReceived(d.lines[0]).notForSale, draftOf.asReceived({ ...d.lines[4], notForSale: true }).notForSale], [true, false, false]);
-  const ctx = (k: recv.KnownItem): draftOf.Context => ({ known: { "071100000011": k }, vendors: [], departments: [], today: "2026-12-29" });
+  const ctx = (k: recv.KnownItem): draftOf.Context => ({ known: { "071100000016": k }, vendors: [], departments: [], today: "2026-12-29" });
   /* Marked once, remembered: nobody ticks the same cups on every delivery. */
   eq("a line of something the store keeps arrives already marked", [draftOf.applyKnown(d.lines[0], "", ctx(ownUse)).notForSale, draftOf.applyKnown(d.lines[0], "", ctx(known())).notForSale, draftOf.applyKnown({ ...d.lines[0], notForSale: true }, "", ctx(known())).notForSale, draftOf.applyKnown({ ...d.lines[0], notForSale: true }, "", ctx(selling)).notForSale], [true, false, true, false]);
 
@@ -11985,13 +11988,13 @@ section("Invoices: not for sale, new items to price, store inventory");
     ln({ itemId: null, upc: "", description: " loose bananas ", department: "", quantity: 10, unitCost: 0.25, retailPrice: 0, packSize: 1, date: "2026-12-12" }),
     ln({ itemId: "fee", description: "Delivery", quantity: 0, unitCost: 0 }),
   ]);
-  eq("inventory is by department, then what has none, then what the store keeps", got.groups.map((g) => [g.key, g.name, g.items.map((i) => i.description)]), [["dept:Snacks", "Snacks", ["Chips"]], ["dept:Soda", "Soda", ["Coke 20oz"]], ["none", inv.NO_DEPARTMENT, ["Gum", "Loose Bananas"]], ["own", inv.OWN_USE, ["Cups"]]]);
+  eq("inventory is by department, then what has none, what is not in the book, and what the store keeps", got.groups.map((g) => [g.key, g.name, g.items.map((i) => i.description)]), [["dept:Snacks", "Snacks", ["Chips"]], ["dept:Soda", "Soda", ["Coke 20oz"]], ["none", inv.NO_DEPARTMENT, ["Gum"]], ["nobook", inv.NOT_IN_BOOK, ["Loose Bananas"]], ["own", inv.OWN_USE, ["Cups"]]]);
   const coke = got.groups[1].items[0];
   /* Three deliveries of one item are one row: all of it, and the latest cost. */
   eq("an item is one row over every delivery, with its latest", [coke.units, coke.cost, coke.deliveries, coke.lastDate, coke.lastVendor, coke.lastCost], [84, 106.8, 3, "2026-12-20", "Other", 1.3]);
-  eq("a line the price book could not take is listed under what it was called", got.groups[2].items[1], { id: "line:loose bananas", upc: "", description: "Loose Bananas", packSize: 1, units: 50, cost: 12.5, deliveries: 2, lastDate: "2026-12-12", lastVendor: "Bottler", lastCost: 0.25, retailPrice: 0, forSale: true });
+  eq("a line the price book could not take is listed under what it was called", got.groups[3].items[0], { id: "line:loose bananas", upc: "", description: "Loose Bananas", packSize: 1, units: 50, cost: 12.5, deliveries: 2, lastDate: "2026-12-12", lastVendor: "Bottler", lastCost: 0.25, retailPrice: 0, forSale: true });
   /* Under Not for sale whatever department its cost went to: nobody looks for cups under Soda. */
-  eq("what the store keeps is its own group, and worth nothing at retail", [got.groups[3].units, got.groups[3].cost, got.groups[3].retail], [100, 40, 0]);
+  eq("what the store keeps is its own group, and worth nothing at retail", [got.groups[4].units, got.groups[4].cost, got.groups[4].retail], [100, 40, 0]);
   eq("a group is totalled, and only what has a price is worth anything at retail", [got.groups[1].units, got.groups[1].cost, got.groups[1].retail, got.groups[0].retail, got.groups[2].retail], [84, 106.8, 217.56, 0, 20]);
   eq("the whole is the sum of the groups, and a charge is no stock", [got.items, got.units, got.cost, got.retail], [5, 264, 169.3, 237.56]);
   /* Chips: in the book, for sale, no price. Not the bananas, which the book never took. */
@@ -12017,7 +12020,7 @@ section("Invoices: not for sale, new items to price, store inventory");
 
   eq("the arithmetic reaches no database", pure.map((t) => /lib\/prisma|node:|\.\/server/.test(t)), [false, false]);
   eq("recording goes by the rule the checks above hold", /const sale = saleAfter\(ownUse\.has\(key\), k\);/.test(record) && /active: sale !== false,/.test(record) && /\.\.\.\(sale === null \? \{\} : \{ active: sale \}\),/.test(record), true);
-  eq("a product marked on one line is marked on all of its lines", /const ownUse = new Set\(lines\.filter\(\(x\) => x\.key && x\.l\.notForSale\)\.map\(\(x\) => x\.key\)\);/.test(record), true);
+  eq("a product marked on one line is marked on all of its lines", /const ownUse = new Set\(lines\.filter\(\(x\) => x\.itemId && x\.l\.notForSale\)\.map\(\(x\) => x\.key\)\);/.test(record), true);
   /* The row is what puts it in front of the owner if it ever goes on sale. */
   eq("a new item leaves its row either way, and only what is for sale is counted as needing a price", /changes\.push\(\{ \.\.\.note, oldPrice: null, newPrice: 0, oldCost: null \}\);\s*if \(sale !== false\) toPrice\+\+;/.test(record) && /if \(sale === true && !\(k\.retailPrice > 0\)\) toPrice\+\+;/.test(record) && /added: toPrice \};/.test(record), true);
   eq("the purchase is costed with the mark, and a selling item's is not taken", /notForSale: keptForStore\(Boolean\(key\) && ownUse\.has\(key\), known\[l\.upc\]\)/.test(record), true);
@@ -12044,7 +12047,7 @@ section("Invoices: not for sale, new items to price, store inventory");
   eq("a cashier reaches none of it", [canAccess("CLERK", "/api/invoices/inventory", "GET"), canAccess("CLERK", "/api/pricebook/unpriced", "GET"), canAccess("CLERK", "/api/pricebook/forsale", "POST"), canAccess("OWNER", "/api/pricebook/forsale", "POST")], [false, false, false, true]);
 
   const draftScreen = read("components/modules/invoices/DraftInvoice.tsx");
-  eq("the box on a line is the draft's rule, locked where an item is selling, and absent on a charge", /locked=\{lockedOnSale\(l, known\)\}/.test(draftScreen) && /onOwnUse=\{\(on\) => onChange\(\(x\) => setNotForSale\(x, l\.key, on, known\)\)\}/.test(draftScreen) && /\{!l\.charge && \(\s*<label className=\{`inv-own/.test(draftScreen) && /checked=\{Boolean\(l\.notForSale\)\} disabled=\{locked !== null\}/.test(draftScreen), true);
+  eq("the box on a line is the draft's rule, locked where an item is selling, and absent on a charge", /locked=\{lockedOnSale\(l, known\)\}/.test(draftScreen) && /onOwnUse=\{\(on\) => onChange\(\(x\) => setNotForSale\(x, l\.key, on, known\)\)\}/.test(draftScreen) && /\{!l\.charge && \(\s*<label\s+className=\{`inv-own/.test(draftScreen) && /checked=\{Boolean\(l\.notForSale\) && !out\} disabled=\{locked !== null \|\| out !== null\}/.test(draftScreen), true);
   const book2 = read("components/modules/ShiftModule.tsx");
   eq("the price book lists what is new from invoices, and lands there when there is some", /useCollection\("\/api\/pricebook\/unpriced", onToast\)/.test(book2) && /const tab = picked \?\? \(!fresh\.loading && waiting\.length > 0 \? "new" : "scan"\);/.test(book2) && /\{tab === "new" && <NewFromInvoices rows=\{waiting\}/.test(book2), true);
   eq("its tiles are the figures the checks above hold, and the list has the switch", /bookFigures\(items\.map\(\(i\) => \(\{ unitCost: Number\(i\.unitCost\), retailPrice: Number\(i\.retailPrice\), forSale: i\.active !== false \}\)\)\)/.test(book2) && /\{ key: "active", label: "For sale", type: "checkbox" \},/.test(book2), true);
@@ -12418,4 +12421,73 @@ section("Daily: expenses paid in cash");
   eq("a sheet with no line for it shows the figure on a row of its own", /\.filter\(\(x\) => !x\.lineId && x\.amount > 0\)\s*\.map\(\(x\) => \(\s*<div className="field-row readonly" key=\{x\.from\}>/.test(sheet), true);
   eq("Expenses says on top how much of the day was cash", /\{cashExpenses\(rows\) > 0 && <span className="head-cash">Cash: \{money\(cashExpenses\(rows\)\)\}<\/span>\}/.test(daily), true);
   eq("Setup is where the start day is changed or the counting stopped", /onSave\(withExpenseCashFrom\(extras, spentDay\)\)/.test(setup) && /onSave\(withExpenseCashFrom\(extras, null\)\)/.test(setup), true);
+}
+
+section("Three faults a full store day turned up");
+{
+  const root = findRoot();
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+
+  /* 1. The close-out. Leaving a check-drawer box re-read the whole day,
+     which wiped whatever was half-typed in another box: 183.64 typed into
+     Cash straight afterwards was saved as 183.6464. */
+  eq("the check-drawer boxes are the three that change what the drawer holds", ["checksIn", "checksBanked", "checkOpeningOverride", "cashCounted", "salesTaxOverride", ""].map(isCheckDrawerField), [true, true, true, false, false, false]);
+  const opened = { remaining: 0 };
+  const later = { remaining: 380 };
+  eq("the drawer read on its own is laid over the day it was read for", checkDrawerNow("2026-12-31", opened, { date: "2026-12-31", checks: later }), later);
+  eq("and never over another day, or when nothing was read", [checkDrawerNow("2026-12-30", opened, { date: "2026-12-31", checks: later }), checkDrawerNow("2026-12-31", opened, null)], [opened, opened]);
+  const sheet = read("components/modules/DaySheet.tsx");
+  const narrow = sheet.slice(sheet.indexOf("const rereadChecks = useCallback"), sheet.indexOf("// Fetched in the effect"));
+  eq("a check box that changes re-reads the check drawer, not the day", /if \(isCheckDrawerField\(String\(field\)\)\) void rereadChecks\(date\);/.test(sheet) && !/void load\(date\)/.test(sheet), true);
+  eq("which touches nothing that is being typed", [/setReread\(\{ date: d, checks: body\.checks \}\)/.test(narrow), /setTyped|setAmounts|setSheet|setFuel|setLines/.test(narrow)], [true, false]);
+  eq("a slow answer cannot land on top of a later one", /const mine = \+\+checksAsked\.current;/.test(narrow) && /if \(body\?\.checks && mine === checksAsked\.current\)/.test(narrow), true);
+  eq("the screen shows the drawer through the rule", /const checks = checkDrawerNow\(date, loadedChecks, reread\);/.test(sheet), true);
+  eq("and opening a day afresh drops what was read on its own", (sheet.match(/setChecks\(body\.checks \?\? \{[^\n]*\n(?:\s*checksAsked\.current\+\+;\n)?\s*setReread\(null\);/g) ?? []).length, 2);
+
+  /* 2. Purchases. An empty payment box is offered the rest of the invoice
+     when it is reached. Reached by Tab on the way to Check, Card kept the
+     offer: a $384.95 invoice was saved as settled by $584.95. */
+  const none = { paidCash: "", paidCard: "", paidCheck: "", paidEft: "" };
+  eq("an empty box is offered what is still owed", [tenderOffer(384.95, { ...none, paidCash: "184.95" }, "paidCard"), tenderOffer(384.95, none, "paidCash")], [{ key: "paidCard", value: "200" }, { key: "paidCash", value: "384.95" }]);
+  eq("a box with a figure in it, or an invoice already settled, is offered nothing", [tenderOffer(384.95, { ...none, paidCash: "184.95", paidCard: "50" }, "paidCard"), tenderOffer(384.95, { ...none, paidCash: "184.95", paidCard: "200" }, "paidCheck"), tenderOffer(0, none, "paidCash")], [null, null, null]);
+  const passed = { ...none, paidCash: "184.95", paidCard: "200" };
+  const offer = { key: "paidCard" as const, value: "200" };
+  eq("an offer only passed over gives way when another box is typed in", tenderTyped(passed, "paidCheck", "200", offer), { patch: { paidCheck: "200", paidCard: "" }, offer: null });
+  eq("so the invoice is settled for what it came to", paidTotal({ paidCash: 184.95, paidCard: 0, paidCheck: 200, paidEft: 0 }), 384.95);
+  eq("typing in the offered box makes the figure the person's own", tenderTyped(passed, "paidCard", "150", offer), { patch: { paidCard: "150" }, offer: null });
+  eq("an offer that was changed since is not taken back", tenderTyped({ ...passed, paidCard: "150" }, "paidCheck", "50", offer), { patch: { paidCheck: "50" }, offer: null });
+  eq("clearing another box, or a zero in it, takes nothing back", [tenderTyped(passed, "paidCheck", "", offer), tenderTyped(passed, "paidEft", "0", offer)], [{ patch: { paidCheck: "" }, offer }, { patch: { paidEft: "0" }, offer }]);
+  eq("with no offer standing, a box is only itself", tenderTyped(passed, "paidCheck", "200", null), { patch: { paidCheck: "200" }, offer: null });
+  const daily = read("components/modules/DailyModule.tsx");
+  eq("the boxes go by those rules", /const made = tenderOffer\(totals\.cost, pay, key\);/.test(daily) && /const next = tenderTyped\(pay, key, e\.target\.value, offer\);\s*setPayOffer\(next\.patch, next\.offer\);/.test(daily), true);
+  eq("the offer is kept with the invoice on screen, so it cannot outlive it", /const offer = rec\.value\.offer \?\? null;/.test(daily) && /rec\.setValue\(\(f\) => \(\{ \.\.\.f, pay: \{ \.\.\.f\.pay, \.\.\.patch \}, offer: next \}\)\)/.test(daily), true);
+  eq("and is never sent with it", /toBody: \(f\) => \(\{\s*date: f\.date,\s*vendorId: f\.vendorId,\s*invoiceNo: f\.invoiceNo,\s*dueDate: f\.dueDate \|\| null,\s*lines: purchaseLines\(f\),\s*\.\.\.f\.pay,\s*\}\)/.test(daily), true);
+
+  /* 3. Invoices. A line with no barcode, or one that does not add up, was
+     kept out of the price book without a word, and its Not for sale tick
+     was taken and then dropped. */
+  const carried: recv.KnownItem = { itemId: "i1", description: "Cups", departmentId: null, unitCost: 0.4, retailPrice: 0, forSale: true, unitsPerCase: null, deliveries: [] };
+  eq("a barcode that adds up goes into the book", [recv.outOfBook({ upc: "041900076580" }, undefined), recv.outOfBook({ upc: "0 41900-07658 0" }, undefined)], [null, null]);
+  eq("no barcode stays out, and says so", [recv.outOfBook({ upc: "" }, undefined), recv.outOfBook({ upc: "n/a" }, undefined)], [recv.NO_BARCODE, recv.NO_BARCODE]);
+  eq("one that does not add up stays out, and says to check it", recv.outOfBook({ upc: "041900000019" }, undefined), recv.WRONG_BARCODE);
+  eq("the two are told apart, and both name the price book", [/digit/.test(recv.NO_BARCODE), /Price book/.test(recv.NO_BARCODE), /Price book/.test(recv.WRONG_BARCODE), /digit/.test(recv.WRONG_BARCODE)], [false, true, true, true]);
+  eq("a barcode the store already carries is not in doubt, and a charge was never going in", [recv.outOfBook({ upc: "041900000019" }, carried), recv.outOfBook({ upc: "", charge: true }, undefined)], [null, null]);
+  const d = draftOf.blankDraft({ lines: [
+    draftOf.blankLine({ key: "ok", upc: "041900076580", name: "Milk" }), draftOf.blankLine({ key: "bad", upc: "041900000019", name: "Crate" }),
+    draftOf.blankLine({ key: "none", upc: "", name: "Lemons" }), draftOf.blankLine({ key: "new" }), draftOf.blankLine({ key: "fee", charge: true, name: "Fuel surcharge" }),
+  ] });
+  eq("each line on the screen says where it is going", d.lines.map((l) => draftOf.keptOut(l, {})), [null, recv.WRONG_BARCODE, recv.NO_BARCODE, null, null]);
+  eq("a row nobody has started on is left alone until it has a name", [draftOf.keptOut(draftOf.blankLine({ key: "x" }), {}), draftOf.keptOut(draftOf.blankLine({ key: "x", name: "Lemons" }), {})], [null, recv.NO_BARCODE]);
+  eq("they are counted for the note beside the button", [draftOf.keptOutCount(d, {}), draftOf.keptOutCount(d, { "041900000019": carried })], [2, 1]);
+  eq("a line staying out cannot be marked not for sale", ["ok", "bad", "none"].map((k) => draftOf.setNotForSale(d, k, true, {}).lines.filter((l) => l.notForSale).map((l) => l.key)), [["ok"], [], []]);
+  const spoiled = { ...d, lines: d.lines.map((l) => (l.key === "ok" || l.key === "bad" ? { ...l, notForSale: true } : l)) };
+  eq("and a tick left on a barcode that was then spoiled is not counted", draftOf.ownUseCount(spoiled, {}), 1);
+  const record = read("lib/invoices/server.ts");
+  const screen = read("components/modules/invoices/DraftInvoice.tsx");
+  eq("recording goes by the very rule the screen warned by", /const itemId = !key \|\| outOfBook\(l, known\[l\.upc\]\) \? null : known\[l\.upc\]\?\.itemId \?\? seen\?\.itemId \?\? newRecordId\(\);/.test(record) && !/checkDigitOk/.test(record), true);
+  eq("the line says why, in the rule's own words", /out=\{keptOut\(l, known\)\}/.test(screen) && /\{out && <div className="inv-nobook">\{out\}<\/div>\}/.test(screen), true);
+  eq("it is said again beside the button", /keptOutCount\(d, known\) > 0 && \(/.test(screen) && /no barcode that checks out and will not go into Price book\./.test(screen), true);
+  eq("and the count of what is marked leaves those lines out", /ownUseCount\(d, known\) > 0 && ` \$\{ownUseCount\(d, known\)\} marked not for sale\.`/.test(screen), true);
+  const stock = read("components/modules/StoreInventory.tsx");
+  eq("Inventory gives them a heading that says what is wrong", /\{g\.key === "nobook" && ": no barcode that checks out on the invoice"\}/.test(stock), true);
 }

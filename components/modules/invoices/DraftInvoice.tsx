@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import {
-  asReceived, blankLine, blocker, casesOf, doubts, goods, lockedOnSale, moveOn, needUnits, ownUseCount, proof, setDepartment, setNotForSale, toCheck, totalOf,
+  asReceived, blankLine, blocker, casesOf, doubts, goods, keptOut, keptOutCount, lockedOnSale, moveOn, needUnits, ownUseCount, proof, setDepartment, setNotForSale, toCheck, totalOf,
   type Draft, type DraftLine,
 } from "@/lib/invoices/draft";
 import { costEach, departmentCosts, lineCost, suggestedPrice, unitsIn, type CostMove, type KnownItem } from "@/lib/invoices/receiving";
@@ -239,6 +239,7 @@ export function DraftInvoice({ draft: d, known, departments, busy, onChange, onN
                 onSet={(patch) => setLine(l.key, patch)}
                 onDepartment={(id) => onChange((x) => setDepartment(x, l.key, id))}
                 locked={lockedOnSale(l, known)}
+                out={keptOut(l, known)}
                 onOwnUse={(on) => onChange((x) => setNotForSale(x, l.key, on, known))}
                 onBarcode={(upc) => {
                   setLine(l.key, { upc });
@@ -252,7 +253,15 @@ export function DraftInvoice({ draft: d, known, departments, busy, onChange, onN
 
         <p className="helper-inline inv-ownnote">
           Tick <b>Not for sale</b> on anything the store uses itself. Everything else that is new goes to Price book, to be priced and put on sale.
-          {ownUseCount(d) > 0 && ` ${ownUseCount(d)} marked not for sale.`}
+          {ownUseCount(d, known) > 0 && ` ${ownUseCount(d, known)} marked not for sale.`}
+          {/* Said again beside the button: on a long invoice the line that
+              is staying out may be a screen away from where it is recorded. */}
+          {keptOutCount(d, known) > 0 && (
+            <b className="inv-outnote">
+              {" "}
+              {keptOutCount(d, known) === 1 ? "1 line has" : `${keptOutCount(d, known)} lines have`} no barcode that checks out and will not go into Price book.
+            </b>
+          )}
         </p>
         <div className="action-bar" style={{ padding: "10px 0", flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn btn-ghost btn-sm" onClick={() => onChange((x) => ({ ...x, lines: [...x.lines, blankLine()] }))}>
@@ -351,12 +360,14 @@ function Moves({ moves, known, departments }: { moves: { l: DraftLine; move: Cos
   );
 }
 
-function Line({ l, move, departments, locked, onSet, onDepartment, onOwnUse, onBarcode, onRemove }: {
+function Line({ l, move, departments, locked, out, onSet, onDepartment, onOwnUse, onBarcode, onRemove }: {
   l: DraftLine;
   move: CostMove | null;
   departments: InvoiceDepartment[];
   /** Why this line cannot be marked as the store's own, when it cannot. */
   locked: string | null;
+  /** Why this line is staying out of the price book, when it is. */
+  out: string | null;
   onSet: (patch: Partial<DraftLine>) => void;
   onDepartment: (id: string | null) => void;
   onOwnUse: (on: boolean) => void;
@@ -387,8 +398,13 @@ function Line({ l, move, departments, locked, onSet, onDepartment, onOwnUse, onB
         {/* Cups, bags, cleaning: bought and used, never sold. Ticked, it is
             kept out of the price book's list of things to price. */}
         {!l.charge && (
-          <label className={`inv-own${l.notForSale ? " on" : ""}`} title={locked ?? "Something the store uses itself. It is received and costed, and never sold at the register."}>
-            <input type="checkbox" checked={Boolean(l.notForSale)} disabled={locked !== null} onChange={(e) => onOwnUse(e.target.checked)} />
+          <label
+            className={`inv-own${l.notForSale && !out ? " on" : ""}`}
+            title={out ? "This line is not going into Price book, so there is nothing to keep off sale." : locked ?? "Something the store uses itself. It is received and costed, and never sold at the register."}
+          >
+            {/* Greyed out on a line that stays out of the book. It used to
+                take the tick and then drop it when the invoice was recorded. */}
+            <input type="checkbox" checked={Boolean(l.notForSale) && !out} disabled={locked !== null || out !== null} onChange={(e) => onOwnUse(e.target.checked)} />
             Not for sale
           </label>
         )}
@@ -430,6 +446,7 @@ function Line({ l, move, departments, locked, onSet, onDepartment, onOwnUse, onB
       <button className="rowbtn" aria-label={`Remove ${l.name || "line"}`} onClick={onRemove}>
         &times;
       </button>
+      {out && <div className="inv-nobook">{out}</div>}
       {check && (
         <div className="inv-why">
           {l.image && (

@@ -49,7 +49,7 @@ export interface InventoryItem {
 }
 
 export interface InventoryGroup {
-  /** "dept:<name>", "none" or "own". */
+  /** "dept:<name>", "none", "nobook" or "own". */
   key: string;
   name: string;
   items: InventoryItem[];
@@ -71,6 +71,7 @@ export interface Inventory {
 
 export const NO_DEPARTMENT = "No department";
 export const OWN_USE = "Not for sale";
+export const NOT_IN_BOOK = "Not in Price book";
 
 const cents = (n: number) => Math.round((Number(n) || 0) * 100);
 const units3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -78,8 +79,14 @@ const units3 = (n: number) => Math.round(n * 1000) / 1000;
 /** Where an item is listed. What the store uses itself is its own group,
     whatever department its cost was booked to: nobody looks for till rolls
     under Grocery. */
-const groupOf = (l: Pick<InventoryLine, "forSale" | "department">) =>
-  !l.forSale ? { key: "own", name: OWN_USE } : l.department ? { key: `dept:${l.department}`, name: l.department } : { key: "none", name: NO_DEPARTMENT };
+const groupOf = (l: Pick<InventoryLine, "forSale" | "department" | "itemId">) =>
+  /* What the price book could not take has no item, so no department and
+     no switch. It was listed under "No department", whose advice is to
+     pick one, which cannot be done for it: the thing to do is give it a
+     barcode. So it has a heading of its own that says so. */
+  l.itemId === null
+    ? { key: "nobook", name: NOT_IN_BOOK }
+    : !l.forSale ? { key: "own", name: OWN_USE } : l.department ? { key: `dept:${l.department}`, name: l.department } : { key: "none", name: NO_DEPARTMENT };
 
 /** A group with its totals worked out from the items in it. */
 function totalled(g: InventoryGroup): InventoryGroup {
@@ -119,8 +126,9 @@ export function storeInventory(lines: InventoryLine[]): Inventory {
     groups.set(group.key, g);
   }
   for (const [key, g] of groups) groups.set(key, totalled(g));
-  // Departments by name, then what has none, then the store's own.
-  const rank = (g: InventoryGroup) => (g.key === "own" ? 2 : g.key === "none" ? 1 : 0);
+  // Departments by name, then what has none, what is not in the book, and
+  // the store's own.
+  const rank = (g: InventoryGroup) => (g.key === "own" ? 3 : g.key === "nobook" ? 2 : g.key === "none" ? 1 : 0);
   const sorted = [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   for (const g of sorted) g.items.sort((a, b) => a.description.localeCompare(b.description) || a.id.localeCompare(b.id));
 

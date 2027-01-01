@@ -6,7 +6,7 @@ import { DayPicker } from "./DayPicker";
 import { CrudPanel, RowActs, money, todayStr, useCollection, type Row } from "./common";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { DaySheet } from "./DaySheet";
-import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost } from "@/lib/modules/purchase";
+import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost, tenderOffer, tenderTyped, type TenderOffer } from "@/lib/modules/purchase";
 import { cashExpenses } from "@/lib/modules/daySheet";
 import { compareDepartments, departmentCode } from "@/lib/modules/departments";
 import { FuelDeliveryPanel } from "./FuelDelivery";
@@ -206,6 +206,9 @@ interface PurchaseForm {
   /** Lines the grid has no row for. Carried, so an edit cannot drop them. */
   others: { departmentId: string | null; cost: number; retail: number }[];
   pay: { paidCash: string; paidCard: string; paidCheck: string; paidEft: string; checkNo: string; eftDate: string };
+  /** The balance the form put into a payment box by itself, while it is
+      still untouched. Never sent: it is about the screen, not the invoice. */
+  offer?: TenderOffer | null;
 }
 
 /* Only the departments somebody actually typed into. A chart of thirteen
@@ -312,6 +315,13 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
   const { vendorId, invoiceNo, dueDate, byDept, pay } = rec.value;
   const set = (patch: Partial<PurchaseForm>) => rec.setValue((f) => ({ ...f, ...patch }));
   const setPay = (patch: Partial<PurchaseForm["pay"]>) => rec.setValue((f) => ({ ...f, pay: { ...f.pay, ...patch } }));
+  /* With the payment boxes, and in the same write: the offer belongs to the
+     invoice on screen, so opening another one, or a blank one, starts with
+     none. Kept beside the form it would outlive the invoice it was made
+     for and take a figure out of the next one. */
+  const offer = rec.value.offer ?? null;
+  const setPayOffer = (patch: Partial<PurchaseForm["pay"]>, next: TenderOffer | null) =>
+    rec.setValue((f) => ({ ...f, pay: { ...f.pay, ...patch }, offer: next }));
 
   const marginOf = useCallback(
     (departmentId: string) => Number(departments.find((d) => d.id === departmentId)?.margin) || 0,
@@ -612,17 +622,20 @@ function Purchases({ date, onToast }: { date: string; onToast: (m: string) => vo
                      this never overwrites a figure and never costs more
                      than one keystroke to ignore. */
                   onFocus={(e) => {
-                    const already = Number(pay[key]) || 0;
-                    if (already !== 0) return;
-                    const rest = Math.round((totals.cost - paidTotal(payNums)) * 100) / 100;
-                    if (rest <= 0) return;
-                    setPay({ [key]: String(rest) });
+                    const made = tenderOffer(totals.cost, pay, key);
+                    if (!made) return;
+                    setPayOffer({ [key]: made.value }, made);
                     const el = e.currentTarget;
                     // After React has put the value in, or there is nothing
                     // to select yet.
                     requestAnimationFrame(() => el.select());
                   }}
-                  onChange={(e) => setPay({ [key]: e.target.value })}
+                  /* An offer that was only passed over on the way to
+                     another box is taken back when that box is typed in. */
+                  onChange={(e) => {
+                    const next = tenderTyped(pay, key, e.target.value, offer);
+                    setPayOffer(next.patch, next.offer);
+                  }}
                 />
                 {key === "paidCheck" && (
                   <input

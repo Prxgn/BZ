@@ -1,9 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { newRecordId } from "@/lib/recordId";
-import { checkDigitOk, gtin } from "@/lib/pricebook/upc";
+import { gtin } from "@/lib/pricebook/upc";
 import type { InventoryLine } from "./inventory";
 import {
-  INVOICE_REASON, costEach, costMove, departmentCosts, invoiceTotal, MAX_TO_PRICE, keptForStore, lastPaid, learnedCase, lineCost, saleAfter, sortToPrice, unitsIn,
+  INVOICE_REASON, costEach, costMove, departmentCosts, invoiceTotal, MAX_TO_PRICE, keptForStore, lastPaid, learnedCase, lineCost, outOfBook, saleAfter, sortToPrice, unitsIn,
   type Delivery, type KnownItem, type ReceivedLine, type ToPrice,
 } from "./receiving";
 
@@ -118,14 +118,19 @@ export async function recordInvoice(storeId: string, inv: InvoiceToRecord): Prom
   const lines = inv.lines.map((l) => {
     const key = l.charge ? "" : gtin(l.upc);
     const seen = products.get(key);
-    const itemId = !key ? null : known[l.upc]?.itemId ?? seen?.itemId ?? (checkDigitOk(l.upc) ? newRecordId() : null);
+    // The same rule the screen warned by, so it cannot say one thing and
+    // this do another.
+    const itemId = !key || outOfBook(l, known[l.upc]) ? null : known[l.upc]?.itemId ?? seen?.itemId ?? newRecordId();
     if (itemId) products.set(key, { itemId, line: l, upc: seen?.upc ?? l.upc });
     return { l, itemId, key };
   });
 
   /* Marked once is marked wherever the product is on the invoice: a second
      line of the same cups is the same cups. */
-  const ownUse = new Set(lines.filter((x) => x.key && x.l.notForSale).map((x) => x.key));
+  /* Only what is going into the book. "Not for sale" is a switch on the
+     price book's item, and a line that is kept out of the book has none:
+     its tick is greyed out on the screen for the same reason. */
+  const ownUse = new Set(lines.filter((x) => x.itemId && x.l.notForSale).map((x) => x.key));
 
   const created = [];
   const changes = [];

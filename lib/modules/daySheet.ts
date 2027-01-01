@@ -729,3 +729,22 @@ export function checkDrawer(days: CheckDay[], date: string): CheckDrawer {
     impossible: remaining < -0.005,
   };
 }
+
+/** The check-drawer boxes on the close-out: what was cashed in, what went to
+    the bank, and a typed opening. Changing one changes what the drawer
+    holds, which the server works out from the days before. */
+const CHECK_DRAWER_FIELDS = ["checksIn", "checksBanked", "checkOpeningOverride"];
+export const isCheckDrawerField = (field: string): boolean => CHECK_DRAWER_FIELDS.includes(field);
+
+/**
+ * The check drawer to show for the day on screen.
+ *
+ * After a check box changes, the drawer alone is read again and laid over
+ * what the day was opened with. It is only ever laid over the day it was
+ * read for: an answer that comes back after another day has been picked
+ * would otherwise put one day's checks on another day's sheet.
+ */
+export function checkDrawerNow<T>(date: string, loaded: T, reread: { date: string; checks: T } | null): T {
+  return reread && reread.date === date ? reread.checks : loaded;
+}
+

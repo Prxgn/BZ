@@ -1,6 +1,6 @@
 import { marginFromRetail, retailFromCost } from "@/lib/modules/purchase";
 import { priceForMargin } from "@/lib/insights/analyze";
-import { gtin } from "@/lib/pricebook/upc";
+import { checkDigitOk, gtin } from "@/lib/pricebook/upc";
 
 /**
  * What an invoice means once its lines are agreed: units in, cost by
@@ -70,6 +70,30 @@ export function saleAfter(notForSale: boolean, known: KnownItem | undefined): bo
   if (sellingAt(known) !== null) return null;
   return known.forSale === !notForSale ? null : !notForSale;
 }
+
+/**
+ * Why a line's goods stay out of the price book, in words for the person
+ * keying the invoice, or null when they go in.
+ *
+ * The price book is kept by barcode. A line with none has nothing to be
+ * filed under, and one whose barcode does not add up is a misread or a
+ * mistyped digit: filed as it stands it would never scan at the till. Both
+ * were left out without a word, so the item never came up to be priced and
+ * nobody was told why. The rule is here, once, so the screen says exactly
+ * what the server is about to do.
+ *
+ * A barcode the store already carries is not in doubt, whatever its check
+ * digit says. A charge is money and was never going in.
+ */
+export function outOfBook(l: { upc: string; charge?: boolean }, known: KnownItem | undefined): string | null {
+  if (l.charge || known) return null;
+  if (!gtin(l.upc)) return NO_BARCODE;
+  return checkDigitOk(l.upc) ? null : WRONG_BARCODE;
+}
+export const NO_BARCODE =
+  "No barcode, so this will not go into Price book. It is still received and counted in the purchase. Type the barcode off the pack to have it priced and sold.";
+export const WRONG_BARCODE =
+  "This barcode does not add up, so a digit is probably wrong. Check it against the pack. Left as it is, the item will not go into Price book.";
 
 /** Whether a line marked as the store's own is taken at its word. */
 export const keptForStore = (notForSale: boolean | undefined, known: KnownItem | undefined): boolean => Boolean(notForSale) && sellingAt(known) === null;

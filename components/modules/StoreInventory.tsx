@@ -134,6 +134,7 @@ function Group({ g, open, onToggle }: { g: InventoryGroup; open: boolean; onTogg
             {items(g.items.length)}
             {g.key === "own" && " the store uses itself"}
             {g.name === NO_DEPARTMENT && g.key === "none" && ": pick one on the invoice, or in Price book"}
+            {g.key === "nobook" && ": no barcode that checks out on the invoice"}
           </span>
         </td>
         <td>

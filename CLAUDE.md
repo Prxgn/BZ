@@ -371,6 +371,16 @@ switched off by an invoice** (`sellingAt`) — a wrong tick on a delivery
 must not take a product off the register. The tick is remembered: the next
 delivery of the same barcode arrives ticked (`applyKnown`).
 
+**What stays out of the book says so.** The price book is kept by barcode,
+so a line with none, or one whose check digit is wrong, makes no item.
+`outOfBook` in `receiving.ts` is that rule, once: the server records by it
+(`recordInvoice`) and the screen warns by it (`keptOut` in `draft.ts`), on
+the line and again beside the Record button. Such a line's Not for sale
+tick is greyed out, not taken and dropped, and Inventory lists it under
+"Not in Price book" (`groupOf`), not under "No department", whose advice
+cannot be followed for it. A barcode the store already carries is never in
+doubt. Do not add a second copy of the rule on either side.
+
 Everything else that is new shows in **Price book → New from invoices**
 (`toPrice` in `lib/invoices/server.ts`: for sale, no price, came in on an
 invoice), to be priced or marked not for sale there
@@ -444,6 +454,27 @@ store changes its day or stops the counting in Setup › Departments
 (`buy:` and `exp:` in `sheetExtras`). The month report builds the same
 setup from the same functions, or a day would read one way on the
 close-out and another on the month.
+
+### A box that is being typed in is never re-read under the typist
+
+The close-out's check-drawer boxes (`isCheckDrawerField`) change what the
+drawer holds, which the server works out from earlier days. After one
+changes, `rereadChecks` in `DaySheet.tsx` reads **only the check drawer**
+and lays it over the day through `checkDrawerNow`. It used to call the
+full `load`, whose `setTyped({})` threw away whatever was half-typed in
+another box: leave a check box, type 183.64 into Cash, and 183.6464 was
+saved. Do not call `load` from `saveField`. The full loaders clear the
+re-read, and a re-read is only ever laid over the day it was read for.
+
+### An offered balance is not a payment
+
+Reaching an empty payment box on Daily › Purchases offers it the rest of
+the invoice (`tenderOffer`, `lib/modules/purchase.ts`). The offer is
+remembered with the form (`PurchaseForm.offer`, never sent). Typing a
+figure into another box takes an untouched offer back (`tenderTyped`):
+Cash, Tab, Tab, Check used to leave the balance in Card as well, and a
+$384.95 invoice was saved as settled by $584.95. An offer that was typed
+over or changed at all is the person's own and stays.
 
 ## Tenancy
 

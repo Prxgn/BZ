@@ -1,7 +1,7 @@
 import { newRecordId } from "@/lib/recordId";
 import { gtin, sameProduct } from "@/lib/pricebook/upc";
 import type { ParsedInvoice } from "./parse";
-import { costMove, invoiceTotal, keptForStore, sellingAt, type CostMove, type KnownItem, type ReceivedLine } from "./receiving";
+import { costMove, invoiceTotal, keptForStore, outOfBook, sellingAt, type CostMove, type KnownItem, type ReceivedLine } from "./receiving";
 import { departmentFor, type StoreDepartment } from "./scan/departments";
 import type { ScannedItem, ScannedPage } from "./scan/reader";
 
@@ -324,13 +324,27 @@ export function fromFile(parsed: ParsedInvoice, ctx: Context): Draft {
 /** The keys a page's barcodes should be looked up under: as printed. */
 export const barcodesOn = (lines: { upc: string }[]) => [...new Set(lines.map((l) => l.upc).filter((u) => gtin(u)))];
 
+/**
+ * Why a line on the screen is staying out of the price book, or null when
+ * it is going in. A line nobody has started on is left alone: a blank row
+ * that already complains is read as an error in the form.
+ */
+export function keptOut(l: DraftLine, known: Record<string, KnownItem>): string | null {
+  if (l.charge || !(l.name.trim() || l.upc.trim())) return null;
+  return outOfBook(l, known[l.upc]);
+}
+
+/** How many lines of goods are staying out of the price book. */
+export const keptOutCount = (d: Draft, known: Record<string, KnownItem>) => goods(d).filter((l) => keptOut(l, known)).length;
+
 /** Mark a line as the store's own, or for sale, and every other line of the
-    same product with it. A line with no barcode is only itself. */
+    same product with it. A line with no barcode is only itself, and one
+    that is staying out of the price book has no item to switch off. */
 export function setNotForSale(d: Draft, key: string, on: boolean, known: Record<string, KnownItem>): Draft {
   const line = d.lines.find((l) => l.key === key);
   if (!line || line.charge) return d;
   const same = (l: DraftLine) => l.key === key || (!l.charge && sameProduct(l.upc, line.upc));
-  return { ...d, lines: d.lines.map((l) => (same(l) ? { ...l, notForSale: keptForStore(on, known[l.upc]) } : l)) };
+  return { ...d, lines: d.lines.map((l) => (same(l) ? { ...l, notForSale: keptOut(l, known) === null && keptForStore(on, known[l.upc]) } : l)) };
 }
 
 /** Why a line's box cannot be ticked, or null when it can. */
@@ -339,8 +353,9 @@ export function lockedOnSale(l: DraftLine, known: Record<string, KnownItem>): st
   return price === null ? null : `On sale at $${price.toFixed(2)}. To stop selling it, change it in Price book.`;
 }
 
-/** How many lines of goods are marked as the store's own. */
-export const ownUseCount = (d: Draft) => goods(d).filter((l) => l.notForSale).length;
+/** How many lines of goods are marked as the store's own. One that is
+    staying out of the book is not counted: its tick is not taken. */
+export const ownUseCount = (d: Draft, known: Record<string, KnownItem> = {}) => goods(d).filter((l) => l.notForSale && keptOut(l, known) === null).length;
 
 /** One department for a barcode, wherever it appears on the invoice. */
 export function setDepartment(d: Draft, key: string, departmentId: string | null): Draft {

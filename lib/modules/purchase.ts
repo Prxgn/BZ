@@ -82,6 +82,56 @@ export function owing(cost: number, p: Payments): number {
   return Math.abs(gap) < 0.005 ? 0 : gap;
 }
 
+export type TenderKey = keyof Payments;
+
+/** A balance the form put into a payment box by itself, and has not been
+    touched since: which box, and exactly what was put there. */
+export interface TenderOffer {
+  key: TenderKey;
+  value: string;
+}
+
+/**
+ * What an empty payment box is offered when it is reached: the rest of the
+ * invoice, or nothing when the box already holds a figure or nothing is
+ * left to pay.
+ */
+export function tenderOffer(cost: number, boxes: Record<TenderKey, string>, key: TenderKey): TenderOffer | null {
+  if ((Number(boxes[key]) || 0) !== 0) return null;
+  const rest = round2((Number(cost) || 0) - paidTotal(asPayments(boxes)));
+  return rest > 0 ? { key, value: String(rest) } : null;
+}
+
+/**
+ * What typing a figure into one payment box does to the boxes.
+ *
+ * The offer is a convenience for the box somebody chose. Reached by Tab on
+ * the way to another box it is nobody's choice, and it used to stay: cash,
+ * Tab, Tab, then the check typed in left the same balance in Card as well,
+ * and a $384.95 invoice was saved as settled by $584.95. So an offer that
+ * was never touched gives way the moment a figure is typed anywhere else.
+ * One that was typed over, or changed at all, is the person's own and stays.
+ */
+export function tenderTyped(
+  boxes: Record<TenderKey, string>,
+  key: TenderKey,
+  value: string,
+  offer: TenderOffer | null
+): { patch: Partial<Record<TenderKey, string>>; offer: TenderOffer | null } {
+  if (!offer || offer.key === key) return { patch: { [key]: value }, offer: null };
+  // Changed since it was offered, so it is not an offer any more.
+  if (boxes[offer.key] !== offer.value) return { patch: { [key]: value }, offer: null };
+  if (!((Number(value) || 0) > 0)) return { patch: { [key]: value }, offer };
+  return { patch: { [key]: value, [offer.key]: "" }, offer: null };
+}
+
+const asPayments = (boxes: Record<TenderKey, string>): Payments => ({
+  paidCash: Number(boxes.paidCash) || 0,
+  paidCard: Number(boxes.paidCard) || 0,
+  paidCheck: Number(boxes.paidCheck) || 0,
+  paidEft: Number(boxes.paidEft) || 0,
+});
+
 /**
  * What a day's purchases took out of the till.
  *

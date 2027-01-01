@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { money } from "@/lib/lottery/logic";
 import { createAutosaver } from "@/lib/autosave";
 import { useFlushOnLeave } from "@/lib/useFlushOnLeave";
@@ -8,6 +8,8 @@ import {
   BILLS,
   COINS,
   billTotal,
+  checkDrawerNow,
+  isCheckDrawerField,
   coinTotal,
   daySheetTotals,
   expenseCashFor,
@@ -160,7 +162,11 @@ export function DaySheet({
   const [lines, setLines] = useState<Line[]>([]);
   const [amounts, setAmounts] = useState<Record<string, number>>({});
   const [sheet, setSheet] = useState<Sheet>(BLANK);
-  const [checks, setChecks] = useState<Checks>({ opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
+  const [loadedChecks, setChecks] = useState<Checks>({ opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
+  // The check drawer as last read on its own, and the day it was read for.
+  const [reread, setReread] = useState<{ date: string; checks: Checks } | null>(null);
+  const checksAsked = useRef(0);
+  const checks = checkDrawerNow(date, loadedChecks, reread);
   const [lottery, setLottery] = useState<Lottery>({ instant: 0, online: 0, total: 0 });
   /** What Purchases says went to vendors in cash on this day. */
   const [cashBought, setCashBought] = useState(0);
@@ -221,6 +227,7 @@ export function DaySheet({
         );
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
+        setReread(null);
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setCashBought(Number(body.purchaseCash) || 0);
         setCashSpent(Number(body.expenseCash) || 0);
@@ -231,6 +238,21 @@ export function DaySheet({
     },
     [onToast]
   );
+
+  /* After a check-drawer box changes, only the check drawer is read again:
+     what it opens on and what is left in it are worked out by the server.
+     This used to re-read the whole day, which threw away whatever was
+     half-typed in another box at that moment. Somebody who left a check box
+     and went straight on to Cash had the figure they were typing put back
+     to the stored one under their fingers, and the rest of their keystrokes
+     landed on the end of it: 183.64 went in and 183.6464 was saved. */
+  const rereadChecks = useCallback(async (d: string) => {
+    const mine = ++checksAsked.current;
+    const res = await fetch(`/api/daysheet?date=${encodeURIComponent(d)}`).catch(() => null);
+    const body = res?.ok ? await res.json().catch(() => null) : null;
+    // A slow answer must not land on top of a later one, or on another day.
+    if (body?.checks && mine === checksAsked.current) setReread({ date: d, checks: body.checks });
+  }, []);
 
   // Fetched in the effect and applied in the promise's callback rather than
   // in the effect body — the state lands when the server answers, not while
@@ -261,6 +283,8 @@ export function DaySheet({
         );
         setSheet({ ...BLANK, ...(body.sheet ?? {}) });
         setChecks(body.checks ?? { opening: 0, checksIn: 0, checksBanked: 0, commission: 0, remaining: 0, carried: false, impossible: false });
+        checksAsked.current++;
+        setReread(null);
         setLottery(body.lottery ?? { instant: 0, online: 0, total: 0 });
         setCashBought(Number(body.purchaseCash) || 0);
         setCashSpent(Number(body.expenseCash) || 0);
@@ -361,7 +385,7 @@ export function DaySheet({
     if (!(await store(String(field), { [field]: value }))) return;
     // The check drawer's remaining is what tomorrow opens on, so a change to
     // today has to be re-read rather than guessed at on screen.
-    if (field === "checksIn" || field === "checksBanked" || field === "checkOpeningOverride") void load(date);
+    if (isCheckDrawerField(String(field))) void rereadChecks(date);
   }
 
   const shown = useMemo(() => lines.filter((l) => l.active), [lines]);
