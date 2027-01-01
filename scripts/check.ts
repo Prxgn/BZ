@@ -2645,50 +2645,28 @@ section("The close-out sheet");
 }
 
 /* ---------------------------------------------------------
-   How the panels sit.
+   The Columns / Rows / Grid control is gone.
 
-   The arrangement is written by the toggle, read before first paint by the
-   script in app/layout.tsx, and acted on by CSS. Three files that have to
-   agree on one key and one set of values, and nothing at runtime would
-   complain if they stopped: the layout would simply be wrong, or would flash
-   out of the wrong shape on every page load, which is the exact fault the
-   pre-paint script exists to prevent.
+   It sat in the side bar of every screen and rearranged the close-out for
+   one device. The owner called it useless and it was taken out, whole: the
+   control, the key it saved under, the page-load script that restored it
+   and the stylesheet that acted on it. All four, because leaving any one
+   strands somebody: a device that had saved Rows, with the script still
+   restoring it and no control left, would be in Rows for good.
 --------------------------------------------------------- */
-section("Panel arrangement");
+section("No panel arrangement control");
 
 {
   const shell = readFileSync("components/lottery/AppShell.tsx", "utf8");
   const layoutTsx = readFileSync("app/layout.tsx", "utf8");
   const css = readFileSync("app/globals.css", "utf8");
 
-  const modes = [...shell.matchAll(/\{ id: "(columns|rows|grid)", label:/g)].map((m) => m[1]);
-  eq("the toggle offers three arrangements", modes.length, 3);
-  eq("and columns is one of them", modes.includes("columns"), true);
-
-  // One key, spelled the same in both places.
-  eq("the toggle and the pre-paint script share a key", shell.includes('PANELS_KEY = "tl.panels"'), true);
-  eq("and the script reads that key", layoutTsx.includes('localStorage.getItem("tl.panels")'), true);
-
-  /* -----------------------------------------------------
-     Columns is the default and carries no attribute, so a store that has
-     never chosen gets exactly the layout it always had. Every OTHER mode
-     has to be handled by the script, or choosing it would leave the page
-     rendering in columns until React caught up and visibly reflowed it.
-  ----------------------------------------------------- */
-  for (const mode of modes.filter((m) => m !== "columns")) {
-    eq(`the pre-paint script restores ${mode}`, layoutTsx.includes(`p==="${mode}"`), true);
-    eq(`and the stylesheet knows what ${mode} looks like`, css.includes(`[data-panels="${mode}"]`), true);
-  }
-  eq("the default carries no attribute at all", css.includes('[data-panels="columns"]'), false);
-  eq("and the toggle removes it rather than setting it", shell.includes('removeAttribute("data-panels")'), true);
-
-  // Arrangement is a shape, not an order. Nothing here may touch which panel
-  // comes first: the sheet runs in the order the work happens in, and a saved
-  // position would go stale the moment a store renames or adds a line.
-  const panelRules = css.slice(css.indexOf("HOW THE PANELS SIT"), css.indexOf("HOW THE PANELS SIT") + 2600);
-  eq("the arrangement rules were found to check", panelRules.length > 500, true);
-  eq("no arrangement reorders anything", /\border:\s*-?\d/.test(panelRules), false);
-  eq("and none of them moves a panel by hand", /position:\s*absolute/.test(panelRules), false);
+  eq("the side bar offers no Columns / Rows / Grid", /panelToggle|PANEL_MODES|aria-label="Panel arrangement"/.test(shell), false);
+  eq("nothing saves an arrangement any more", /tl\.panels/.test(shell), false);
+  eq("a device that had saved one is not put back in it at page load", /tl\.panels|data-panels/.test(layoutTsx), false);
+  eq("and the stylesheet has no arrangement left to be stuck in", /data-panels|\.panel-toggle/.test(css), false);
+  // Sidebar / Dashboard is a different control and stays.
+  eq("the Sidebar / Dashboard switch is still there", /className="layout-toggle" role="group" aria-label="Layout"/.test(shell), true);
 }
 
 /* ---------------------------------------------------------
@@ -7236,10 +7214,13 @@ section("Fitting the close-out on a screen");
      wrapped onto three lines. The check held the bug in place, which is
      worse than not having had one. What matters is the opposite: a half
      must stay wide enough for the two cards it is about to become. */
-  const halfMin = Number(/\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\((?:min\()?(\d+)px/.exec(css)?.[1] ?? 0);
+  /* Read off the sheet's own rule. These two used to match only the Grid
+     arrangement's override, which happened to say the same thing: they
+     passed whatever the sheet itself did, and failed the day Grid went. */
+  const halfMin = Number(/\.cs-flow\{[^}]*?grid-template-columns:repeat\(auto-fit,minmax\((?:min\()?(\d+)px/.exec(css)?.[1] ?? 0);
   eq(`a half of the sheet fits the two cards it splits into (${halfMin}px)`, halfMin >= 400, true);
   eq("and it is allowed to grow into the room it has",
-     /\.cs-flow\{grid-template-columns:repeat\(auto-fit,minmax\([^;]*,1fr\)\)/.test(css), true);
+     /\.cs-flow\{[^}]*?grid-template-columns:repeat\(auto-fit,minmax\([^;]*,1fr\)\)/.test(css), true);
   /* A half used to split into two sub-columns of its own, which put four
      columns of figures across the screen with nothing marking where what
      came IN stopped and what went OUT began — four peers read as one

@@ -42,15 +42,13 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     // may add the attribute before React looks at this element.
     <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
-        {/* Runs synchronously during parse, so a saved look and a
-            saved panel arrangement are on screen in the first paint.
-            Deferring this to an effect is what makes a themed app flash
-            white on every single page load, and would make a one-column
-            sheet visibly reflow out of two columns on every one. */}
+        {/* Runs synchronously during parse, so a saved look is on screen in
+            the first paint. Deferring this to an effect is what makes a
+            themed app flash white on every single page load. */}
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=document.documentElement;${BOOT_LOOK}var p=localStorage.getItem("tl.panels");if(p==="rows"||p==="grid")d.setAttribute("data-panels",p)}catch(e){}})()`,
+            __html: `(function(){try{var d=document.documentElement;${BOOT_LOOK}}catch(e){}})()`,
           }}
         />
       </head>

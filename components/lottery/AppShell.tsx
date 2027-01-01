@@ -28,16 +28,6 @@ import { TaxModule } from "../modules/TaxModule";
 
 type LayoutMode = "sidebar" | "dashboard";
 const LAYOUT_KEY = "tl.layout";
-// How the panels sit. Read before first paint by the script in app/layout.tsx
-// and written here, so the two have to agree on the key and the values.
-const PANELS_KEY = "tl.panels";
-type PanelMode = "columns" | "rows" | "grid";
-const PANEL_MODES: { id: PanelMode; label: string; title: string }[] = [
-  { id: "columns", label: "Columns", title: "Two across — what came in beside where it went" },
-  { id: "rows", label: "Rows", title: "One column, one panel under the next" },
-  { id: "grid", label: "Grid", title: "As many across as fit, smaller" },
-];
-
 function NavButtons({
   selected,
   onSelect,
@@ -163,7 +153,6 @@ export function AppShell({
     writeRoute(id);
   }, [router]);
   const [layout, setLayout] = useState<LayoutMode>("sidebar");
-  const [panels, setPanels] = useState<PanelMode>("columns");
   const current = MODULES.find((m) => m.id === selected) ?? MODULES[0];
 
   const [inboxCount, setInboxCount] = useState(0);
@@ -230,25 +219,11 @@ export function AppShell({
   useEffect(() => {
     const saved = window.localStorage.getItem(LAYOUT_KEY);
     if (saved === "sidebar" || saved === "dashboard") setLayout(saved);
-    const p = window.localStorage.getItem(PANELS_KEY);
-    if (p === "rows" || p === "grid") setPanels(p);
   }, []);
 
   const setLayoutMode = useCallback((mode: LayoutMode) => {
     setLayout(mode);
     window.localStorage.setItem(LAYOUT_KEY, mode);
-  }, []);
-
-  // The attribute is what the CSS keys off, and it is already on the element
-  // before React runs — the script in app/layout.tsx puts it there so the
-  // sheet does not visibly reflow out of two columns on every page load.
-  // Columns is the default, so it carries no attribute at all.
-  const setPanelMode = useCallback((mode: PanelMode) => {
-    setPanels(mode);
-    window.localStorage.setItem(PANELS_KEY, mode);
-    const el = document.documentElement;
-    if (mode === "columns") el.removeAttribute("data-panels");
-    else el.setAttribute("data-panels", mode);
   }, []);
 
   function renderModule() {
@@ -346,25 +321,6 @@ export function AppShell({
     </div>
   );
 
-  // How the panels sit. Beside the sidebar/dashboard switch because it is the
-  // same kind of thing — how this looks to me, kept in one place rather than
-  // scattered across the screens it affects.
-  const panelToggle = (
-    <div className="layout-toggle panel-toggle" role="group" aria-label="Panel arrangement">
-      {PANEL_MODES.map((m) => (
-        <button
-          key={m.id}
-          className={panels === m.id ? "on" : ""}
-          onClick={() => setPanelMode(m.id)}
-          aria-pressed={panels === m.id}
-          title={m.title}
-        >
-          {m.label}
-        </button>
-      ))}
-    </div>
-  );
-
   const signedIn = (
     <>
       Signed in as {userEmail}
@@ -397,7 +353,6 @@ export function AppShell({
             <NavButtons selected={selected} onSelect={pick} role={role} badges={{ inbox: inboxCount, invoices: priceCount }} grouped />
             <div className="side-nav-footer">
               {layoutToggle}
-              {panelToggle}
               {signedIn}
             </div>
           </div>
@@ -411,7 +366,6 @@ export function AppShell({
             </div>
             <div className="top-nav-right">
               {layoutToggle}
-            {panelToggle}
               <a
                 href="#"
                 className="top-logout"
@@ -479,7 +433,6 @@ export function AppShell({
         </div>
         <div style={{ padding: "12px 4px 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
           {layoutToggle}
-            {panelToggle}
         </div>
         <p className="footer-note">
           Signed in as {userEmail} ·{" "}

@@ -544,6 +544,12 @@ selector of its own — and its block goes above the night theme, because
 the older checks read everything from the night selector down as night.
 Nothing changes the look by itself, not the monitor and not the clock.
 
+The side bar's **Columns / Rows / Grid** control is gone, on the owner's
+word, with everything behind it: the saved key, the page-load restore and
+the stylesheet rules. Do not bring one back without the others — a saved
+arrangement that is still restored with no control to change it is a
+device stuck that way. Sidebar / Dashboard stays.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

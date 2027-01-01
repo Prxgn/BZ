@@ -1145,7 +1145,6 @@ table.data-table.searching .book-cell .book-line{flex-wrap:wrap;}
   gap:2px;
 }
 .side-nav-footer .layout-toggle{align-self:stretch;display:grid;grid-template-columns:1fr 1fr;}
-.side-nav-footer .panel-toggle{grid-template-columns:1fr 1fr 1fr;}
 .side-nav-footer a{color:var(--gold-soft);font-weight:700;}
 .side-main{flex:1;min-width:0;}
 
@@ -3338,55 +3337,6 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
    screen, and the two questions it answers are finally two things to
    look at instead of four. */
 
-/* ---------------------------------------------------------
-   HOW THE PANELS SIT
-
-   Nobody closes out the same way. One person reads the day across — what
-   came in on the left, where it went on the right — and one works straight
-   down a list. On a wide monitor a third wants everything visible at once
-   and will trade size for it.
-
-   Three arrangements, chosen once and kept per person rather than per store,
-   because two people sharing one login still each have their own eyes. The
-   default is unset, so a store that has never chosen gets the columns that
-   were always there.
-
-   Everything here is grid-template-columns and nothing else: no reordering,
-   no dragging, no positions to save and go stale. The panels stay in the
-   order the work happens in, and only their shape changes.
---------------------------------------------------------- */
-
-/* Rows — one thing under another, the whole way down. What a phone gets
-   anyway, now available on a monitor for people who want it. */
-:root[data-panels="rows"] .cs-flow,
-:root[data-panels="rows"] .cs-extras,
-:root[data-panels="rows"] .pos-grid,
-:root[data-panels="rows"] .lm-cols{grid-template-columns:1fr;}
-/* The stat strip stays a strip. Six numbers stacked into six rows is not
-   what anybody means by wanting their information in one column. */
-:root[data-panels="rows"] .tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));}
-
-/* Grid — as many across as will fit, smaller, for a big screen. */
-:root[data-panels="grid"] .cs-flow{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr));}
-/* Not narrower than a denomination row needs. At 178px the value column was
-   clipped mid-figure, and a count sheet that hides what the count comes to
-   is not a count sheet — "fit more on screen" stops where the figures stop
-   being readable. */
-:root[data-panels="grid"] .cs-extras{grid-template-columns:repeat(auto-fit,minmax(186px,1fr));}
-:root[data-panels="grid"] .cs-denom{grid-template-columns:38px 1fr 58px;gap:6px;}
-:root[data-panels="grid"] .cs-denomval{font-size:10.5px;}
-:root[data-panels="grid"] .pos-grid,
-:root[data-panels="grid"] .lm-cols{grid-template-columns:repeat(auto-fit,minmax(232px,1fr));}
-:root[data-panels="grid"] .tiles{grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:8px;}
-
-/* Below the width two columns need, every arrangement is one column —
-   a preference for three across cannot make a phone wider. */
-@media (max-width:640px){
-  :root[data-panels="grid"] .cs-flow,
-  :root[data-panels="grid"] .cs-extras,
-  :root[data-panels="grid"] .pos-grid,
-  :root[data-panels="grid"] .lm-cols{grid-template-columns:1fr;}
-}
 /* A denomination line: what it is, how many, what that comes to. Three
    columns rather than the usual two, so the eye runs down the values while
    counting rather than hunting for them. */
