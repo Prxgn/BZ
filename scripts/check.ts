@@ -72,7 +72,7 @@ import { PA_ARTWORK, paArtwork, paArtworkSource } from "../lib/lottery/scan/paAr
 import { returnedBooks, safeBooks } from "../lib/lottery/logic";
 import { soldOutBy } from "../lib/lottery/logic";
 import { isWholeBook, soldOutProblem, wholeBookProblem } from "../lib/lottery/logic";
-import { CLOSE_STEPS, closeDayCheck, dayHasWork, stepIndex, stepsFor } from "../lib/lottery/closeDay";
+import { CLOSE_STEPS, closeDayCheck, dayHasWork, dayView, stepIndex, stepsFor } from "../lib/lottery/closeDay";
 import {
   lotteryMonthReport,
   lotteryMonths,
@@ -12527,4 +12527,24 @@ section("Lottery search goes by game number");
   eq("the safe and the return list go by it too", (modals.match(/if \(term\) b = b\.filter\(\(bk\) => matchesGameSearch\(bk, term\)\);/g) ?? []).length, 2);
   eq("and so does picking a whole book, after a scan has had its turn", /if \(hit\.length\) return hit;\s*\}\s*return here\.filter\(\(b\) => matchesGameSearch\(b, term\)\);/.test(whole), true);
   eq("no lottery day screen still looks inside the pack number", [panel, modals, whole].map((f) => /bookNumber\.toLowerCase\(\)\.includes\(term\)/.test(f)), [false, false, false]);
+}
+
+section("A closed lottery day opens on the whole page");
+{
+  /* Back, then "Carry on with the day", put a closed day back into the
+     close-out steps, and the page offered to finish it again. */
+  eq("a closed day is read on one page, whatever was asked for", [dayView("steps", "2026-12-25T20:12:00.000Z"), dayView("all", "2026-12-25T20:12:00.000Z")], ["all", "all"]);
+  eq("a day still open is drawn the way it was asked for", [dayView("steps", null), dayView("all", null), dayView("steps", undefined), dayView("steps", "")], ["steps", "all", "steps", "steps"]);
+
+  const root = findRoot();
+  const app = readFileSync(join(root, "components/lottery/LotteryApp.tsx"), "utf8");
+  const shell = readFileSync(join(root, "components/lottery/Shell.tsx"), "utf8");
+  eq("the screen draws by that rule, not by what was last pressed", /const dayMode = dayView\(askedMode, closedAt\);/.test(app) && !/const \[dayMode, setDayMode\]/.test(app), true);
+  eq("the starting screen's button opens a closed day, and does not start the steps", /onStart=\{\(\) => \{[^}]*?if \(closedAt\) \{\s*setForceLanding\(false\);\s*setDayMode\("all"\);\s*return;\s*\}/.test(app), true);
+  eq("a closed day has no way into the steps", /onScanMode=\{\s*closedAt\s*\? undefined\s*:/.test(app) && /\{onScanMode && \(\s*<button className="daybar-scan"/.test(app), true);
+  eq("and is not offered to be finished again", /dayMode === "all" && !closedAt && \(\s*<div className="finish-bar">/.test(app), true);
+  eq("re-opening is still there to bring all of it back", /dayMode === "all" && closedAt && \(\s*<div className="day-closed">[\s\S]{0,400}?actions\.closeDay\(selectedDate, false\)/.test(app), true);
+  eq("the starting screen is told the day is closed", /closed=\{Boolean\(closedAt\)\}/.test(app), true);
+  eq("and says so, before it says a day is open", /\{closed\s*\? "This day is closed\.[^"]*"\s*: started/.test(shell), true);
+  eq("its button says what it does", /\{closed \? "See the day \\u2192" : started \? "Carry on with the day \\u2192" : "Start End of Day \\u2192"\}/.test(shell), true);
 }

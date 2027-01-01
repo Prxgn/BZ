@@ -15,7 +15,7 @@ import { DisplayPanel } from "./DisplayPanel";
 import { ActivateModal, AddSettlementModal, BookActionsSheet, ReceiveModal, ReturnModal, StoreSettingsModal } from "./Modals";
 import { ConfirmModal, Overlay } from "./primitives";
 import { booksMissingReading, bookLabel, counterBooks, freeBooks, instantSalesTodayTotal, onlineNetForDate, startFor, tierClass, vendingBooks } from "@/lib/lottery/logic";
-import { closeDayCheck, dayHasWork, stepsFor, type StepId } from "@/lib/lottery/closeDay";
+import { closeDayCheck, dayHasWork, dayView, stepsFor, type StepId } from "@/lib/lottery/closeDay";
 import { parseLayout, type PanelId } from "@/lib/modules/layout";
 import { CloseStep, StepBar, StepRail } from "./CloseSteps";
 import dynamic from "next/dynamic";
@@ -67,7 +67,7 @@ export function LotteryApp({
    * whichever step they last touched. The sequence is the act of closing a
    * day. Looking at a day is not closing it.
    */
-  const [dayMode, setDayMode] = useState<"steps" | "all">("all");
+  const [askedMode, setDayMode] = useState<"steps" | "all">("all");
   const [stepId, setStepId] = useState<StepId>("report");
   const [visited, setVisited] = useState<Set<StepId>>(() => new Set<StepId>(["report"]));
   const [closing, setClosing] = useState(false);
@@ -114,6 +114,17 @@ export function LotteryApp({
   );
 
   const { data, ...actions } = store;
+
+  // When somebody went through this day. The clock, not the date: the date is
+  // already on the strip, and what you want to know is whether this was done
+  // tonight or left to the morning.
+  const closedAt = data.reportsByDate?.[selectedDate]?.closedAt ?? null;
+  const closedTime = closedAt
+    ? new Date(closedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+  /* A closed day is read on one page, whatever was asked for last: the
+     steps are how a day gets closed, not how a closed one is looked at. */
+  const dayMode = dayView(askedMode, closedAt);
 
   // The steps this store actually has, and where in them we are.
   const steps = useMemo(() => stepsFor(data), [data]);
@@ -207,14 +218,6 @@ export function LotteryApp({
     [arranged]
   );
 
-  // When somebody went through this day. The clock, not the date: the date is
-  // already on the strip, and what you want to know is whether this was done
-  // tonight or left to the morning.
-  const closedAt = data.reportsByDate?.[selectedDate]?.closedAt ?? null;
-  const closedTime = closedAt
-    ? new Date(closedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : "";
-
   // A scan always belongs to the Selling rows, so bring them forward. On a
   // desktop every panel is visible at once and this changes nothing; on a
   // narrow screen it's the difference between seeing the result and not.
@@ -263,7 +266,15 @@ export function LotteryApp({
       {appMode === "daily" && !started && (
         <DayLanding
           started={isDayStarted(data, selectedDate)}
+          closed={Boolean(closedAt)}
           onStart={() => {
+            /* A closed day opens on the whole page. It used to go back
+               into the steps, as if it were still to be closed. */
+            if (closedAt) {
+              setForceLanding(false);
+              setDayMode("all");
+              return;
+            }
             setManualMode(false);
             enterSequence("report");
             actions.startDay(selectedDate);
@@ -303,10 +314,16 @@ export function LotteryApp({
       {appMode === "daily" && started && dayMode === "all" && (
         <DayBackBar
           onBack={() => setForceLanding(true)}
-          onScanMode={() => {
-            setManualMode(false);
-            enterSequence("report");
-          }}
+          /* Not on a closed day: the steps close a day, and this one is
+             closed. Re-open, on the bar below, brings the button back. */
+          onScanMode={
+            closedAt
+              ? undefined
+              : () => {
+                  setManualMode(false);
+                  enterSequence("report");
+                }
+          }
         />
       )}
 
@@ -386,7 +403,9 @@ export function LotteryApp({
         </main>
       )}
 
-      {appMode === "daily" && started && dayMode === "all" && (
+      {/* Not once it is closed: "Finish Day" on a finished day only opened the
+          list of uncounted books again. Re-open brings it back. */}
+      {appMode === "daily" && started && dayMode === "all" && !closedAt && (
         <div className="finish-bar">
           {manualMode && (
             <span className="manual-chip" title="Every total still calculates the same way">
@@ -627,7 +646,7 @@ function FinishDayModal({
  * above 1100px, which is every desktop — which is how starting a day became
  * a one-way door on the screen everybody actually uses.
  */
-function DayBackBar({ onBack, onScanMode }: { onBack: () => void; onScanMode: () => void }) {
+function DayBackBar({ onBack, onScanMode }: { onBack: () => void; onScanMode?: () => void }) {
   return (
     <div className="daybar">
       <button className="daybar-back" onClick={onBack} title="Back to the day's starting screen">
@@ -636,9 +655,11 @@ function DayBackBar({ onBack, onScanMode }: { onBack: () => void; onScanMode: ()
       {/* Not a view toggle: it starts the guided scan, the same thing Start
           End of Day does. It is here because the way into the sequence from
           a day already open was otherwise Back, then start it again. */}
-      <button className="daybar-scan" onClick={onScanMode} title="Walk the day one step at a time, scanning">
-        &#9638; Scan mode
-      </button>
+      {onScanMode && (
+        <button className="daybar-scan" onClick={onScanMode} title="Walk the day one step at a time, scanning">
+          &#9638; Scan mode
+        </button>
+      )}
     </div>
   );
 }

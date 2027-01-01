@@ -488,6 +488,17 @@ its book; words are a game's name. Lottery Office › Manage books keeps its
 own search, by book number or game, because that is where a pack is looked
 up by its own number.
 
+## A closed lottery day
+
+The close-out steps are how a lottery day gets closed, not how a closed
+one is looked at. `dayView` in `lib/lottery/closeDay.ts` is the rule: a
+day with `closedAt` is drawn on one page whatever was asked for last, so
+`LotteryApp` keeps what was asked (`askedMode`) apart from what is drawn
+(`dayMode`). Back, then "Carry on with the day", used to drop a closed
+day back into the steps. A closed day shows no Scan mode and no Finish
+Day, its starting screen says "See the day", and Re-open brings all of
+that back. Nothing is locked by closing, as before.
+
 ## Tenancy
 
 Ten stores share one database and must never see each other. Postgres will

@@ -143,3 +143,17 @@ export function closeDayCheck(data: LotteryData, date: string): DayCheck {
   const missingReadings = booksMissingReading(data, date);
   return { missingReadings, mismatches, clean: missingReadings.length === 0 && mismatches.length === 0 };
 }
+
+/**
+ * Which way a day is drawn: walked a step at a time, or all on one page.
+ *
+ * The steps are the act of closing a day. Once it is closed there is
+ * nothing left to walk, and it is the whole page that somebody wants: what
+ * was sold, what was counted, what is in the safe. A closed day used to
+ * drop back into the steps from its starting screen ("Carry on with the
+ * day"), and offered to be finished a second time. It is read on one page
+ * until somebody re-opens it.
+ */
+export function dayView(asked: "steps" | "all", closedAt: string | null | undefined): "steps" | "all" {
+  return closedAt ? "all" : asked;
+}

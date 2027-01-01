@@ -191,6 +191,7 @@ export function OfficeTabs({ activeTab, onChange }: { activeTab: string; onChang
 
 export function DayLanding({
   started,
+  closed = false,
   onStart,
   onStartManual,
   onReceive,
@@ -201,6 +202,9 @@ export function DayLanding({
       mean it hadn't; now it is also where Back goes, so it has to tell the
       truth about which. */
   started: boolean;
+  /** Somebody has been through this day and closed it. It is then a day to
+      look at, not one to carry on with. */
+  closed?: boolean;
   onStart: () => void;
   onStartManual: () => void;
   onReceive: () => void;
@@ -218,18 +222,20 @@ export function DayLanding({
         <span className="glyph">&#127915;</span>
         <h2>{label}</h2>
         <p>
-          {started
+          {closed
+            ? "This day is closed. Open it to see everything on one page: anything on it can still be changed."
+            : started
             ? "This day is already open. Pick up where you left off, or receive and return books without touching the count."
             : "This day hasn't been started yet. Choose how you'll enter today's sales — receive or return books any time either way."}
         </p>
         <div className="day-landing-actions">
           <button className="btn btn-primary btn-block" onClick={onStart}>
-            {started ? "Carry on with the day \u2192" : "Start End of Day \u2192"}
+            {closed ? "See the day \u2192" : started ? "Carry on with the day \u2192" : "Start End of Day \u2192"}
           </button>
           {/* The app has always worked by typing — but when the scanner dies
               mid-shift nobody knows that, and a scanner that does nothing
               reads as an app that does nothing. This says it out loud. */}
-          {!started && (
+          {!started && !closed && (
             <button className="btn btn-ghost btn-block" onClick={onStartManual}>
               &#9998; Enter by hand (no scanner)
             </button>
