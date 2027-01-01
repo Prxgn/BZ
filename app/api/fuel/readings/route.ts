@@ -67,7 +67,7 @@ export async function POST(request: Request) {
       const holder = await prisma.tankReading.findUnique({ where: { storeId_tankId_date: spot }, select: { id: true } });
       if (holder && holder.id !== id) {
         return NextResponse.json(
-          { error: "That tank already has a reading for this day. Use Edit in the list to change it." },
+          { error: "That tank already has a reading for this day. Reload the page and it will be on the tank's card." },
           { status: 409 }
         );
       }

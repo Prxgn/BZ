@@ -303,7 +303,16 @@ export function useRecordForm<T extends object>({
 }
 
 /** Where the record stands, in words, and the way on to the next one. */
-export function RecordBar<T>({ rec, what, onNext }: { rec: RecordForm<T>; what: string; onNext?: () => void }) {
+export function RecordBar<T>({ rec, what, onNext, single }: {
+  rec: RecordForm<T>;
+  what: string;
+  onNext?: () => void;
+  /** The only one this place can hold, like a tank's reading for a day:
+      there is no next one to move on to, so it offers to undo or delete
+      and nothing else. "Next" would leave an empty form over a record
+      that is still on file, and the second one typed would be refused. */
+  single?: boolean;
+}) {
   const { state, missing, blank, editing } = rec;
   const waiting = !blank && missing !== null;
   const bad = state.status === "refused" || state.status === "offline";
@@ -335,14 +344,22 @@ export function RecordBar<T>({ rec, what, onNext }: { rec: RecordForm<T>; what: 
               {state.filed ? "Delete it" : "Clear it"}
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={rec.busy || missing !== null}
-            onClick={() => void rec.done().then((ok) => ok && onNext?.())}
-          >
-            {onNext || editing ? "Done" : `Next ${what}`}
-          </button>
+          {single ? (
+            editing && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void rec.discard()}>
+                Delete it
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={rec.busy || missing !== null}
+              onClick={() => void rec.done().then((ok) => ok && onNext?.())}
+            >
+              {onNext || editing ? "Done" : `Next ${what}`}
+            </button>
+          )}
         </span>
       )}
     </div>

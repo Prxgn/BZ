@@ -101,7 +101,7 @@ import { normalizePin, pinIsTooObvious, PIN_MAX, PIN_MIN } from "../lib/auth/man
 import { importNumber, matchColumns, normalizeImportDate, normalizeStatus, parseDelimited, planImport } from "../lib/lottery/importBooks";
 import { packNumberOf, planPaste, readCopiedList } from "../lib/lottery/importBooks";
 import { gradeDay, type TankDay } from "../lib/modules/fuel";
-import { boxOr, gallonsIn, readingEnd, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
+import { blankReading, boxOr, boxesOf, dayVariance, gallonsIn, gradesOnHand, readingEnd, readingNow, readingSaid, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost, tenderOffer, tenderTyped } from "../lib/modules/purchase";
@@ -12316,10 +12316,10 @@ section("Fuel: a day starts from the books");
 
   const read = (f: string) => readFileSync(join(findRoot(), f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const screen = read("components/modules/ShiftModule.tsx");
-  eq("a reading is filed with the books' opening and delivery where the box was left empty", /toBody: \(v\) => \(\{\s*\.\.\.v,\s*openGallons: boxOr\(v\.openGallons, facts\[v\.tankId\]\?\.carried\),\s*deliveredGallons: boxOr\(v\.deliveredGallons, facts\[v\.tankId\]\?\.delivered\),\s*date,\s*\}\)/.test(screen), true);
-  eq("the book figure on the form is worked out the same way", /const book = boxOr\(form\.openGallons, mine\?\.carried\) \+ boxOr\(form\.deliveredGallons, mine\?\.delivered\) - n\("soldGallons"\);/.test(screen), true);
+  eq("a reading is filed with the books' opening and delivery where the box was left empty", /toBody: \(v\) => \(\{\s*\.\.\.v,\s*tankId: tank\.id,\s*openGallons: boxOr\(v\.openGallons, facts\?\.carried\),\s*deliveredGallons: boxOr\(v\.deliveredGallons, facts\?\.delivered\),\s*date,\s*\}\)/.test(screen), true);
+  eq("the book figure on a card is worked out the same way", /const now = readingNow\(boxes, facts\);/.test(screen) && /<span className="val">\{gal\(now\.book\)\}<\/span>/.test(screen), true);
   eq("the figures are only used for the day they were asked for", /const ready = known\?\.date === date;\s*const facts = ready \? known\.facts : \{\};/.test(screen), true);
-  eq("and a reading waits for them before it files itself", /!v\.actualGallons \? "the actual gallons" : !ready \? "the tank's last reading" : null/.test(screen), true);
+  eq("and no card is drawn, so no reading filed, before they are in", /const drawn = ready && !readingsLoading && !tanksLoading;/.test(screen) && /\{!drawn \? \(\s*<div className="empty-state">Loading…<\/div>/.test(screen), true);
   eq("with no answer, readings can still be taken", /\.catch\(\(\) => \{\s*if \(!ac\.signal\.aborted\) setKnown\(\{ date, facts: \{\} \}\);/.test(screen), true);
   eq("the box shows the figure it will count as", /placeholder=\{fromBooks\[k\] != null \? String\(fromBooks\[k\]\) : "0"\}/.test(screen), true);
 
@@ -12547,4 +12547,52 @@ section("A closed lottery day opens on the whole page");
   eq("the starting screen is told the day is closed", /closed=\{Boolean\(closedAt\)\}/.test(app), true);
   eq("and says so, before it says a day is open", /\{closed\s*\? "This day is closed\.[^"]*"\s*: started/.test(shell), true);
   eq("its button says what it does", /\{closed \? "See the day \\u2192" : started \? "Carry on with the day \\u2192" : "Start End of Day \\u2192"\}/.test(shell), true);
+}
+
+section("The Fuel page: a card a tank");
+{
+  /* Every tank shared one form, picked from a list. Each now has a card of
+     its own, and the arithmetic under it is one function. */
+  const f = { carried: 5740, delivered: 3010 };
+  eq("an untouched card counts what the books say", readingNow({}, f), { book: 8750, variance: null, holds: 8750 });
+  eq("sold comes off the book figure", readingNow({ soldGallons: "900" }, f), { book: 7850, variance: null, holds: 7850 });
+  eq("the stick is measured against it, and is what the tank holds", readingNow({ soldGallons: "900", actualGallons: "7845" }, f), { book: 7850, variance: -5, holds: 7845 });
+  eq("a typed opening or delivery is the person's, a zero included", [readingNow({ openGallons: "5700", deliveredGallons: "0" }, f).book, readingNow({ openGallons: "0" }, f).book], [5700, 3010]);
+  eq("nothing is over or short until the tank has been stuck", [readingNow({ soldGallons: "900" }, f).variance, readingNow({ actualGallons: "0" }, f).variance, readingNow({ actualGallons: " " }, f).variance], [null, -8750, null]);
+  eq("a tank nothing is known of has no level, which is not an empty one", [readingNow({}, { carried: null, delivered: null }).holds, readingNow({}, undefined).holds, readingNow({}, { carried: 0, delivered: null }).holds], [null, null, 0]);
+  eq("once anything is typed it has one", readingNow({ openGallons: "1200" }, undefined).holds, 1200);
+  eq("a card nobody has typed in is blank, whatever the books put in it", [blankReading({}), blankReading({ openGallons: "", soldGallons: "  " }), blankReading({ soldGallons: "0" }), blankReading({ actualGallons: "7845" })], [true, true, false, false]);
+  eq("the greyed figures are said in words, and only while the box is empty", [readingSaid({}, f).length, readingSaid({ openGallons: "5700" }, f), readingSaid({ openGallons: "1", deliveredGallons: "2" }, f), readingSaid({}, { carried: null, delivered: null })], [2, ["Delivered starts at 3,010, from the delivery recorded this day."], [], []]);
+  eq("a reading on file fills its card's boxes", boxesOf({ id: "r1", tankId: "t1", openGallons: 5740, deliveredGallons: 3010, soldGallons: 900, actualGallons: 7845, variance: -5 }), { openGallons: "5740", deliveredGallons: "3010", soldGallons: "900", actualGallons: "7845" });
+  eq("and read back it is the same reading", readingNow(boxesOf({ openGallons: 5740, deliveredGallons: 3010, soldGallons: 900, actualGallons: 7845 }), undefined), { book: 7850, variance: -5, holds: 7845 });
+
+  const yard = [{ id: "t1", grade: "REG", capacity: 10000 }, { id: "t2", grade: "DSL", capacity: 8000 }, { id: "t3", grade: "REG", capacity: 6000 }, { id: "t4", grade: "PRE", capacity: 4000 }];
+  const known = { t1: { carried: 5740, delivered: null }, t2: { carried: 1700, delivered: 500 }, t3: { carried: 2000, delivered: null }, t4: { carried: null, delivered: null } };
+  const stuck = { t1: { openGallons: 5740, deliveredGallons: 3010, soldGallons: 900, actualGallons: 7845 } };
+  eq("gallons on hand are by grade: a read tank at its reading, the rest at what they were carried at plus the load",
+     gradesOnHand(yard, stuck, known),
+     [{ grade: "REG", label: "Regular", gallons: 9845, capacity: 16000 }, { grade: "PRE", label: "Premium", gallons: null, capacity: 4000 }, { grade: "DSL", label: "Diesel", gallons: 2200, capacity: 8000 }]);
+  eq("a grade the store has no tank of is not listed, and no tanks is no tiles", [gradesOnHand(yard.slice(0, 2), {}, known).map((g) => g.grade), gradesOnHand([], {}, {})], [["REG", "DSL"], []]);
+  eq("a reading with no stick counts at its book figure", gradesOnHand(yard.slice(1, 2), { t2: { openGallons: 1700, deliveredGallons: 500, soldGallons: 150, actualGallons: 0 } }, known)[0].gallons, 2050);
+
+  eq("with no tank read there is nothing to be over or short against", [dayVariance([], 2), dayVariance([], 0)], [{ label: "Over / short", value: "\u2014", sub: "No tank read yet" }, { label: "Over / short", value: "\u2014", sub: "No tanks set up" }]);
+  eq("read tanks are totalled, and it says how many were read", [dayVariance([-5], 2), dayVariance([-5, 12.5], 2)], [{ label: "Gallons short", value: "5", sub: "1 of 2 tanks read" }, { label: "Gallons over", value: "7.5", sub: "2 of 2 tanks read" }]);
+  eq("a day that comes out square says so", dayVariance([0, 0.02], 3), { label: "Gallons over", value: "0", sub: "Balanced \u00b7 2 of 3 tanks read" });
+
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const page = read("components/modules/ShiftModule.tsx");
+  const bar = read("components/useRecordForm.tsx");
+  eq("every tank has a card, started afresh for each day", /<TankCard key=\{`\$\{t\.id\}:\$\{date\}`\} tank=\{t\} date=\{date\} facts=\{facts\[t\.id\]\} onFile=\{onFile\[t\.id\]\}/.test(page), true);
+  eq("a card opens on the reading its tank already has", /initial: onFile \? \{ id: String\(onFile\.id\), value: boxesOf\(onFile\) \} : undefined,/.test(page), true);
+  eq("what is half-typed is kept by tank", /form: `tank-reading:\$\{tank\.id\}`,/.test(page), true);
+  eq("it still waits for the stick before it files", /isBlank: blankReading,\s*missing: \(v\) => \(!v\.actualGallons \? "the actual gallons" : null\),/.test(page), true);
+  eq("the gauge is the tank as the card has it", /gallons=\{now\.holds\}\s*capacity=\{tank\.capacity\}\s*pct=\{now\.holds !== null && tank\.capacity > 0 \? \(now\.holds \/ tank\.capacity\) \* 100 : null\}/.test(page), true);
+  eq("a delivery is said to be left out only where the box does not count it", /uncounted\(\{ deliveredGallons: boxOr\(boxes\.deliveredGallons, facts\?\.delivered\) \}, facts\)/.test(page), true);
+  eq("the tiles are the rules above", /const over = dayVariance\(rows\.map\(\(r\) => Number\(r\.variance\)\), list\.length\);/.test(page) && /const onHand = gradesOnHand\(/.test(page), true);
+  eq("the day is picked the way Daily picks it", /\{tab === "readings" && <DayPicker date=\{date\} onChange=\{setDate\} \/>\}/.test(page) && !/<input type="date" value=\{date\}/.test(page.slice(page.indexOf("export function FuelModule"), page.indexOf("function TankCard"))), true);
+  eq("tanks are listed by grade name and capacity in gallons", /format: \(r\) => gradeName\(String\(r\.grade\)\)/.test(page) && /\? `\$\{gal\(Number\(r\.capacity\)\)\} gal` : "—"/.test(page), true);
+  /* "Next reading" would leave an empty card over a reading still on file. */
+  eq("a card's save bar offers no next one", /<RecordBar rec=\{rec\} what="reading" single \/>/.test(page), true);
+  eq("which the bar leaves out when it is told there is only one", /\{single \? \(\s*editing && \(\s*<button type="button" className="btn btn-ghost btn-sm" onClick=\{\(\) => void rec\.discard\(\)\}>\s*Delete it/.test(bar), true);
 }

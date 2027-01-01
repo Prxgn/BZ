@@ -2688,6 +2688,18 @@ table.data-table td.warn{color:var(--red);font-weight:700;}
 .tank-foot{margin-top:7px;font-size:10.5px;color:var(--ink-soft);}
 .tank-foot strong{font-family:var(--mono);color:var(--ink-strong);font-size:11.5px;}
 .tank-sub{margin-top:2px;font-size:10px;color:var(--ink-soft);}
+/* The Fuel page: a card a tank, side by side where there is room. The gauge
+   keeps its own width and the boxes take the rest. */
+.fuel-tanks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start;}
+.fuel-tank-body{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:14px 16px 16px;align-items:start;}
+.fuel-tank-body .tank{margin:0;}
+.fuel-tank-body .tank-tube{height:150px;}
+.fuel-tank .count-pill.on{background:var(--green);color:#fff;}
+.fuel-left{color:var(--ink-strong);}
+@media (max-width:520px){
+  .fuel-tank-body{grid-template-columns:1fr;}
+  .fuel-tank-body .tank-tube{height:84px;}
+}
 
 /* ============================================================
    NIGHT THEME

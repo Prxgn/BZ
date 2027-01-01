@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
-import { TANK_GRADES, boxOr, tankFacts, uncounted, type TankFacts } from "@/lib/modules/fuel";
+import {
+  TANK_GRADES, blankReading, boxOr, boxesOf, dayVariance, gradeName, gradesOnHand, readingNow, readingSaid, tankFacts, uncounted,
+  type ReadingBoxes, type TankFacts,
+} from "@/lib/modules/fuel";
+import { DayPicker } from "./DayPicker";
+import { TankGauge } from "./charts";
 import { RecordBar, useRecordForm } from "../useRecordForm";
 import { ScanPrice } from "./ScanPrice";
 import { PriceSearch } from "./PriceSearch";
@@ -238,11 +243,20 @@ function ShiftDay({ date, onToast }: { date: string; onToast: (m: string) => voi
 /* ---------------------------------------------------------
    Fuel reconciliation — book gallons vs what's in the tank.
 --------------------------------------------------------- */
+const gal = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+
+const READING_BOXES = [
+  ["openGallons", "Opening"],
+  ["deliveredGallons", "Delivered"],
+  ["soldGallons", "Sold (metered)"],
+  ["actualGallons", "Actual (stick or ATG)"],
+] as const;
+
 export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const [date, setDate] = useState(todayStr());
   const [tab, setTab] = useState<"readings" | "tanks">("readings");
-  const { rows: tanks } = useCollection("/api/setup/tanks", onToast);
-  const { rows, remove, reload } = useCollection(`/api/fuel/readings?date=${date}`, onToast);
+  const { rows: tanks, loading: tanksLoading } = useCollection("/api/setup/tanks", onToast);
+  const { rows, loading: readingsLoading, reload } = useCollection(`/api/fuel/readings?date=${date}`, onToast);
 
   /* What each tank held at its last reading, and what the tanker left on
      this day. Kept with the day it was asked for, so one day's figures are
@@ -254,8 +268,8 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { tanks?: { tankId: string; grade: string; carried?: number | null }[]; delivered?: Record<string, number> } | null) => {
         const list = d?.tanks ?? [];
-        /* No answer is not a reason to stop readings being taken: the form
-           then works as it always did, from what is typed. */
+        /* No answer is not a reason to stop readings being taken: the cards
+           then work as they always did, from what is typed. */
         setKnown({
           date,
           facts: tankFacts(list.map((t) => ({ id: t.tankId, grade: t.grade })), Object.fromEntries(list.map((t) => [t.tankId, t.carried])), d?.delivered ?? {}),
@@ -269,41 +283,25 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   const ready = known?.date === date;
   const facts = ready ? known.facts : {};
 
-  /* It files itself once the tank has been read. Without that figure there
-     is no variance, only a tank that looks empty. It also waits for the
-     tank's last reading to be looked up: filed a moment early, an opening
-     left for the books to fill would go in as zero. */
-  const rec = useRecordForm<Record<string, string>>({
-    form: "tank-reading",
-    endpoint: "/api/fuel/readings",
-    date,
-    empty: () => ({}),
-    isBlank: (v) => Object.values(v).every((x) => !x),
-    missing: (v) => (!v.tankId ? "a tank picked" : !v.actualGallons ? "the actual gallons" : !ready ? "the tank's last reading" : null),
-    toBody: (v) => ({
-      ...v,
-      openGallons: boxOr(v.openGallons, facts[v.tankId]?.carried),
-      deliveredGallons: boxOr(v.deliveredGallons, facts[v.tankId]?.delivered),
-      date,
-    }),
-    onFiled: () => void reload(),
-    onToast,
-  });
-  const form = rec.value;
-  const set = (k: string, v: string) => rec.setValue((f) => ({ ...f, [k]: v }));
+  /* A card starts on the reading its tank already has for the day, so it
+     is drawn only once that is known. Drawn a moment early it would start
+     empty over a reading that is on file, and file an opening left for the
+     books to fill as zero. */
+  const drawn = ready && !readingsLoading && !tanksLoading;
+  const onFile = useMemo(() => Object.fromEntries(rows.map((r) => [String(r.tankId), r])), [rows]);
 
-  const n = (k: string) => Number(form[k]) || 0;
-  const mine: TankFacts | undefined = facts[form.tankId];
-  /* What an empty box counts as, and so what it shows greyed. */
-  const fromBooks: Record<string, number | null | undefined> = { openGallons: mine?.carried, deliveredGallons: mine?.delivered };
-  const empty = (k: string) => (form[k] ?? "").trim() === "";
-  const said = [
-    mine?.carried != null && empty("openGallons") ? `Opening starts at ${mine.carried.toLocaleString()}, where the last reading left this tank.` : "",
-    mine?.delivered != null && empty("deliveredGallons") ? `Delivered starts at ${mine.delivered.toLocaleString()}, from the delivery recorded this day.` : "",
-  ].filter(Boolean);
-  const book = boxOr(form.openGallons, mine?.carried) + boxOr(form.deliveredGallons, mine?.delivered) - n("soldGallons");
-  const variance = n("actualGallons") - book;
-  const totalVariance = useMemo(() => rows.reduce((s, r) => s + Number(r.variance), 0), [rows]);
+  const list = tanks.map((t) => ({ id: String(t.id), grade: String(t.grade), capacity: Number(t.capacity) || 0, tankNumber: Number(t.tankNumber) || 0 }));
+  const onHand = gradesOnHand(
+    list,
+    Object.fromEntries(
+      rows.map((r) => [
+        String(r.tankId),
+        { openGallons: Number(r.openGallons) || 0, deliveredGallons: Number(r.deliveredGallons) || 0, soldGallons: Number(r.soldGallons) || 0, actualGallons: Number(r.actualGallons) || 0 },
+      ])
+    ),
+    facts
+  );
+  const over = dayVariance(rows.map((r) => Number(r.variance)), list.length);
 
   return (
     <>
@@ -316,12 +314,9 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
             Tanks
           </button>
         </div>
-        {tab === "readings" && (
-          <label className="date-field">
-            <span>Date</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </label>
-        )}
+        {/* The same strip of days as Daily: a reading is taken every day,
+            and the native date box is three gestures to go back one. */}
+        {tab === "readings" && <DayPicker date={date} onChange={setDate} />}
       </div>
 
       {tab === "tanks" ? (
@@ -345,151 +340,149 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
             { key: "capacity", label: "Capacity (gal)", type: "number" },
           ]}
           columns={[
-            { key: "tankNumber", label: "Tank" },
-            { key: "grade", label: "Grade" },
-            { key: "capacity", label: "Capacity" },
+            { key: "tankNumber", label: "Tank", format: (r) => `Tank ${r.tankNumber}` },
+            // By name, as everywhere else: "DSL" is the code it is stored under.
+            { key: "grade", label: "Grade", format: (r) => gradeName(String(r.grade)) },
+            { key: "capacity", label: "Capacity", format: (r) => (Number(r.capacity) > 0 ? `${gal(Number(r.capacity))} gal` : "—") },
           ]}
         />
       ) : (
         <>
           <Tiles
             items={[
-              {
-                label: totalVariance < 0 ? "Gallons short" : "Gallons over",
-                value: Math.abs(totalVariance).toLocaleString(undefined, { maximumFractionDigits: 1 }),
-                hero: true,
-                sub: Math.abs(totalVariance) < 0.05 ? "Balanced" : `${rows.length} tanks read`,
-              },
-              { label: "Tanks configured", value: String(tanks.length) },
+              { ...over, hero: true },
+              ...onHand.map((g) => ({
+                label: `${g.label} on hand`,
+                value: g.gallons === null ? "—" : gal(g.gallons),
+                sub: g.gallons === null ? "Not read yet" : g.capacity > 0 ? `of ${gal(g.capacity)} gal` : "gallons",
+              })),
             ]}
           />
 
-          <div className="card">
-            <div className="card-head">
-              <h3>Tank readings</h3>
-              <span className="count-pill">{rows.length}</span>
+          {!drawn ? (
+            <div className="empty-state">Loading…</div>
+          ) : list.length === 0 ? (
+            <div className="card">
+              <div className="empty-state">No tanks yet. Add each underground tank on the Tanks tab, and it gets a card here to read it on.</div>
             </div>
-            <div className="card-body tight">
-              {rows.length === 0 ? (
-                <div className="empty-state">No readings for this day.</div>
-              ) : (
-                <div className="table-scroll">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Tank</th>
-                        <th>Open</th>
-                        <th>In</th>
-                        <th>Sold</th>
-                        <th>Book</th>
-                        <th>Actual</th>
-                        <th>Variance</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((r) => {
-                        const t = r.tank as Row | null;
-                        const bookG =
-                          Number(r.openGallons) + Number(r.deliveredGallons) - Number(r.soldGallons);
-                        const v = Number(r.variance);
-                        return (
-                          <tr key={r.id} className={r.id === rec.id ? "editing" : undefined}>
-                            <td>
-                              {t ? `${t.tankNumber} ${t.grade}` : "—"}
-                            </td>
-                            <td>{Number(r.openGallons).toLocaleString()}</td>
-                            <td>
-                              {Number(r.deliveredGallons).toLocaleString()}
-                              {/* Said, not written in: only whoever stuck the tank
-                                  knows if the stick went in before the hose. */}
-                              {uncounted({ deliveredGallons: Number(r.deliveredGallons) }, facts[String(r.tankId)]) > 0 && (
-                                <span className="badge-80" title="A delivery was recorded on this day and is not in this reading. Use Edit to add it under Delivered.">
-                                  +{uncounted({ deliveredGallons: Number(r.deliveredGallons) }, facts[String(r.tankId)]).toLocaleString()} not counted
-                                </span>
-                              )}
-                            </td>
-                            <td>{Number(r.soldGallons).toLocaleString()}</td>
-                            <td>{bookG.toLocaleString()}</td>
-                            <td>{Number(r.actualGallons).toLocaleString()}</td>
-                            <td>
-                              {v.toFixed(1)}
-                              {Math.abs(v) >= 50 && <span className="badge-80">check</span>}
-                            </td>
-                            <RowActs
-                              onEdit={() =>
-                                rec.open(r.id, {
-                                  tankId: String(r.tankId),
-                                  ...Object.fromEntries(
-                                    ["openGallons", "deliveredGallons", "soldGallons", "actualGallons"].map((k) => [k, String(r[k] ?? 0)])
-                                  ),
-                                })
-                              }
-                              onDelete={() => void remove(r.id).then((ok) => ok && rec.removed(r.id))}
-                            />
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className="card-body" style={{ borderTop: "1px solid var(--line)" }}>
-              <div className="form-field">
-                <label>Tank</label>
-                <select value={form.tankId ?? ""} onChange={(e) => set("tankId", e.target.value)}>
-                  <option value="">—</option>
-                  {tanks.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {`${t.tankNumber} · ${t.grade}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {[
-                ["openGallons", "Opening gallons"],
-                ["deliveredGallons", "Delivered"],
-                ["soldGallons", "Sold (metered)"],
-                ["actualGallons", "Actual (stick or ATG)"],
-              ].map(([k, label]) => (
-                <div className="field-row" key={k}>
-                  <label htmlFor={`f-${k}`}>{label}</label>
-                  <input
-                    id={`f-${k}`}
-                    type="number"
-                    step="0.001"
-                    value={form[k] ?? ""}
-                    placeholder={fromBooks[k] != null ? String(fromBooks[k]) : "0"}
-                    onChange={(e) => set(k, e.target.value)}
-                  />
-                </div>
+          ) : (
+            <div className="fuel-tanks">
+              {list.map((t) => (
+                /* A card of its own for the tank and the day: picking
+                   another day starts every card afresh, on that day's
+                   reading, and nothing typed for one day follows to the
+                   next. */
+                <TankCard key={`${t.id}:${date}`} tank={t} date={date} facts={facts[t.id]} onFile={onFile[t.id]} onChanged={() => void reload()} onToast={onToast} />
               ))}
-              {/* In words as well as greyed in the box: a figure the screen
-                  supplied has to be seen to be one, or nobody checks it. */}
-              {said.length > 0 && <p className="helper-inline">{said.join(" ")} Type in a box to say otherwise.</p>}
-
-              <div className="subtotal-row">
-                <span>Book gallons</span>
-                <span className="val">{book.toLocaleString(undefined, { maximumFractionDigits: 1 })}</span>
-              </div>
-              {/* Nothing to compare until the tank has been stuck. With the
-                  opening now filled in, a blank stick read as the whole tank
-                  short. */}
-              <div className="subtotal-row">
-                <span>{empty("actualGallons") ? "Over / short" : variance < 0 ? "Short" : "Over"}</span>
-                <span className="val">{empty("actualGallons") ? "—" : Math.abs(variance).toFixed(1)}</span>
-              </div>
-
-              <RecordBar rec={rec} what="reading" />
-              {tanks.length === 0 && <p className="helper-inline">Add tanks on the tab above first.</p>}
             </div>
-          </div>
+          )}
         </>
       )}
     </>
+  );
+}
+
+/**
+ * One tank on one day: its level, the four boxes, and what they come to.
+ *
+ * Every tank used to share one form, picked from a list, so a store never
+ * saw its tanks side by side and a reading was four boxes with no tank in
+ * sight. Each card files itself, the way the one form did.
+ */
+function TankCard({ tank, date, facts, onFile, onChanged, onToast }: {
+  tank: { id: string; grade: string; capacity: number; tankNumber: number };
+  date: string;
+  facts: TankFacts | undefined;
+  /** The reading this tank already has for the day, when it has one. */
+  onFile: Row | undefined;
+  onChanged: () => void;
+  onToast: (m: string) => void;
+}) {
+  /* It files itself once the tank has been read. Without that figure there
+     is no variance, only a tank that looks empty. */
+  const rec = useRecordForm<ReadingBoxes>({
+    // By tank, so a figure half-typed for one is never offered to another.
+    form: `tank-reading:${tank.id}`,
+    endpoint: "/api/fuel/readings",
+    date,
+    empty: () => ({}),
+    initial: onFile ? { id: String(onFile.id), value: boxesOf(onFile) } : undefined,
+    isBlank: blankReading,
+    missing: (v) => (!v.actualGallons ? "the actual gallons" : null),
+    toBody: (v) => ({
+      ...v,
+      tankId: tank.id,
+      openGallons: boxOr(v.openGallons, facts?.carried),
+      deliveredGallons: boxOr(v.deliveredGallons, facts?.delivered),
+      date,
+    }),
+    onFiled: onChanged,
+    onToast,
+  });
+  const boxes = rec.value;
+  const now = readingNow(boxes, facts);
+  const said = readingSaid(boxes, facts);
+  /* What an empty box counts as, and so what it shows greyed. */
+  const fromBooks: Record<string, number | null | undefined> = { openGallons: facts?.carried, deliveredGallons: facts?.delivered };
+  /* Against what the box counts as, not what is typed in it: left empty it
+     already counts the delivery, and saying it was left out would be wrong. */
+  const left = rec.state.filed ? uncounted({ deliveredGallons: boxOr(boxes.deliveredGallons, facts?.delivered) }, facts) : 0;
+
+  return (
+    <div className="card fuel-tank">
+      <div className="card-head">
+        <h3>{gradeName(tank.grade)}</h3>
+        <span className={`count-pill${rec.state.filed ? " on" : ""}`}>{rec.state.filed ? "Read" : "Not read yet"}</span>
+      </div>
+      <div className="fuel-tank-body">
+        <TankGauge
+          label={`Tank ${tank.tankNumber}`}
+          gallons={now.holds}
+          capacity={tank.capacity}
+          pct={now.holds !== null && tank.capacity > 0 ? (now.holds / tank.capacity) * 100 : null}
+        />
+        <div className="fuel-tank-boxes">
+          {READING_BOXES.map(([k, label]) => (
+            <div className="field-row" key={k}>
+              <label htmlFor={`f-${tank.id}-${k}`}>{label}</label>
+              <input
+                id={`f-${tank.id}-${k}`}
+                type="number"
+                step="0.001"
+                value={boxes[k] ?? ""}
+                placeholder={fromBooks[k] != null ? String(fromBooks[k]) : "0"}
+                onChange={(e) => rec.setValue((f) => ({ ...f, [k]: e.target.value }))}
+              />
+            </div>
+          ))}
+          {/* In words as well as greyed in the box: a figure the screen
+              supplied has to be seen to be one, or nobody checks it. */}
+          {said.length > 0 && <p className="helper-inline">{said.join(" ")} Type in a box to say otherwise.</p>}
+          {/* Said, not written in: only whoever stuck the tank knows if the
+              stick went in before the hose. */}
+          {left > 0 && (
+            <p className="helper-inline fuel-left">
+              A delivery of {gal(left)} gal was recorded this day and is not in this reading. Add it under Delivered if the tank was stuck after it came.
+            </p>
+          )}
+
+          <div className="subtotal-row">
+            <span>Book gallons</span>
+            <span className="val">{gal(now.book)}</span>
+          </div>
+          {/* Nothing to compare until the tank has been stuck. */}
+          <div className="subtotal-row">
+            <span>{now.variance === null ? "Over / short" : now.variance < 0 ? "Short" : "Over"}</span>
+            <span className="val">
+              {now.variance === null ? "—" : Math.abs(now.variance).toFixed(1)}
+              {now.variance !== null && Math.abs(now.variance) >= 50 && <span className="badge-80">check</span>}
+            </span>
+          </div>
+
+          <RecordBar rec={rec} what="reading" single />
+        </div>
+      </div>
+    </div>
   );
 }
 

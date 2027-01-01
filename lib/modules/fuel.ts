@@ -394,6 +394,128 @@ export function uncounted(r: { deliveredGallons: number }, facts: TankFacts | un
   return came > 0 && (Number(r.deliveredGallons) || 0) === 0 ? came : 0;
 }
 
+/** The four boxes of a tank reading, as they were typed. */
+export type ReadingBoxes = Partial<Record<"openGallons" | "deliveredGallons" | "soldGallons" | "actualGallons", string>>;
+
+const typedIn = (v: string | null | undefined) => (v ?? "").trim() !== "";
+
+/** Nothing typed in any of the four: nobody has started on this tank. */
+export function blankReading(b: ReadingBoxes): boolean {
+  return !typedIn(b.openGallons) && !typedIn(b.deliveredGallons) && !typedIn(b.soldGallons) && !typedIn(b.actualGallons);
+}
+
+export interface ReadingNow {
+  /** Opening plus delivered less sold, an empty box counting as the books'. */
+  book: number;
+  /** The stick less the book. Null until the tank has been stuck: with the
+      opening filled in from the books, a blank stick read as the whole
+      tank short. */
+  variance: number | null;
+  /** What the tank holds, for its gauge: the stick, or the book figure
+      when nobody has stuck it. Null when nothing at all is known of it. */
+  holds: number | null;
+}
+
+/**
+ * A tank's card as it stands: the boxes as typed, over what the books know.
+ *
+ * One function for every card, so the figure under the boxes, the gauge
+ * beside them and what is filed are the same sum. The page used to work the
+ * book figure out in the component, for the one tank picked from a list.
+ */
+export function readingNow(b: ReadingBoxes, facts: TankFacts | undefined): ReadingNow {
+  const open = boxOr(b.openGallons, facts?.carried);
+  const delivered = boxOr(b.deliveredGallons, facts?.delivered);
+  const sold = Number(b.soldGallons) || 0;
+  const book = open + delivered - sold;
+  const stuck = typedIn(b.actualGallons);
+  const actual = Number(b.actualGallons) || 0;
+  const known = !blankReading(b) || (facts?.carried ?? null) !== null;
+  return {
+    book,
+    variance: stuck ? actual - book : null,
+    // The same rule a tank is carried to the next day by.
+    holds: known ? readingEnd({ openGallons: open, deliveredGallons: delivered, soldGallons: sold, actualGallons: actual }) : null,
+  };
+}
+
+/** What the greyed figures in a card's empty boxes are, in words: a figure
+    the screen supplied has to be seen to be one, or nobody checks it. */
+export function readingSaid(b: ReadingBoxes, facts: TankFacts | undefined): string[] {
+  return [
+    facts?.carried != null && !typedIn(b.openGallons) ? `Opening starts at ${facts.carried.toLocaleString()}, where the last reading left this tank.` : "",
+    facts?.delivered != null && !typedIn(b.deliveredGallons) ? `Delivered starts at ${facts.delivered.toLocaleString()}, from the delivery recorded this day.` : "",
+  ].filter(Boolean);
+}
+
+/** A reading on file, as the boxes of its card. */
+export function boxesOf(r: Record<string, unknown>): ReadingBoxes {
+  const box = (v: unknown) => String(v ?? 0);
+  return { openGallons: box(r.openGallons), deliveredGallons: box(r.deliveredGallons), soldGallons: box(r.soldGallons), actualGallons: box(r.actualGallons) };
+}
+
+export interface GradeOnHand {
+  grade: string;
+  label: string;
+  /** Null when no tank of the grade has ever been read. */
+  gallons: number | null;
+  capacity: number;
+}
+
+/**
+ * Gallons in the ground by grade, for the tiles over the cards.
+ *
+ * From what is on file: a tank read today counts what its reading ended
+ * on, one not read yet what it was carried at plus what the tanker left.
+ * A tank nothing is known of adds nothing, and a grade with only such
+ * tanks says so (null) and is not shown as empty.
+ */
+export function gradesOnHand(
+  tanks: readonly { id: string; grade: string; capacity: number }[],
+  readings: Record<string, ReadingGallons | undefined>,
+  facts: Record<string, TankFacts | undefined>
+): GradeOnHand[] {
+  return TANK_GRADES.filter(([grade]) => tanks.some((t) => t.grade === grade)).map(([grade, label]) => {
+    const mine = tanks.filter((t) => t.grade === grade);
+    const held = mine.map((t) => {
+      const r = readings[t.id];
+      if (r) return readingEnd(r);
+      const f = facts[t.id];
+      return f && f.carried !== null ? round3(f.carried + (f.delivered ?? 0)) : null;
+    });
+    const known = held.filter((g): g is number => g !== null);
+    return {
+      grade,
+      label,
+      gallons: known.length ? round3(known.reduce((a, b) => a + b, 0)) : null,
+      capacity: mine.reduce((a, t) => a + (Number(t.capacity) || 0), 0),
+    };
+  });
+}
+
+export interface DayVariance {
+  label: string;
+  value: string;
+  sub: string;
+}
+
+/**
+ * The day's over or short across the tanks that were read, for the tile.
+ *
+ * With no tank read there is nothing to be over or short against. The tile
+ * used to say "0, Balanced" on a day nobody had stuck a tank, which reads
+ * as a day that was checked and came out square.
+ */
+export function dayVariance(variances: readonly number[], tanks: number): DayVariance {
+  if (variances.length === 0) return { label: "Over / short", value: "\u2014", sub: tanks ? "No tank read yet" : "No tanks set up" };
+  const total = variances.reduce((a, v) => a + (Number(v) || 0), 0);
+  return {
+    label: total < 0 ? "Gallons short" : "Gallons over",
+    value: Math.abs(total).toLocaleString(undefined, { maximumFractionDigits: 1 }),
+    sub: `${Math.abs(total) < 0.05 ? "Balanced \u00b7 " : ""}${variances.length} of ${Math.max(tanks, variances.length)} tanks read`,
+  };
+}
+
 /** Gallons are read to three places; two would lose a tenth of a cent. */
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;

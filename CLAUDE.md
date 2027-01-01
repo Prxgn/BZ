@@ -420,6 +420,16 @@ screen, and a draft kept for a week holds only what was typed.
 `/api/fuel/day` returns the pieces (`carried` per tank, `delivered` per
 grade) and the arithmetic stays in `lib/modules/fuel.ts`, pure.
 
+The Fuel page draws **a card a tank** (`TankCard` in `ShiftModule.tsx`):
+its gauge, the four boxes and what they come to, every tank on the page
+at once. Each card is a form of its own that files itself, keyed by tank
+and day, and opens on the reading the tank already has (`initial`), so no
+card is drawn before the day's readings and facts are in (`drawn`). A tank
+holds one reading a day, so its save bar is `single`: no "Next", which
+would leave an empty card over a reading still on file. What a card shows
+is `readingNow`, and the tiles are `gradesOnHand` and `dayVariance`, all
+pure, in `lib/modules/fuel.ts`.
+
 A tank is carried at what it *ended* on (`readingEnd`: the stick, or the
 book figure when nobody stuck it). A delivery goes in at **gross** gallons
 — the fuel as it lies, which is what a stick measures — and is handed to a
