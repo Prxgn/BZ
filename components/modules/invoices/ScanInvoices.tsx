@@ -241,8 +241,15 @@ export function ScanInvoices({
           <h3>Scan an invoice</h3>
         </div>
         <div className="card-body">
+          {/* Said first, because it was being missed: a PDF was always read
+              here, and people with the supplier's PDF in their email were
+              printing it to photograph it. */}
           <p className="helper-inline" style={{ marginTop: 0 }}>
-            Take one photo a page, flat and in even light, with the bottom of the last page showing: its printed total proves no line was skipped.
+            <strong>Have the invoice as a PDF?</strong> Choose the PDF itself: it is read in seconds, every page of it, and more exactly than a photo. A PDF holding several
+            invoices comes out as several.
+          </p>
+          <p className="helper-inline" style={{ marginTop: 0 }}>
+            For paper, take one photo a page, flat and in even light, with the bottom of the last page showing: its printed total proves no line was skipped.
             Sideways is fine. Photos are read on this device and are not sent anywhere. Text needs to be sharp when you zoom in: a blurred photo reads badly. A page takes a minute or two.
           </p>
           <div
@@ -264,9 +271,9 @@ export function ScanInvoices({
                 picker.current.click();
               }}
             >
-              Choose photos or files
+              Choose a PDF or photos
             </button>
-            <span className="helper-inline">Photos of any kind (JPEG, PNG, HEIC, TIFF), PDF, CSV or JSON. You can also drop them here.</span>
+            <span className="helper-inline">PDF, photos of any kind (JPEG, PNG, HEIC, TIFF), CSV or JSON. You can also drop them here.</span>
           </div>
           <input
             ref={picker}

@@ -12696,3 +12696,24 @@ section("The fuel book: a month of fuel, a day a row");
   eq("the month report opens on it, with or without tanks", (read("components/modules/monthly/FuelPanel.tsx").match(/<FuelBookPanel start=\{start\} end=\{end\} onToast=\{onToast\} \/>/g) ?? []).length, 2);
   eq("and the Fuel page has it as a tab", /\{tab === "month" && <FuelBookPanel \{\.\.\.monthDays\(month\)\} onToast=\{onToast\} \/>\}/.test(read("components/modules/ShiftModule.tsx")), true);
 }
+
+section("Invoices by day, and a PDF said first");
+{
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const route = read("app/api/invoices/route.ts");
+  const screen = read("components/modules/invoices/InvoiceModule.tsx");
+  const scan = read("components/modules/invoices/ScanInvoices.tsx");
+  /* Recorded invoices was the latest sixty and nothing else: the delivery
+     of the third of last month could not be looked up at all. */
+  eq("a day's invoices are asked for by that day, of the signed-in store", /where: oneDay \? \{ storeId: session\.storeId, invoiceDate: date \} : \{ storeId: session\.storeId \},/.test(route), true);
+  eq("a day is only a day when it is written as one", /const oneDay = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(date\);/.test(route), true);
+  eq("and all of that day's come back, not the latest sixty", /take: oneDay \? 300 : 60,/.test(route), true);
+  eq("which days have an invoice is a count a day, of the signed-in store", /prisma\.vendorInvoice\.groupBy\(\{\s*by: \["invoiceDate"\],\s*where: \{ storeId: session\.storeId \},/.test(route), true);
+  eq("the screen asks for the day it is open on", /useCollection\(filedDay \? `\/api\/invoices\?date=\$\{filedDay\}` : "\/api\/invoices", onToast\)/.test(screen), true);
+  eq("the days are picked on the strip Daily uses, with the days that have one shaded", /<DayPicker date=\{picked\} onChange=\{onDay\} label="Invoice date" filled=\{filled\} \/>/.test(screen), true);
+  eq("recording or deleting an invoice re-reads which days have one", /void filed\.reload\(\);\s*void filedDays\.reload\(\);/.test(screen), true);
+  eq("an empty day says how to find one that is not", /No invoice is dated this day\. Shaded days on the strip have one\./.test(screen), true);
+  eq("the scan screen says a PDF is read, before it says how to photograph paper", scan.indexOf("Have the invoice as a PDF?") > 0 && scan.indexOf("Have the invoice as a PDF?") < scan.indexOf("For paper, take one photo a page"), true);
+  eq("and its button names the PDF", /Choose a PDF or photos/.test(scan) && /const ACCEPT = "image\/\*,application\/pdf,/.test(scan), true);
+}

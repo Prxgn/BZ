@@ -396,6 +396,12 @@ with what the store keeps for itself in a group of its own. It is what was
 *received*; it does not claim to be what is on the shelf, because most
 stores key sales by department and nothing knows which can left.
 
+**Recorded invoices, by day.** The list is the latest sixty, or one day's:
+`GET /api/invoices?date=` returns every invoice **dated** that day (the
+date printed on it, not the day it was recorded) and `?days=1` which days
+have one, for the strip to shade. PDFs were always read; the scan screen
+now says so first, because people were printing a PDF to photograph it.
+
 **Every store has it.** It was tried in one store first, and since there
 is one deployment for every store the trial was a question the screen
 asks: `lib/invoices/pilot.ts`. `EVERY_STORE` there is now on. Turned off,

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { PriceUpdate, ReceivedItem } from "@/lib/invoices/receiving";
-import { money, useCollection, type Row } from "../common";
+import { money, todayStr, useCollection, type Row } from "../common";
+import { DayPicker } from "../DayPicker";
 import { PriceUpdates } from "./PriceUpdates";
 import { ScanInvoices } from "./ScanInvoices";
 
@@ -18,13 +19,18 @@ export function InvoiceModule({ onToast, onCountsChanged }: { onToast: (m: strin
   const [tab, setTab] = useState<Tab>("scan");
   const prices = useCollection("/api/invoices/prices", onToast);
   const received = useCollection("/api/invoices/received", onToast);
-  const filed = useCollection("/api/invoices", onToast);
+  /* The day Recorded invoices is open on. Null is the latest sixty, whatever
+     their dates; a day asks the server for that day's, all of them. */
+  const [filedDay, setFiledDay] = useState<string | null>(null);
+  const filed = useCollection(filedDay ? `/api/invoices?date=${filedDay}` : "/api/invoices", onToast);
+  const filedDays = useCollection("/api/invoices?days=1", onToast);
   const updates = prices.rows as unknown as PriceUpdate[];
 
   const changed = () => {
     void prices.reload();
     void received.reload();
     void filed.reload();
+    void filedDays.reload();
     onCountsChanged?.();
   };
 
@@ -53,7 +59,9 @@ export function InvoiceModule({ onToast, onCountsChanged }: { onToast: (m: strin
       </div>
       {tab === "prices" && <PriceUpdates rows={updates} loading={prices.loading} onToast={onToast} onAnswered={changed} />}
       {tab === "received" && <Received rows={received.rows as unknown as ReceivedItem[]} loading={received.loading} />}
-      {tab === "filed" && <Filed rows={filed.rows} loading={filed.loading} onToast={onToast} onChanged={changed} />}
+      {tab === "filed" && (
+        <Filed rows={filed.rows} loading={filed.loading} day={filedDay} onDay={setFiledDay} days={filedDays.rows} onToast={onToast} onChanged={changed} />
+      )}
     </>
   );
 }
@@ -155,9 +163,29 @@ function ReceivedRow({ r, open, onToggle }: { r: ReceivedItem; open: boolean; on
 
 /* ---------------- Recorded invoices ---------------- */
 
-function Filed({ rows, loading, onToast, onChanged }: { rows: Row[]; loading: boolean; onToast: (m: string) => void; onChanged: () => void }) {
+function Filed({
+  rows,
+  loading,
+  day: picked,
+  onDay,
+  days,
+  onToast,
+  onChanged,
+}: {
+  rows: Row[];
+  loading: boolean;
+  /** The day being looked at, or null for the latest whatever their dates. */
+  day: string | null;
+  onDay: (d: string | null) => void;
+  /** The days that have an invoice, to shade on the strip. */
+  days: Row[];
+  onToast: (m: string) => void;
+  onChanged: () => void;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
+  const filled = useMemo(() => new Set(days.map((d) => String(d.date))), [days]);
+  const total = rows.reduce((a, r) => a + (Number(r.total) || 0), 0);
 
   async function remove(id: string) {
     // It takes the purchase under Daily with it, payments and all, so it is
@@ -171,16 +199,33 @@ function Filed({ rows, loading, onToast, onChanged }: { rows: Row[]; loading: bo
   }
 
   return (
+    <>
+    {/* By the date printed on the invoice, on the same strip of days as
+        Daily. Days that have one are shaded, so the strip is also a map. */}
+    <div className="module-toolbar">
+      <div className="pill-tabs" style={{ marginBottom: 0 }}>
+        <button className={picked === null ? "active" : ""} onClick={() => onDay(null)}>
+          Latest
+        </button>
+        <button className={picked !== null ? "active" : ""} onClick={() => onDay(picked ?? todayStr())}>
+          By day
+        </button>
+      </div>
+      {picked !== null && <DayPicker date={picked} onChange={onDay} label="Invoice date" filled={filled} />}
+    </div>
     <div className="card">
       <div className="card-head">
-        <h3>Recorded invoices</h3>
-        <span className="count-pill">{rows.length}</span>
+        <h3>{picked === null ? "Recorded invoices" : `Invoices dated ${day(picked)}`}</h3>
+        <span className="row-value">
+          {picked !== null && rows.length > 0 ? `${money(total)} · ` : ""}
+          <span className="count-pill">{rows.length}</span>
+        </span>
       </div>
       <div className="card-body tight">
         {loading ? (
           <div className="empty-state">Loading…</div>
         ) : rows.length === 0 ? (
-          <div className="empty-state">No invoices recorded yet.</div>
+          <div className="empty-state">{picked === null ? "No invoices recorded yet." : "No invoice is dated this day. Shaded days on the strip have one."}</div>
         ) : (
           <div className="table-scroll">
             <table className="data-table">
@@ -233,5 +278,6 @@ function Filed({ rows, loading, onToast, onChanged }: { rows: Row[]; loading: bo
         )}
       </div>
     </div>
+    </>
   );
 }

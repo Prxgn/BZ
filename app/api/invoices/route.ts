@@ -11,11 +11,32 @@ import type { ReceivedLine } from "@/lib/invoices/receiving";
 export async function GET(request: Request) {
   const { session, response } = await requireSession(request);
   if (!session) return response;
+  const p = new URL(request.url).searchParams;
+
+  /* Which days have an invoice, for the strip of days to shade. A count a
+     day, asked of the database: a year of invoices is a few hundred rows
+     here and thousands if the invoices themselves were fetched to count. */
+  if (p.get("days")) {
+    const days = await prisma.vendorInvoice.groupBy({
+      by: ["invoiceDate"],
+      where: { storeId: session.storeId },
+      _count: { _all: true },
+      orderBy: { invoiceDate: "desc" },
+      take: 400,
+    });
+    return NextResponse.json({ rows: days.map((d) => ({ id: d.invoiceDate, date: d.invoiceDate, count: d._count._all })) });
+  }
+
+  /* One day's invoices, all of them. The list without a day is the latest
+     sixty, which is the right first screen and the wrong place to look for
+     the delivery of the third of last month. */
+  const date = p.get("date") ?? "";
+  const oneDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
   const rows = await prisma.vendorInvoice.findMany({
-    where: { storeId: session.storeId },
+    where: oneDay ? { storeId: session.storeId, invoiceDate: date } : { storeId: session.storeId },
     include: { vendor: true, lines: true },
-    orderBy: { invoiceDate: "desc" },
-    take: 60,
+    orderBy: oneDay ? { createdAt: "asc" } : { invoiceDate: "desc" },
+    take: oneDay ? 300 : 60,
   });
   return NextResponse.json({ rows });
 }
