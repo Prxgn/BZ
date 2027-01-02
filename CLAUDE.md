@@ -445,6 +445,26 @@ never rewritten from the books; a delivery it left out is *said* beside it
 (`uncounted`), because only whoever stuck the tank knows if the stick went
 in before the hose.
 
+**A reading accounts for everything since the one before it**
+(`factsSince`, pure, run by `/api/fuel/day`). What came in and what the
+pumps sold are counted from the day after the tank's last reading through
+the day on screen, not that day alone: a store that sticks its tanks
+twice a week had a load dropped between readings in no reading at all,
+and the next stick read thousands over. What sold comes from the
+close-outs (`DaySheetFuel`), so **Sold fills itself** like Opening and
+Delivered, and a reading is one number: the stick. Mid grade has no tank
+and is taken off regular and premium by the store's blend
+(`drawnByTankGrade`). Both are handed to a tank only when it is the one
+tank of its grade. A reading filed before the day was closed has nothing
+sold in it; that is *said* beside it (`unsold`), never written in.
+
+The tiles say **how long a grade lasts** (`sellingPace`, `daysLeft`): what
+it holds over what it has sold a day across the last week of days that
+were closed. A day nobody closed is left out, not averaged in as nothing
+sold. Under `LOW_DAYS` the tile is flagged. Unknown stays unknown: no pace
+or no reading is no figure, never "0 days". Each gauge says the room left
+for a load (`roomIn`), in whole gallons rounded down.
+
 **The fuel book** (Fuel › Month, and Monthly › Fuel) is a month of fuel
 on one page: bought, sold, in the ground and what a gallon made. It stores
 nothing. `/api/reports/fuel-book` gathers what is on file and `fuelBook`

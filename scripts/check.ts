@@ -106,6 +106,7 @@ import { BOOT_LOOK, LOOKS, LOOK_KEY, attrOf, lookOf } from "../lib/appearance";
 import { CHARGE_CODE, QUESTIONS, deleteProblem, isCharge, itemProblem, marginText, priceMove, type BookQuestion } from "../lib/pricebook/book";
 import { bookFigures as bookTiles } from "../lib/invoices/inventory";
 import { blankReading, boxOr, boxesOf, dayVariance, gallonsIn, gradesOnHand, readingEnd, readingNow, readingSaid, standingTank, tankFacts, uncounted } from "../lib/modules/fuel";
+import { LOW_DAYS, PACE_DAYS, PACE_LOOK_BACK, dayShift, daysLeft as fuelDaysLeft, daysLeftText, drawnByTankGrade, factsSince, roomIn, sellingPace, unsold } from "../lib/modules/fuel";
 import { costPerGallonDelivered, deliveryTotals, FUEL_GRADES, gradeName, lastCostPerGallon, lineFigures,
   MID_PREMIUM_SHARE, midBlendPercents, midCostPerGallon, midDraw, midPremiumShare, paymentGap, TANK_GRADES } from "../lib/modules/fuel";
 import { cashPaid, marginFromRetail, owing, paidTotal, purchaseTotals, retailFromCost, tenderOffer, tenderTyped } from "../lib/modules/purchase";
@@ -12301,17 +12302,17 @@ section("Fuel: a day starts from the books");
 
   const read = (f: string) => readFileSync(join(findRoot(), f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const screen = read("components/modules/ShiftModule.tsx");
-  eq("a reading is filed with the books' opening and delivery where the box was left empty", /toBody: \(v\) => \(\{\s*\.\.\.v,\s*tankId: tank\.id,\s*openGallons: boxOr\(v\.openGallons, facts\?\.carried\),\s*deliveredGallons: boxOr\(v\.deliveredGallons, facts\?\.delivered\),\s*date,\s*\}\)/.test(screen), true);
+  eq("a reading is filed with the books' opening, delivery and sold where the box was left empty", /toBody: \(v\) => \(\{\s*\.\.\.v,\s*tankId: tank\.id,\s*openGallons: boxOr\(v\.openGallons, facts\?\.carried\),\s*deliveredGallons: boxOr\(v\.deliveredGallons, facts\?\.delivered\),\s*soldGallons: boxOr\(v\.soldGallons, facts\?\.sold\),\s*date,\s*\}\)/.test(screen), true);
   eq("the book figure on a card is worked out the same way", /const now = readingNow\(boxes, facts\);/.test(screen) && /<span className="val">\{gal\(now\.book\)\}<\/span>/.test(screen), true);
   eq("the figures are only used for the day they were asked for", /const ready = known\?\.date === date;\s*const facts = ready \? known\.facts : \{\};/.test(screen), true);
   eq("and no card is drawn, so no reading filed, before they are in", /const drawn = ready && !readingsLoading && !tanksLoading;/.test(screen) && /\{!drawn \? \(\s*<div className="empty-state">Loading…<\/div>/.test(screen), true);
-  eq("with no answer, readings can still be taken", /\.catch\(\(\) => \{\s*if \(!ac\.signal\.aborted\) setKnown\(\{ date, facts: \{\} \}\);/.test(screen), true);
+  eq("with no answer, readings can still be taken", /\.catch\(\(\) => \{\s*if \(!ac\.signal\.aborted\) setKnown\(\{ date, facts: \{\}, pace: \{\} \}\);/.test(screen), true);
   eq("the box shows the figure it will count as", /placeholder=\{fromBooks\[k\] != null \? String\(fromBooks\[k\]\) : "0"\}/.test(screen), true);
 
   const dayRoute = read("app/api/fuel/day/route.ts");
   eq("the last reading is the tank's own, this store's, from before the day", /prisma\.tankReading\.findFirst\(\{\s*where: \{ storeId: session\.storeId, tankId: t\.id, date: \{ lt: date \} \},\s*orderBy: \{ date: "desc" \},/.test(dayRoute), true);
   eq("it is carried at what the tank ended on, or said to be unknown", /carried: before \? readingEnd\(before\) : null,/.test(dayRoute), true);
-  eq("the day's deliveries are this store's and this day's", /prisma\.fuelPurchase\.findMany\(\{\s*where: \{ storeId: session\.storeId, date \},/.test(dayRoute) && /delivered: gallonsIn\(deliveries\),/.test(dayRoute), true);
+  eq("the day's deliveries are this store's and this day's", /prisma\.fuelPurchase\.findMany\(\{\s*where: \{ storeId: session\.storeId, date: \{ gt: from, lte: date \} \},/.test(dayRoute) && /const deliveries = loads\.filter\(\(d\) => d\.date === date\);/.test(dayRoute) && /delivered: gallonsIn\(deliveries\),/.test(dayRoute), true);
 
   const panel = read("components/modules/FuelDelivery.tsx");
   eq("Daily's fuel cards are drawn from the tanks as they stand", /const standing = day \? day\.tanks\.map\(\(t\) => standingTank\(t, facts\[t\.tankId\]\)\) : \[\];/.test(panel) && /return gradeDay\(grade, standing, /.test(panel) && !/gradeDay\(grade, day\.tanks/.test(panel), true);
@@ -12885,4 +12886,112 @@ section("The price book, sorted out");
   eq("the list says the department, and no margin without a cost", /\{ key: "department", label: "Department",/.test(screen) && /format: \(r\) => marginText\(Number\(r\.unitCost\), Number\(r\.retailPrice\), r\.active !== false\),/.test(screen), true);
   eq("Scan & price takes a margin and sets the price that makes it", /const next = e\.target\.value\.trim\(\) === "" \? null : priceAtMargin\(costNow, Number\(e\.target\.value\)\);\s*if \(next !== null\) setPrice\(next\.toFixed\(2\)\);/.test(scan), true);
   eq("and says a margin only where there is a cost", /const margin = costNow > 0 && Number\(price\) > 0 \?/.test(scan), true);
+}
+
+section("Fuel: a reading accounts for everything since the last one");
+{
+  const root = findRoot();
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const r3 = (n: number | null | undefined) => (n === null || n === undefined ? n : Math.round(n * 1000) / 1000);
+
+  eq("a day is stepped across a month and a year", [dayShift("2027-01-01", -1), dayShift("2026-12-30", 3), dayShift("2027-03-01", -1)], ["2026-12-31", "2027-01-02", "2027-02-28"]);
+
+  /* Mid grade has no tank. Left as MID it is taken off nothing, and the
+     regular and premium tanks read short by it every day. */
+  const third = { date: "2026-12-30", grade: "MID", gallons: 60 };
+  eq("mid grade comes out of regular and premium, by the store's blend",
+     drawnByTankGrade([third, { date: "2026-12-30", grade: "DSL", gallons: 90 }, { date: "2026-12-30", grade: "REG", gallons: 0 }], 1 / 3).map((r) => [r.grade, r3(r.gallons)]),
+     [["REG", 40], ["PRE", 20], ["DSL", 90]]);
+  eq("and by another store's blend when it has one", drawnByTankGrade([third], 0.5).map((r) => [r.grade, r3(r.gallons)]), [["REG", 30], ["PRE", 30]]);
+
+  /* Three tanks on New Year's Eve: regular last read on the 28th, diesel
+     yesterday, premium never. */
+  const tanks = [
+    { id: "t1", grade: "REG", carried: 5000, lastRead: "2026-12-28" },
+    { id: "t2", grade: "DSL", carried: 1700, lastRead: "2026-12-30" },
+    { id: "t3", grade: "PRE", carried: null, lastRead: null },
+  ];
+  const loads = [
+    { date: "2026-12-28", grade: "REG", gallons: 999 },  // the day of the last reading: that reading's
+    { date: "2026-12-29", grade: "REG", gallons: 3000 }, // a day nobody stuck the tank
+    { date: "2026-12-31", grade: "DSL", gallons: 500 },
+    { date: "2027-01-01", grade: "REG", gallons: 777 },  // tomorrow
+    { date: "2026-12-30", grade: "PRE", gallons: 400 },  // before a tank that was never read
+  ];
+  const pumps = [
+    { date: "2026-12-28", grade: "REG", gallons: 555 },
+    { date: "2026-12-29", grade: "REG", gallons: 800 },
+    { date: "2026-12-30", grade: "REG", gallons: 700 },
+    { date: "2026-12-30", grade: "MID", gallons: 60 },
+    { date: "2026-12-31", grade: "REG", gallons: 600 },
+    { date: "2026-12-30", grade: "DSL", gallons: 80 },
+    { date: "2026-12-31", grade: "DSL", gallons: 90 },
+    { date: "2026-12-30", grade: "PRE", gallons: 70 },
+    { date: "2026-12-31", grade: "PRE", gallons: 50 },
+  ];
+  const f = factsSince(tanks, "2026-12-31", loads, pumps, 1 / 3);
+  eq("a load dropped on a day between readings is in the next reading", f.t1.delivered, 3000);
+  eq("and so is everything the pumps sold since, mid grade's share with it", r3(f.t1.sold), 2140);
+  eq("the reading is told which day it reaches back to", f.t1.since, "2026-12-28");
+  eq("a tank read yesterday gets this day alone, and no date to name", [f.t2.delivered, f.t2.sold, f.t2.since], [500, 90, null]);
+  eq("a tank never read gets this day alone too, and is still unknown", [f.t3.carried, f.t3.delivered, f.t3.sold, f.t3.since], [null, null, 50, null]);
+  const twins = factsSince([{ id: "a", grade: "REG", carried: 1, lastRead: "2026-12-30" }, { id: "b", grade: "REG", carried: 2, lastRead: "2026-12-30" }], "2026-12-31", [...loads, { date: "2026-12-31", grade: "REG", gallons: 4000 }], pumps, 1 / 3);
+  eq("two tanks of a grade are handed neither: a pump total names no tank", [twins.a.delivered, twins.a.sold, twins.b.delivered, twins.b.sold], [null, null, null, null]);
+  eq("nothing on file is nothing known, not a zero", [factsSince(tanks, "2026-12-31", [], [], null).t1.delivered, factsSince(tanks, "2026-12-31", [], [], null).t1.sold], [null, null]);
+
+  /* The card. One number typed: the stick. */
+  const diesel = { carried: 1700, delivered: 500, sold: 222.316, since: "2026-12-29" };
+  const stuck = readingNow({ actualGallons: "1960" }, diesel);
+  eq("an empty Sold box counts what the close-outs say sold", [r3(stuck.book), r3(stuck.variance)], [1977.684, -17.684]);
+  eq("a zero typed in it is the person's", readingNow({ soldGallons: "0", actualGallons: "1960" }, diesel).book, 2200);
+  eq("the note names the day once", readingSaid({}, diesel), [
+    "Opening starts at 1,700, where the last reading left this tank.",
+    "Delivered starts at 500, what came in since the last reading on Tue, Dec 29.",
+    "Sold starts at 222.3, what the close-outs say sold since then.",
+  ]);
+  eq("with no delivery, the sold sentence names it", readingSaid({}, { carried: 7845, delivered: null, sold: 512.345, since: "2026-12-30" })[1], "Sold starts at 512.3, what the close-outs say sold since the last reading on Wed, Dec 30.");
+  eq("a one-day reading says this day", readingSaid({}, { carried: 100, delivered: 50, sold: 20, since: null }).slice(1), ["Delivered starts at 50, from the delivery recorded this day.", "Sold starts at 20, what this day's close-out says the pumps sold."]);
+  eq("a typed box is not spoken for", readingSaid({ soldGallons: "10" }, { carried: 100, delivered: null, sold: 20 }).length, 1);
+
+  /* A tank stuck before the day was closed. */
+  eq("a reading filed with nothing sold is told what the close-out has", [unsold({ soldGallons: 0 }, diesel), unsold({ soldGallons: 200 }, diesel), unsold({ soldGallons: 0 }, { carried: 1, delivered: null, sold: null })], [222.316, 0, 0]);
+
+  eq("a tank not read today holds what the books say: less what sold since",
+     gradesOnHand([{ id: "t2", grade: "DSL", capacity: 8000 }], {}, { t2: diesel })[0].gallons, 1977.684);
+
+  /* How fast it is selling. */
+  const week = ["2026-12-24", "2026-12-26", "2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"];
+  const sales = [
+    ...week.map((date) => ({ date, grade: "REG", gallons: 700 })),
+    { date: "2026-12-23", grade: "REG", gallons: 7000 }, // an eighth day: the week is the last seven
+    { date: "2026-12-10", grade: "REG", gallons: 9000 }, // three weeks back
+    { date: "2026-12-31", grade: "MID", gallons: 210 },
+    { date: "2027-01-01", grade: "REG", gallons: 5000 }, // tomorrow
+  ];
+  eq("the pace is the last week of days that were closed", sellingPace(sales, "2026-12-31", 1 / 3), { REG: 720, PRE: 10 });
+  eq("a day nobody closed is not averaged in as nothing sold", sellingPace([{ date: "2026-12-31", grade: "DSL", gallons: 100 }, { date: "2026-12-25", grade: "DSL", gallons: 300 }], "2026-12-31"), { DSL: 200 });
+  eq("nothing closed in the fortnight is no pace", sellingPace([{ date: "2026-12-10", grade: "REG", gallons: 9000 }], "2026-12-31"), {});
+  eq("the week and the fortnight are what they say", [PACE_DAYS, PACE_LOOK_BACK, LOW_DAYS], [7, 14, 3]);
+  eq("days left is what is held over what sells a day", [fuelDaysLeft(7200, 720), fuelDaysLeft(-5, 720)], [10, 0]);
+  eq("and unknown when either is: never a zero for a tank nobody read", [fuelDaysLeft(null, 720) === null, fuelDaysLeft(7200, 0) === null, fuelDaysLeft(7200, undefined) === null], [true, true, true]);
+  eq("said in whole days, rounded down", [daysLeftText(8.9), daysLeftText(1.2), daysLeftText(0.4), daysLeftText(null)], ["about 8 days left", "about 1 day left", "under a day left", ""]);
+  eq("room for a load is whole gallons, rounded down", [roomIn(8000, 1977.684), roomIn(8000, 9000), roomIn(0, 100), roomIn(8000, null)], [6022, 0, null, null]);
+
+  /* The route and the screen. */
+  const route = read("app/api/fuel/day/route.ts");
+  const screen = read("components/modules/ShiftModule.tsx");
+  const common = read("components/modules/common.tsx");
+  eq("the day asked for is a day", /if \(!\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(date\)\) return NextResponse\.json\(\{ error: "date is required" \}, \{ status: 400 \}\);/.test(route), true);
+  eq("loads and close-outs are read back to the oldest last reading, of this store",
+     /const from = \[paceFrom, \.\.\.lastReads\]\.sort\(\)\[0\];/.test(route) &&
+     /prisma\.daySheetFuel\.findMany\(\{\s*where: \{ storeId: session\.storeId, date: \{ gt: from, lte: date \} \},/.test(route), true);
+  eq("each tank's last reading is its own, of this store", /where: \{ storeId: session\.storeId, tankId: t\.id, date: \{ lt: date \} \},\s*orderBy: \{ date: "desc" \},\s*select: \{ date: true,/.test(route), true);
+  eq("the facts are worked out by the one rule, with the store's blend", /const facts = factsSince\(\s*tanks\.map\(\(t, i\) => \(\{ id: t\.id, grade: t\.grade, carried: earlier\[i\] \? readingEnd\(earlier\[i\]!\) : null, lastRead: earlier\[i\]\?\.date \?\? null \}\)\),\s*date,\s*cameIn,\s*closeOuts,\s*store\?\.midPremiumShare \?\? null\s*\);/.test(route), true);
+  eq("and sent tank by tank, with the pace", /since: facts\[t\.id\]\?\.since \?\? null,\s*cameIn: facts\[t\.id\]\?\.delivered \?\? null,\s*pumped: facts\[t\.id\]\?\.sold \?\? null,/.test(route) && /pace: sellingPace\(closeOuts, date, store\?\.midPremiumShare \?\? null\),/.test(route), true);
+  eq("the screen takes them as sent", /\{ carried: t\.carried \?\? null, delivered: t\.cameIn \?\? null, sold: t\.pumped \?\? null, since: t\.since \?\? null \}/.test(screen), true);
+  eq("the Sold box shows greyed what it counts as", /soldGallons: facts\?\.sold \};/.test(screen), true);
+  eq("a grade with under three days left is flagged", /const left = daysLeft\(g\.gallons, pace\[g\.grade\]\);\s*const low = left !== null && left < LOW_DAYS;/.test(screen) && /warn: low,/.test(screen), true);
+  eq("and a flagged tile looks like one", /\$\{t\.warn \? " warn" : ""\}/.test(common) && /\.tile\.warn\{[^}]*border-color:var\(--red\)/.test(read("app/globals.css")), true);
+  eq("the gauge says the room left", /sub=\{room === null \? undefined : `Room for \$\{gal\(room\)\} gal`\}/.test(screen), true);
+  eq("a reading on file is told of sales it left out, and is not rewritten", /const notSold = rec\.state\.filed \? unsold\(\{ soldGallons: boxOr\(boxes\.soldGallons, facts\?\.sold\) \}, facts\) : 0;/.test(screen) && /\{notSold > 0 && \(/.test(screen), true);
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/require";
-import { gallonsIn, readingEnd } from "@/lib/modules/fuel";
+import { PACE_LOOK_BACK, dayShift, factsSince, gallonsIn, readingEnd, sellingPace } from "@/lib/modules/fuel";
 
 /**
  * One day on the forecourt, gathered in one call.
@@ -25,9 +25,10 @@ export async function GET(request: Request) {
   if (!session) return response;
 
   const date = new URL(request.url).searchParams.get("date") ?? "";
-  if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
+  // A day, and nothing else: it is compared as text further down.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: "date is required" }, { status: 400 });
 
-  const [tanks, readings, pump] = await Promise.all([
+  const [tanks, readings, store] = await Promise.all([
     prisma.fuelTank.findMany({
       where: { storeId: session.storeId },
       orderBy: { tankNumber: "asc" },
@@ -43,10 +44,7 @@ export async function GET(request: Request) {
         actualGallons: true,
       },
     }),
-    prisma.daySheetFuel.findMany({
-      where: { storeId: session.storeId, date },
-      select: { grade: true, gallons: true, amount: true },
-    }),
+    prisma.store.findUnique({ where: { id: session.storeId }, select: { midPremiumShare: true } }),
   ]);
 
   const byTank = new Map(readings.map((r) => [r.tankId, r]));
@@ -56,21 +54,44 @@ export async function GET(request: Request) {
      started from an empty tank and a delivery had to be typed twice. One
      question a tank rather than one for the lot: a tank last read a month
      ago must not fall off the end of a list the busy tanks filled. */
-  const [earlier, deliveries] = await Promise.all([
-    Promise.all(
-      tanks.map((t) =>
-        prisma.tankReading.findFirst({
-          where: { storeId: session.storeId, tankId: t.id, date: { lt: date } },
-          orderBy: { date: "desc" },
-          select: { openGallons: true, deliveredGallons: true, soldGallons: true, actualGallons: true },
-        })
-      )
-    ),
+  const earlier = await Promise.all(
+    tanks.map((t) =>
+      prisma.tankReading.findFirst({
+        where: { storeId: session.storeId, tankId: t.id, date: { lt: date } },
+        orderBy: { date: "desc" },
+        select: { date: true, openGallons: true, deliveredGallons: true, soldGallons: true, actualGallons: true },
+      })
+    )
+  );
+
+  /* A reading accounts for everything since the one before it, so the
+     loads and the close-outs are read back to the oldest of those last
+     readings, and at least far enough for the pace a grade is selling at.
+     Only a tank last read long ago reaches far back, and it has to: those
+     are the gallons its next reading must explain. */
+  const lastReads = earlier.map((r) => r?.date).filter((d): d is string => Boolean(d));
+  const paceFrom = dayShift(date, -PACE_LOOK_BACK);
+  const from = [paceFrom, ...lastReads].sort()[0];
+  const [loads, closeOuts] = await Promise.all([
     prisma.fuelPurchase.findMany({
-      where: { storeId: session.storeId, date },
-      select: { lines: { select: { grade: true, grossGallons: true, netGallons: true, amount: true, taxFreight: true } } },
+      where: { storeId: session.storeId, date: { gt: from, lte: date } },
+      select: { date: true, lines: { select: { grade: true, grossGallons: true, netGallons: true, amount: true, taxFreight: true } } },
+    }),
+    prisma.daySheetFuel.findMany({
+      where: { storeId: session.storeId, date: { gt: from, lte: date } },
+      select: { date: true, grade: true, gallons: true, amount: true },
     }),
   ]);
+  const deliveries = loads.filter((d) => d.date === date);
+  const pump = closeOuts.filter((p) => p.date === date);
+  const cameIn = loads.flatMap((d) => Object.entries(gallonsIn([d])).map(([grade, gallons]) => ({ date: d.date, grade, gallons })));
+  const facts = factsSince(
+    tanks.map((t, i) => ({ id: t.id, grade: t.grade, carried: earlier[i] ? readingEnd(earlier[i]!) : null, lastRead: earlier[i]?.date ?? null })),
+    date,
+    cameIn,
+    closeOuts,
+    store?.midPremiumShare ?? null
+  );
 
   return NextResponse.json({
     date,
@@ -87,6 +108,10 @@ export async function GET(request: Request) {
         read: Boolean(r),
         // Null when it has never been read: unknown, which is not empty.
         carried: before ? readingEnd(before) : null,
+        // Since that reading, where they can be said of this one tank.
+        since: facts[t.id]?.since ?? null,
+        cameIn: facts[t.id]?.delivered ?? null,
+        pumped: facts[t.id]?.sold ?? null,
         openGallons: r?.openGallons ?? 0,
         deliveredGallons: r?.deliveredGallons ?? 0,
         soldGallons: r?.soldGallons ?? 0,
@@ -97,5 +122,7 @@ export async function GET(request: Request) {
     delivered: gallonsIn(deliveries),
     // What went through the pump, by grade, for the price per gallon.
     pump: pump.map((p) => ({ grade: p.grade, gallons: p.gallons, amount: p.amount })),
+    // Gallons a day each grade of tank is selling lately, for "days left".
+    pace: sellingPace(closeOuts, date, store?.midPremiumShare ?? null),
   });
 }

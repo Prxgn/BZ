@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CrudPanel, RowActs, Tiles, money, todayStr, useCollection, type Row } from "./common";
 import {
-  TANK_GRADES, blankReading, boxOr, boxesOf, dayVariance, gradeName, gradesOnHand, readingNow, readingSaid, tankFacts, uncounted,
+  LOW_DAYS, TANK_GRADES, blankReading, boxOr, boxesOf, dayVariance, daysLeft, daysLeftText, gradeName, gradesOnHand, readingNow, readingSaid, roomIn, unsold, uncounted,
   type ReadingBoxes, type TankFacts,
 } from "@/lib/modules/fuel";
 import { DayPicker } from "./DayPicker";
@@ -268,27 +268,30 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
   /* What each tank held at its last reading, and what the tanker left on
      this day. Kept with the day it was asked for, so one day's figures are
      never read as another's while the next answer is on its way. */
-  const [known, setKnown] = useState<{ date: string; facts: Record<string, TankFacts> } | null>(null);
+  const [known, setKnown] = useState<{ date: string; facts: Record<string, TankFacts>; pace: Record<string, number> } | null>(null);
   useEffect(() => {
     const ac = new AbortController();
     fetch(`/api/fuel/day?date=${date}`, { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { tanks?: { tankId: string; grade: string; carried?: number | null }[]; delivered?: Record<string, number> } | null) => {
-        const list = d?.tanks ?? [];
+      .then((d: { tanks?: { tankId: string; carried?: number | null; since?: string | null; cameIn?: number | null; pumped?: number | null }[]; pace?: Record<string, number> } | null) => {
         /* No answer is not a reason to stop readings being taken: the cards
-           then work as they always did, from what is typed. */
+           then work as they always did, from what is typed. The facts are
+           the server's (`factsSince`): what each tank was left at, and what
+           has come in and sold since. */
         setKnown({
           date,
-          facts: tankFacts(list.map((t) => ({ id: t.tankId, grade: t.grade })), Object.fromEntries(list.map((t) => [t.tankId, t.carried])), d?.delivered ?? {}),
+          facts: Object.fromEntries((d?.tanks ?? []).map((t) => [t.tankId, { carried: t.carried ?? null, delivered: t.cameIn ?? null, sold: t.pumped ?? null, since: t.since ?? null }])),
+          pace: d?.pace ?? {},
         });
       })
       .catch(() => {
-        if (!ac.signal.aborted) setKnown({ date, facts: {} });
+        if (!ac.signal.aborted) setKnown({ date, facts: {}, pace: {} });
       });
     return () => ac.abort();
   }, [date]);
   const ready = known?.date === date;
   const facts = ready ? known.facts : {};
+  const pace = ready ? known.pace : {};
 
   /* A card starts on the reading its tank already has for the day, so it
      is drawn only once that is known. Drawn a moment early it would start
@@ -380,11 +383,18 @@ export function FuelModule({ onToast }: { onToast: (m: string) => void }) {
           <Tiles
             items={[
               { ...over, hero: true },
-              ...onHand.map((g) => ({
-                label: `${g.label} on hand`,
-                value: g.gallons === null ? "—" : gal(g.gallons),
-                sub: g.gallons === null ? "Not read yet" : g.capacity > 0 ? `of ${gal(g.capacity)} gal` : "gallons",
-              })),
+              ...onHand.map((g) => {
+                /* How long it lasts is the figure a load is ordered by, and
+                   it was nowhere: a percentage says how full, not how soon. */
+                const left = daysLeft(g.gallons, pace[g.grade]);
+                const low = left !== null && left < LOW_DAYS;
+                return {
+                  label: `${g.label} on hand${low ? " · low" : ""}`,
+                  value: g.gallons === null ? "—" : gal(g.gallons),
+                  sub: g.gallons === null ? "Not read yet" : [g.capacity > 0 ? `of ${gal(g.capacity)} gal` : "gallons", daysLeftText(left)].filter(Boolean).join(" · "),
+                  warn: low,
+                };
+              }),
             ]}
           />
 
@@ -443,6 +453,7 @@ function TankCard({ tank, date, facts, onFile, onChanged, onToast }: {
       tankId: tank.id,
       openGallons: boxOr(v.openGallons, facts?.carried),
       deliveredGallons: boxOr(v.deliveredGallons, facts?.delivered),
+      soldGallons: boxOr(v.soldGallons, facts?.sold),
       date,
     }),
     onFiled: onChanged,
@@ -452,10 +463,13 @@ function TankCard({ tank, date, facts, onFile, onChanged, onToast }: {
   const now = readingNow(boxes, facts);
   const said = readingSaid(boxes, facts);
   /* What an empty box counts as, and so what it shows greyed. */
-  const fromBooks: Record<string, number | null | undefined> = { openGallons: facts?.carried, deliveredGallons: facts?.delivered };
+  const fromBooks: Record<string, number | null | undefined> = { openGallons: facts?.carried, deliveredGallons: facts?.delivered, soldGallons: facts?.sold };
   /* Against what the box counts as, not what is typed in it: left empty it
      already counts the delivery, and saying it was left out would be wrong. */
   const left = rec.state.filed ? uncounted({ deliveredGallons: boxOr(boxes.deliveredGallons, facts?.delivered) }, facts) : 0;
+  const notSold = rec.state.filed ? unsold({ soldGallons: boxOr(boxes.soldGallons, facts?.sold) }, facts) : 0;
+  /* What a load is sized by: the room left in the tank. */
+  const room = roomIn(tank.capacity, now.holds);
 
   return (
     <div className="card fuel-tank">
@@ -469,6 +483,7 @@ function TankCard({ tank, date, facts, onFile, onChanged, onToast }: {
           gallons={now.holds}
           capacity={tank.capacity}
           pct={now.holds !== null && tank.capacity > 0 ? (now.holds / tank.capacity) * 100 : null}
+          sub={room === null ? undefined : `Room for ${gal(room)} gal`}
         />
         <div className="fuel-tank-boxes">
           {READING_BOXES.map(([k, label]) => (
@@ -492,6 +507,12 @@ function TankCard({ tank, date, facts, onFile, onChanged, onToast }: {
           {left > 0 && (
             <p className="helper-inline fuel-left">
               A delivery of {gal(left)} gal was recorded this day and is not in this reading. Add it under Delivered if the tank was stuck after it came.
+            </p>
+          )}
+
+          {notSold > 0 && (
+            <p className="helper-inline fuel-left">
+              The close-out has {gal(notSold)} gal sold{facts?.since ? " since the last reading" : " this day"} and none of it is in this reading. Add it under Sold, or the tank reads short by it.
             </p>
           )}
 

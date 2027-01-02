@@ -332,8 +332,15 @@ export interface TankFacts {
   /** What it held at its last reading before this day. Null when it has
       never been read: nothing is known, which is not the same as empty. */
   carried: number | null;
-  /** What came in on this day, when that can be said of this tank. */
+  /** What came in since then, this day included, when that can be said of
+      this tank. */
   delivered: number | null;
+  /** What the pumps sold of it since then, by the close-outs, when that
+      can be said of this tank. Null when no close-out has fuel on it yet. */
+  sold?: number | null;
+  /** The day of that last reading, when the figures above cover more than
+      this one day. Null when they are this day's alone. */
+  since?: string | null;
 }
 
 /**
@@ -356,6 +363,137 @@ export function tankFacts(
     out[t.id] = { carried: carried[t.id] ?? null, delivered: alone && came > 0 ? came : null };
   }
   return out;
+}
+
+/** A day so many days from another, as YYYY-MM-DD. Never the clock's. */
+export function dayShift(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Gallons of a grade on a day, as a delivery or a close-out has them. */
+export interface GradeGallons {
+  date: string;
+  grade: string;
+  gallons: number;
+}
+
+/**
+ * What the pumps drew from the ground, by the grade of tank it came out of.
+ *
+ * Mid grade has no tank: every gallon of it is regular and premium mixed
+ * at the dispenser, so it comes out of those two by the store's blend.
+ * Left as "MID" it would never be taken off any tank and both would read
+ * short by it, every day.
+ */
+export function drawnByTankGrade(pumped: readonly GradeGallons[], share?: number | null): GradeGallons[] {
+  const out: GradeGallons[] = [];
+  for (const p of pumped) {
+    const g = Number(p.gallons) || 0;
+    if (g <= 0) continue;
+    if (p.grade !== "MID") {
+      out.push({ date: p.date, grade: p.grade, gallons: g });
+      continue;
+    }
+    const mid = midDraw(g, share);
+    out.push({ date: p.date, grade: "REG", gallons: mid.REG }, { date: p.date, grade: "PRE", gallons: mid.PRE });
+  }
+  return out;
+}
+
+/**
+ * The facts of each tank on a day: what it was last read at, and what has
+ * come in and gone out of it **since that reading**.
+ *
+ * It used to be this day's delivery alone, and nothing for what sold. A
+ * store that sticks its tanks twice a week then had a load dropped on a
+ * day between readings in no reading at all, and the next stick came out
+ * thousands of gallons over; and what the pumps sold, which the close-out
+ * already holds, had to be added up and typed again. A reading is the
+ * account of everything since the one before it.
+ *
+ * The day of a reading belongs to that reading: the window opens the day
+ * after it and closes on this one. A tank never read has no window, so it
+ * gets this day's figures, as it always did.
+ *
+ * Both are handed to a tank only when it is the one tank of its grade. A
+ * bill of lading and a pump total each name a grade and never a tank.
+ */
+export function factsSince(
+  tanks: readonly { id: string; grade: string; carried: number | null; lastRead: string | null }[],
+  day: string,
+  deliveries: readonly GradeGallons[],
+  pumped: readonly GradeGallons[],
+  share?: number | null
+): Record<string, TankFacts> {
+  const drawn = drawnByTankGrade(pumped, share);
+  const out: Record<string, TankFacts> = {};
+  for (const t of tanks) {
+    const alone = tanks.filter((x) => x.grade === t.grade).length === 1;
+    const from = t.lastRead ?? dayShift(day, -1);
+    const mine = (rows: readonly GradeGallons[]) =>
+      round3(rows.filter((r) => r.grade === t.grade && r.date > from && r.date <= day).reduce((a, r) => a + (Number(r.gallons) || 0), 0));
+    const came = mine(deliveries);
+    const went = mine(drawn);
+    out[t.id] = {
+      carried: t.carried,
+      delivered: alone && came > 0 ? came : null,
+      sold: alone && went > 0 ? went : null,
+      since: t.lastRead !== null && t.lastRead < dayShift(day, -1) ? t.lastRead : null,
+    };
+  }
+  return out;
+}
+
+/** How many days of selling the pace is taken over, and how far back a
+    close-out may be and still count toward it. */
+export const PACE_DAYS = 7;
+export const PACE_LOOK_BACK = 14;
+/** Fewer days of fuel than this and the tile says so. A load is ordered a
+    day or two ahead, so the warning has to come before the day it runs dry. */
+export const LOW_DAYS = 3;
+
+/**
+ * Gallons a day each grade of tank is selling, lately.
+ *
+ * The average over the last week of days that have a close-out with fuel
+ * on it. A day nobody closed is not a day nothing sold, so it is left out
+ * and not averaged in as a zero, which would say a tank lasts twice as
+ * long as it will. Nothing on file in the fortnight is no pace at all.
+ */
+export function sellingPace(pumped: readonly GradeGallons[], day: string, share?: number | null): Record<string, number> {
+  const from = dayShift(day, -PACE_LOOK_BACK);
+  const drawn = drawnByTankGrade(pumped, share).filter((r) => r.date > from && r.date <= day);
+  const days = [...new Set(drawn.map((r) => r.date))].sort().slice(-PACE_DAYS);
+  if (days.length === 0) return {};
+  const out: Record<string, number> = {};
+  for (const r of drawn) if (days.includes(r.date)) out[r.grade] = (out[r.grade] ?? 0) + r.gallons;
+  for (const g of Object.keys(out)) out[g] = round3(out[g] / days.length);
+  return out;
+}
+
+/** Days until a grade runs out at the pace it is selling. Null when either
+    is unknown: "0 days" for a tank nobody has read would be an alarm. */
+export function daysLeft(gallons: number | null | undefined, pace: number | null | undefined): number | null {
+  if (gallons === null || gallons === undefined || !(Number(pace) > 0)) return null;
+  return Math.max(0, gallons) / Number(pace);
+}
+
+/** Whole gallons a tank can still take, rounded down: a load is sized by
+    it, and room that is not there ends up on the forecourt. Null when the
+    tank's size or level is unknown. */
+export function roomIn(capacity: number, holds: number | null | undefined): number | null {
+  if (!(capacity > 0) || holds === null || holds === undefined) return null;
+  return Math.max(0, Math.floor(round3(capacity - holds)));
+}
+
+/** Days left, as it is said on a tile. */
+export function daysLeftText(days: number | null): string {
+  if (days === null) return "";
+  if (days < 1) return "under a day left";
+  const n = Math.floor(days);
+  return `about ${n} day${n === 1 ? "" : "s"} left`;
 }
 
 /** A tank on a day nobody has read it yet: it still holds what it held,
@@ -394,6 +532,19 @@ export function uncounted(r: { deliveredGallons: number }, facts: TankFacts | un
   return came > 0 && (Number(r.deliveredGallons) || 0) === 0 ? came : 0;
 }
 
+/**
+ * Gallons the close-outs say were sold and a reading on file has none of.
+ *
+ * The tank is often stuck before the day is closed, so its reading is
+ * filed with nothing sold and reads that many gallons short. Said beside
+ * it, like a delivery left out, and for the same reason: a reading is
+ * somebody's count and is not rewritten behind them.
+ */
+export function unsold(r: { soldGallons: number }, facts: TankFacts | undefined): number {
+  const went = facts?.sold ?? 0;
+  return went > 0 && (Number(r.soldGallons) || 0) === 0 ? went : 0;
+}
+
 /** The four boxes of a tank reading, as they were typed. */
 export type ReadingBoxes = Partial<Record<"openGallons" | "deliveredGallons" | "soldGallons" | "actualGallons", string>>;
 
@@ -426,8 +577,8 @@ export interface ReadingNow {
 export function readingNow(b: ReadingBoxes, facts: TankFacts | undefined): ReadingNow {
   const open = boxOr(b.openGallons, facts?.carried);
   const delivered = boxOr(b.deliveredGallons, facts?.delivered);
-  const sold = Number(b.soldGallons) || 0;
-  const book = open + delivered - sold;
+  const sold = boxOr(b.soldGallons, facts?.sold);
+  const book = round3(open + delivered - sold);
   const stuck = typedIn(b.actualGallons);
   const actual = Number(b.actualGallons) || 0;
   const known = !blankReading(b) || (facts?.carried ?? null) !== null;
@@ -442,10 +593,27 @@ export function readingNow(b: ReadingBoxes, facts: TankFacts | undefined): Readi
 /** What the greyed figures in a card's empty boxes are, in words: a figure
     the screen supplied has to be seen to be one, or nobody checks it. */
 export function readingSaid(b: ReadingBoxes, facts: TankFacts | undefined): string[] {
+  /* The day of the last reading is named once, by whichever sentence
+     comes first, or the note under the boxes is three lines of one date. */
+  const when = facts?.since ? `since the last reading on ${dayName(facts.since)}` : "";
+  const came = facts?.delivered != null && !typedIn(b.deliveredGallons);
+  const went = facts?.sold != null && !typedIn(b.soldGallons);
   return [
-    facts?.carried != null && !typedIn(b.openGallons) ? `Opening starts at ${facts.carried.toLocaleString()}, where the last reading left this tank.` : "",
-    facts?.delivered != null && !typedIn(b.deliveredGallons) ? `Delivered starts at ${facts.delivered.toLocaleString()}, from the delivery recorded this day.` : "",
+    facts?.carried != null && !typedIn(b.openGallons) ? `Opening starts at ${said(facts.carried)}, where the last reading left this tank.` : "",
+    came ? `Delivered starts at ${said(facts!.delivered!)}, ${when ? `what came in ${when}` : "from the delivery recorded this day"}.` : "",
+    went ? `Sold starts at ${said(facts!.sold!)}, ${when ? `what the close-outs say sold ${came ? "since then" : when}` : "what this day's close-out says the pumps sold"}.` : "",
   ].filter(Boolean);
+}
+
+/** Gallons as a sentence says them: to the tenth. The box keeps every
+    place; "512.345" in a sentence is read as five hundred thousand. */
+function said(n: number): string {
+  return n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+}
+
+/** A day as it is said in a sentence: "Mon, Dec 28". */
+function dayName(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 /** A reading on file, as the boxes of its card. */
@@ -466,7 +634,8 @@ export interface GradeOnHand {
  * Gallons in the ground by grade, for the tiles over the cards.
  *
  * From what is on file: a tank read today counts what its reading ended
- * on, one not read yet what it was carried at plus what the tanker left.
+ * on, one not read yet what it was carried at, plus what the tanker left
+ * and less what the pumps have sold since.
  * A tank nothing is known of adds nothing, and a grade with only such
  * tanks says so (null) and is not shown as empty.
  */
@@ -481,7 +650,8 @@ export function gradesOnHand(
       const r = readings[t.id];
       if (r) return readingEnd(r);
       const f = facts[t.id];
-      return f && f.carried !== null ? round3(f.carried + (f.delivered ?? 0)) : null;
+      // What the books say it holds now: carried, plus what came, less what sold.
+      return f && f.carried !== null ? Math.max(0, round3(f.carried + (f.delivered ?? 0) - (f.sold ?? 0))) : null;
     });
     const known = held.filter((g): g is number => g !== null);
     return {

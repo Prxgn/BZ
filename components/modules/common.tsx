@@ -311,7 +311,7 @@ export function RowActs({ onEdit, onDelete }: { onEdit: () => void; onDelete?: (
   );
 }
 
-export function Tiles({ items }: { items: { label: string; value: string; sub?: string; hero?: boolean; onClick?: () => void }[] }) {
+export function Tiles({ items }: { items: { label: string; value: string; sub?: string; hero?: boolean; warn?: boolean; onClick?: () => void }[] }) {
   return (
     <div className="tiles">
       {items.map((t, i) => {
@@ -330,7 +330,7 @@ export function Tiles({ items }: { items: { label: string; value: string; sub?: 
             {inside}
           </button>
         ) : (
-          <div key={i} className={`tile${t.hero ? " hero" : ""}`}>
+          <div key={i} className={`tile${t.hero ? " hero" : ""}${t.warn ? " warn" : ""}`}>
             {inside}
           </div>
         );

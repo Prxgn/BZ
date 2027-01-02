@@ -1607,6 +1607,10 @@ table.data-table td.quiet{color:transparent;}
 .tile .val{font-family:var(--mono);font-size:23px;font-weight:700;letter-spacing:-0.5px;color:var(--ink);}
 .tile .sub{font-size:11.5px;color:var(--ink-soft);}
 .tile.hero{background:var(--green);border-color:var(--green);}
+/* A tile that is a warning: running low is the one figure on the page
+   somebody has to act on today, and it must not look like the others. */
+.tile.warn{border-color:var(--red);box-shadow:inset 3px 0 0 var(--red);}
+.tile.warn .lbl{color:var(--red);}
 .tile.hero .lbl{color:rgba(255,255,255,0.7);}
 .tile.hero .val{color:#fff;}
 .tile.hero .sub{color:rgba(255,255,255,0.6);}
